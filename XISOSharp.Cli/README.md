@@ -1,6 +1,8 @@
 # XISOSharp CLI (`XISOSharp.Cli`)
 
 [![CI](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml/badge.svg)](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml)
+[![NuGet XISOSharp.Cli](https://img.shields.io/nuget/v/XISOSharp.Cli.svg)](https://www.nuget.org/packages/XISOSharp.Cli/)
+[![NuGet downloads](https://img.shields.io/nuget/dt/XISOSharp.Cli.svg)](https://www.nuget.org/packages/XISOSharp.Cli/)
 [![.NET](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010%20%7C%2011-512BD4)](https://dotnet.microsoft.com/)
 [![GitHub release](https://img.shields.io/github/v/release/purelogiccode/XISOSharp)](https://github.com/purelogiccode/XISOSharp/releases/latest)
 ![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)
@@ -21,9 +23,11 @@ Command-line tool for creating, extracting, listing, and rewriting Xbox ISO (XIS
 
 This project is a direct conversion of the [extract-xiso](https://github.com/XboxDev/extract-xiso) CLI tool (reference build [202609111233](https://github.com/XboxDev/extract-xiso/releases/tag/build-202609111233)) from C to C#. It provides the same interface and produces byte-identical output for all operations, plus 40+ extra modes (Redump archival, xdvdfs parity, audit/repair/salvage, CISO/CCI, disc/DAT inspection, skeleton overlay, per-file hashes, checksums).
 
-Version 2.1.1 is a maintenance release with no CLI behavior changes; the
-`net8.0`/`net9.0` SourceLink pin stays at 10.0.403 so Release builds remain
-warning-free. The 2.1.0 feature set adds **STFS-to-ISO conversion**
+Version 2.2.0 publishes the CLI as the `XISOSharp.Cli` .NET tool (install with
+`dotnet tool install --global XISOSharp.Cli`, command `xisosharp`); the CLI
+behavior is unchanged and the `net8.0`/`net9.0` SourceLink pin stays at
+10.0.403 so Release builds remain warning-free. The 2.1.0 feature set adds
+**STFS-to-ISO conversion**
 (`XISOSharp convert <package> <out.iso>`: extract the package file table, then
 repack it as an optimized XISO) and content-based STFS detection, including
 packages misnamed `.iso`. Host-I/O diagnostics now recognize the FAT32 4 GB
@@ -45,6 +49,23 @@ Reader probing also accepts rebuilt "sector-0" XISOs (volume descriptor at absol
 - **[StfsSharp](https://github.com/purelogiccode/STFSSharp)**, **[CCISharp](https://github.com/purelogiccode/CCISharp)** and **[ZArchiveSharp](https://github.com/purelogiccode/ZArchiveSharp)** — the standalone reader/writer packages consumed by the CLI.
 
 ## Install
+
+### .NET tool (recommended)
+
+```bash
+dotnet tool install --global XISOSharp.Cli
+xisosharp -v
+
+# update / uninstall
+dotnet tool update --global XISOSharp.Cli
+dotnet tool uninstall --global XISOSharp.Cli
+```
+
+The package is framework-dependent and targets `net8.0`, `net9.0`, `net10.0`
+and `net11.0`; install a matching .NET runtime first. The command is
+`xisosharp`.
+
+### From source or release bundle
 
 ```bash
 # Framework-dependent build (requires the .NET 11 SDK, pinned in global.json)

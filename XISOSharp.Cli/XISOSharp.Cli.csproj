@@ -2,19 +2,32 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <!-- Ships only as a release-bundle executable (GitHub releases) and as the
-         self-contained publish output; there is no NuGet package for the CLI.
-         The library (XISOSharp/) is the only published package. -->
-    <IsPackable>false</IsPackable>
+    <!-- The CLI ships as the release-bundle executable and as the
+         XISOSharp.Cli dotnet tool (`dotnet tool install -g XISOSharp.Cli`,
+         command `xisosharp`). -->
+    <IsPackable>true</IsPackable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>xisosharp</ToolCommandName>
+    <PackageId>XISOSharp.Cli</PackageId>
+    <Authors>purelogiccode</Authors>
+    <Title>XISOSharp CLI</Title>
     <Description>XISOSharp command-line tool: create, extract, list, rewrite, compress and archive Xbox XISO/XDVDFS images. Reads ISO, split ISO, CISO, CCI and ZAR; writes XISO, CISO, CCI and ZAR; includes Redump/XboxKit archival modes.</Description>
+    <PackageTags>xiso;xbox;iso;extract-xiso;xdvdfs;ciso;cci;zar;dotnet-tool;cli</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+    <PackageReleaseNotes>See https://github.com/purelogiccode/XISOSharp/releases</PackageReleaseNotes>
+    <MinClientVersion>5.0</MinClientVersion>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
     <TargetFrameworks>net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
     <AssemblyName>XISOSharp.Cli</AssemblyName>
     <RootNamespace>XISOSharp.Cli</RootNamespace>
     <ApplicationIcon>icon\icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <RuntimeIdentifiers>win-x86;win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
-    <PublishSingleFile>true</PublishSingleFile>
-    <PublishTrimmed>true</PublishTrimmed>
+    <!-- Packing is framework-dependent; the RID/single-file/trimming settings
+         are for the release-bundle publish only. -->
+    <RuntimeIdentifiers Condition="'$(_IsPacking)' != 'true'">win-x86;win-x64;win-arm64;linux-x64;linux-arm64;osx-x64;osx-arm64</RuntimeIdentifiers>
+    <PublishSingleFile Condition="'$(_IsPacking)' != 'true'">true</PublishSingleFile>
+    <PublishTrimmed Condition="'$(_IsPacking)' != 'true'">true</PublishTrimmed>
     <TrimMode>partial</TrimMode>
     <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
@@ -24,6 +37,8 @@
 
   <ItemGroup>
     <ProjectReference Include="$(RepoRoot)XISOSharp\XISOSharp.csproj" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+    <None Include="icon\icon.png" Pack="true" PackagePath="\" />
     <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="11.0.0" />
     <PackageReference Include="Serilog" Version="4.4.1" />
     <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />

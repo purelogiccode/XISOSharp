@@ -2,8 +2,10 @@
 
 [![CI](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml/badge.svg)](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml)
 [![.NET](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010%20%7C%2011-512BD4)](global.json)
-[![NuGet](https://img.shields.io/nuget/v/XISOSharp.svg)](https://www.nuget.org/packages/XISOSharp/)
+[![XISOSharp NuGet](https://img.shields.io/nuget/v/XISOSharp?label=XISOSharp&logo=nuget&style=for-the-badge)](https://www.nuget.org/packages/XISOSharp/)
+[![XISOSharp.Cli NuGet](https://img.shields.io/nuget/v/XISOSharp.Cli?label=XISOSharp.Cli&logo=nuget)](https://www.nuget.org/packages/XISOSharp.Cli/)
 [![NuGet downloads](https://img.shields.io/nuget/dt/XISOSharp.svg)](https://www.nuget.org/packages/XISOSharp/)
+[![NuGet downloads](https://img.shields.io/nuget/dt/XISOSharp.Cli.svg)](https://www.nuget.org/packages/XISOSharp.Cli/)
 [![GitHub release](https://img.shields.io/github/v/release/purelogiccode/XISOSharp)](https://github.com/purelogiccode/XISOSharp/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://purelogiccode.github.io/XISOSharp/)
@@ -29,18 +31,19 @@ Beyond the C baseline it merges the archival power of
 [xdvdfs](https://github.com/antangelo/xdvdfs) into one trimmable,
 AOT-compatible library + CLI.
 
-**2.1.1** is the latest release. It is a maintenance release with **no public
-API or CLI behavior changes**: Avalonia 12.2.0 for the desktop app, Serilog
-4.4.1, Meziantou.Analyzer 3.0.343, refreshed GitHub Actions and package
-manifests, and a SourceLink pin that keeps Release builds warning-free on
-`net8.0`/`net9.0`. The 2.1.0 feature set carries forward: **STFS-to-ISO
-conversion** via `convert` and `XisoReader.Rewrite`, which turn a single-file
-XBLA/XBLIG package (even one misnamed `.iso`) into an optimized XISO by
-extracting its file table and repacking it, leaving the package untouched.
-STFS detection is content-based, the new `XisoImageFormat.Stfs` makes every
-sector-image API refuse a package with an actionable message, host-I/O
-diagnostics recognize the FAT32 4 GB limit, and truncated reads preserve the
-short read as an inner `IOException`.
+**2.2.0** is the latest release. It publishes the CLI as the
+**`XISOSharp.Cli`** .NET tool (`dotnet tool install --global XISOSharp.Cli`,
+command `xisosharp`) with no public API or CLI behavior changes. The 2.1.1
+dependency refresh (Avalonia 12.2.0, Serilog 4.4.1, Meziantou.Analyzer 3.0.343,
+GitHub Actions and package manifests) and the warning-free SourceLink pin carry
+forward. The 2.1.0 feature set remains: **STFS-to-ISO conversion** via
+`convert` and `XisoReader.Rewrite`, which turn a single-file XBLA/XBLIG package
+(even one misnamed `.iso`) into an optimized XISO by extracting its file table
+and repacking it, leaving the package untouched. STFS detection is
+content-based, the new `XisoImageFormat.Stfs` makes every sector-image API
+refuse a package with an actionable message, host-I/O diagnostics recognize the
+FAT32 4 GB limit, and truncated reads preserve the short read as an inner
+`IOException`.
 The 2.0.1 compatibility matrix remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`
 with C# 15. The 1.9.0 feature set carries forward: `disc-info`,
 `apply-skeleton`, `file-hashes`, `verify-dat`, parallel collection verbs,
@@ -74,7 +77,7 @@ neither app depends on the XISOSharp compatibility facades removed in 1.9.0.
 | Project | Description |
 |---|---|
 | [XISOSharp.Core](XISOSharp/) | Core library (`NuGet: XISOSharp`) - full read/write engine, `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15, strong-named |
-| [XISOSharp.Cli](XISOSharp.Cli/) | CLI project (ships binary `XISOSharp(.exe)`, `AssemblyName XISOSharp.Cli`) - extract-xiso-compatible flags + 35+ extra modes |
+| [XISOSharp.Cli](XISOSharp.Cli/) | CLI/dotnet tool (`NuGet: XISOSharp.Cli`, command `xisosharp`; release bundle binary `XISOSharp(.exe)`) - extract-xiso-compatible flags + 35+ extra modes |
 | [XISOSharp.Tests](XISOSharp.Tests/) | xUnit suite (2323 passed / 1 opt-in skip on net11.0; 2245 / 1 on net8/9/10) - snapshot `test_fixture.iso` + corruption resilience + in-place repair + salvage rebuild + XBE/XEX parsing + XDBF/XSRC 360 title metadata + XBE logo/title/save images + disc-format identity + `MemoryBlockDevice` + `xdvdfs-cli` split-CSO interop + CCI/libCCI interop + split-ISO input + ZAR input + GOD/SVOD read-only input + XBLA/XBLIG STFS package listing/extraction + STFS-to-ISO conversion + SHA-1 hash-tree validation + StfsSharp integration + pathological TOC chains (list/tree/extract/rewrite/audit/ranges/repair/salvage/ZAR) + batch container conversion + JSON output/preallocation + explicit sector-layout packing + parallel extraction (ISO/CISO/split, resume, continue-on-error, CLI `--jobs`) + concurrent creation and extraction (independent overlapping creates, CWD-free writer and reader) + safe-extract name policy (reject/sanitize/skip) + GOD and XBLA/XBLIG header title metadata + disc/DAT/hash-sidecar/skeleton-overlay/name-rule/symlink/host-I/O suites + reference extract-xiso legacy-layout interop + unpack-resume/output-guard/`-d`-edge-case/stream-API/filesystem-destination/explorer/split-join/robustness/remap-escape/symlink coverage + process-runner/update-checker/overwrite-prompt/bug-report/internals/GUI-command/folder-picker coverage |
 | [XISOSharp.Benchmarks](XISOSharp.Benchmarks/) | BenchmarkDotNet (AVL, Boyer-Moore, sector math) |
 | [XISOSharpTester](XISOSharpTester/) | WPF GUI — batch regression vs `extract-xiso.exe` |
@@ -111,6 +114,21 @@ Install-Package XISOSharp
 ```
 
 Package targets `net8.0`, `net9.0`, `net10.0` and `net11.0` with C# 15, strong-named, `IsTrimmable`+`IsAotCompatible`, `snupkg` via SourceLink; runtime dependencies are `ZArchiveSharp` (ZAR), `CCISharp` (CCI) and `StfsSharp` (GOD/SVOD and XBLA/XBLIG STFS readers).
+
+### .NET tool (CLI)
+
+```bash
+dotnet tool install --global XISOSharp.Cli
+xisosharp -v
+
+# update / uninstall
+dotnet tool update --global XISOSharp.Cli
+dotnet tool uninstall --global XISOSharp.Cli
+```
+
+The `XISOSharp.Cli` tool package is framework-dependent (install a .NET 8, 9,
+10 or 11 runtime); the command is `xisosharp`. Release bundles remain the
+zero-runtime option.
 
 ### Prebuilt bundles, package managers and container
 
@@ -797,7 +815,8 @@ dotnet test -c Release                       # 2323 passed / 1 opt-in skip on ne
 
 Layout: every project lives in its own top-level folder beside the solution — `XISOSharp` (library), `XISOSharp.Cli`, `XISOSharp.Gui`, `XISOSharpTester`, the verification harnesses (`XISOSharp.Tests`, `XISOSharp.BattleTests`, `XISOSharp.Benchmarks`, `XISOSharp.Fuzz`, `XISOSharp.AotSmoke`, `XISOSharp.TestDataGenerator`) and the `XISOSharp.Sample` walkthrough. There are no `src`/`apps`/`tests`/`samples` grouping folders.
 
-Projects: `XISOSharp` (`net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15) packs explicitly (`dotnet pack`; `GeneratePackageOnBuild` is off); `XISOSharp.Cli` (same four TFMs, ships the net11.0 release-bundle executable); `XISOSharp.Tests` (same four TFMs); `XISOSharpTester` (`net11.0-windows` WPF); `XISOSharp.Fuzz` (mutation fuzzer); `XISOSharp.AotSmoke` (NativeAOT smoke); `XISOSharp.Sample` (library walkthrough). `ZArchiveSharp` (`net8.0`/`net9.0`/`net10.0` ZArchive library) + `ZArchiveSharp.Tests` + `ZArchiveSharp.Benchmarks` moved to the sibling `../CSharp_ZArchiveSharp` repo (own solution); `XISOSharp` consumes the library as NuGet package `ZArchiveSharp` 1.4.0. The GOD/STFS readers live in the sibling `../CSharp_STFSSharp` repo and are consumed as NuGet package `StfsSharp` 1.0.0; XISOSharp 1.9.0 references those types directly (the 1.x compatibility facades are gone). CI builds on `ubuntu`/`windows`/`macos`.
+Projects: `XISOSharp` (`net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15) packs explicitly (`dotnet pack`; `GeneratePackageOnBuild` is off); `XISOSharp.Cli` (same four TFMs, packs as the `XISOSharp.Cli` dotnet tool and
+ships the net11.0 release-bundle executable); `XISOSharp.Tests` (same four TFMs); `XISOSharpTester` (`net11.0-windows` WPF); `XISOSharp.Fuzz` (mutation fuzzer); `XISOSharp.AotSmoke` (NativeAOT smoke); `XISOSharp.Sample` (library walkthrough). `ZArchiveSharp` (`net8.0`/`net9.0`/`net10.0` ZArchive library) + `ZArchiveSharp.Tests` + `ZArchiveSharp.Benchmarks` moved to the sibling `../CSharp_ZArchiveSharp` repo (own solution); `XISOSharp` consumes the library as NuGet package `ZArchiveSharp` 1.4.0. The GOD/STFS readers live in the sibling `../CSharp_STFSSharp` repo and are consumed as NuGet package `StfsSharp` 1.0.0; XISOSharp 1.9.0 references those types directly (the 1.x compatibility facades are gone). CI builds on `ubuntu`/`windows`/`macos`.
 
 ## Requirements
 

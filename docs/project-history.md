@@ -30,6 +30,7 @@ preserves the completed-work sections from the retired missing-feature plan
 | `2.0.1` | 2026-11-14 | Patch release: restores `net8.0`/`net9.0`/`net10.0` package, CLI, test and fixture-generator targets alongside `net11.0`; CI installs the runtime matrix for all four test hosts. |
 | `2.1.0` | 2026-11-16 | Minor release: XBLA/XBLIG STFS packages convert to optimized ISOs through `convert`/`XisoReader.Rewrite` (extract + repack); content-based STFS detection (`XisoImageFormat.Stfs`, misnamed `.iso` included); FAT32 file-too-large and truncated-read diagnostics; package baseline moves to 2.0.1. |
 | `2.1.1` | 2026-11-29 | Patch release: Avalonia 12.2.0, Serilog 4.4.1 and Meziantou.Analyzer 3.0.343; SourceLink 10.0.403 retained on `net8.0`/`net9.0` for warning-free Release builds; GitHub Actions and 2.1.0 package manifests refreshed; package validation baseline moves to 2.1.0. No public API or CLI behavior changes. |
+| `2.2.0` | 2026-11-29 | Minor release: the CLI is published as the `XISOSharp.Cli` .NET tool (`xisosharp`) alongside the release bundles; CI packs, smoke-tests and publishes both NuGet packages; SourceLink pin restored after a regression; package validation baseline moves to 2.1.1. |
 
 Release notes and per-release detail live in [Release Notes](release-notes.md) and
 [`WhatsNew.md`](https://github.com/purelogiccode/XISOSharp/blob/master/WhatsNew.md).
@@ -274,6 +275,8 @@ items became `BRF-11`…`BRF-13` in the (now retired) missing-feature plan.
 | 2026-11-29 | 2.1.1 dependency refresh | 2.1.1 | Avalonia 12.2.0, Serilog 4.4.1 and Meziantou.Analyzer 3.0.343; SourceLink 10.0.403 restored on net8/net9 after the 11.0.100 bump reintroduced the System.IO.Hashing TFM warning; GitHub Actions bumped; 2.1.0 winget/Scoop/Homebrew manifests refreshed from the published assets. |
 | 2026-11-29 | 2.1.1 verification | 2.1.1 | Suite 2323/1 on net11 and 2245/1 on each of net8/net9/net10; build 0 warnings; InspectCode 0; format and docs links clean; pack against the 2.1.0 baseline succeeds; master CI `46332803913` green. |
 | 2026-11-29 | 2.1.1 released | 2.1.1 | Tag `1990ee1`; tag CI `46337293142` green including NuGet publish; release `46337293005` green with six native bundles + SPDX; Docker `46337293038` green; packaging manifests refreshed. |
+| 2026-11-29 | 2.2.0 CLI tool package | 2.2.0 | CLI packs as the `XISOSharp.Cli` framework-dependent dotnet tool (`PackAsTool`, command `xisosharp`, `net8.0`/`net9.0`/`net10.0`/`net11.0`) while the release bundles stay framework-dependent; CI packs both packages and smoke-tests the packed tool; SourceLink 10.0.403 restored on `net8.0`/`net9.0`; package validation baseline moves to 2.1.1. |
+| 2026-11-29 | 2.2.0 verification | 2.2.0 | Suite 2323/1 on net11 and 2245/1 on each of net8/net9/net10; build 0 warnings; InspectCode 0; format and docs links clean; library + CLI packs succeed; packed tool installs and `xisosharp -v` passes. |
 
 ## Historical handoff (2026-11-07)
 

@@ -41,8 +41,6 @@ Deliberately out of scope:
 - ZIP input (XISO Studio already ships SharpCompress)
 - XGD-shaped synthesis from a folder / an XGD header writer (cannot produce a
   bootable disc; `--prepend-sectors` + `rebuild` cover real workflows)
-- a `dotnet tool` package (removed after 1.5.0; the CLI ships only in the six
-  RID bundles)
 
 ## Concurrency
 
@@ -130,6 +128,7 @@ skipping for a recovery run. The OS must still have long paths enabled
   Homebrew still require submission to their upstream repositories (or a local
   manifest/cask install); the checked-in Scoop bucket works directly.
 - The container image contains the CLI only (no GUI, no .NET SDK).
-- The CLI ships only through GitHub releases (no NuGet package). The release
-  bundles are framework-dependent (need the .NET 11 runtime); the self-contained
-  single-file builds come from `publish-cli.ps1` / `publish-gui.ps1`.
+- The CLI ships as the framework-dependent `XISOSharp.Cli` dotnet tool and as
+  the GitHub release bundles. The bundles are framework-dependent (need the
+  .NET 11 runtime); the self-contained single-file builds come from
+  `publish-cli.ps1` / `publish-gui.ps1`.

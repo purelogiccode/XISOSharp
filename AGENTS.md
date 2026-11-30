@@ -13,7 +13,7 @@ must match its real folder):
 | Folder | Contents |
 |---|---|
 | `XISOSharp/` | Shipped library (`NuGet: XISOSharp`) |
-| `XISOSharp.Cli/` | Shipped command-line executable |
+| `XISOSharp.Cli/` | Shipped CLI (`NuGet: XISOSharp.Cli` dotnet tool + release executable) |
 | `XISOSharp.Gui/` | Shipped Avalonia desktop app |
 | `XISOSharpTester/` | Windows-only WPF regression rig |
 | `XISOSharp.Sample/` | Library walkthrough app |
@@ -121,14 +121,14 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
   in `XISOSharp.csproj`; keep the key file, the test `SignAssembly` settings,
   and the embedded public key in sync when touching signing.
 
-## Routine: publish a library package (NuGet)
+## Routine: publish packages (NuGet)
 
 ### Versioning facts
 
-- **2.1.1 is published (2026-11-29).** Do not reuse the version or move the
-  `2.1.1` tag again. It is a maintenance release on top of 2.1.0's STFS-to-ISO
-  conversion and content-based STFS detection; the next release must use a new
-  tag (e.g. `2.1.2` or later).
+- **2.2.0 is published (2026-11-29).** Do not reuse the version or move the
+  `2.2.0` tag again. It adds the `XISOSharp.Cli` dotnet tool package on top of
+  2.1.0's STFS-to-ISO conversion and content-based STFS detection; the next
+  release must use a new tag (e.g. `2.2.1` or later).
 - Version comes from git tags via **MinVer**. Never add or edit a `Version`
   property in a csproj.
 - Release tags are bare semver: `1.0.0`, `1.0.1`, `1.0.2` (`v1.0.2` also
@@ -136,14 +136,16 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
 - NuGet versions are immutable: never reuse one. `--skip-duplicate` makes
   re-runs idempotent.
 - CI is `.github/workflows/ci.yml`; its tag-only `publish-nuget` job packs the
-  library and pushes `XISOSharp.<version>.nupkg` + `.snupkg` using the
-  `NUGET_API_KEY` secret in the `nuget` environment (already configured).
+  library and the `XISOSharp.Cli` dotnet tool, then pushes both nupkgs (plus
+  the library `.snupkg`) using the `NUGET_API_KEY` secret in the `nuget`
+  environment (already configured).
 
 ### Steps
 
-1. Finalize documentation first — the package bakes it in:
-   - `XISOSharp/README.md` is packed into the nupkg (`PackageReadmeFile`), and
-     `XISOSharp/XISOSharp.csproj` holds the nuget.org `Description`.
+1. Finalize documentation first - the packages bake it in:
+   - `XISOSharp/README.md` and `XISOSharp.Cli/README.md` are packed into their
+     nupkgs (`PackageReadmeFile`); the csprojs hold the nuget.org
+     `Description`.
    - Add the release section to `docs/release-notes.md`, refresh `WhatsNew.md`,
      and update the READMEs (root, library, CLI, Tests, Tester) plus any docs
      the change touched.
@@ -157,18 +159,21 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
    `git tag <version> && git push origin <version>`.
 4. The tag push triggers CI pack + publish. If the `nuget` environment has
    protection rules, approve the deployment in GitHub Actions. Verify with
-   `gh run list --workflow=ci.yml` and
-   `https://api.nuget.org/v3-flatcontainer/xisosharp/index.json` (indexing can
-   lag a few minutes).
+   `gh run list --workflow=ci.yml`,
+   `https://api.nuget.org/v3-flatcontainer/xisosharp/index.json` and
+   `https://api.nuget.org/v3-flatcontainer/xisosharp.cli/index.json` (indexing
+   can lag a few minutes).
 5. Manual fallback (CI unavailable or local verification):
 
    ```powershell
    dotnet pack XISOSharp/XISOSharp.csproj -c Release -o artifacts\<version>
+   dotnet pack XISOSharp.Cli/XISOSharp.Cli.csproj -c Release -o artifacts\<version>
    dotnet nuget push "artifacts\<version>\XISOSharp.<version>.nupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+   dotnet nuget push "artifacts\<version>\XISOSharp.Cli.<version>.nupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
    dotnet nuget push "artifacts\<version>\XISOSharp.<version>.snupkg" --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
    ```
 
-   Push the nupkg before the snupkg (symbols require the package to exist).
+   Push the nupkgs before the snupkg (symbols require the package to exist).
 
 ### Distribution artifacts
 
@@ -188,8 +193,8 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
 
 ## Routine: publish a GitHub release
 
-GitHub releases carry only the six RID app bundles; the library packages stay
-NuGet-only (user decision). Windows ships `.zip`, Linux `.tar.gz` and macOS
+GitHub releases carry only the six RID app bundles; the library and CLI tool
+packages stay NuGet-only (user decision). Windows ships `.zip`, Linux `.tar.gz` and macOS
 `.dmg`; the CLI's `[UPDATE]` check downloads the platform asset
 (`release_<version>_<rid>.<ext>`) from the latest release, so asset names and
 the release tag must match the version exactly.

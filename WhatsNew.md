@@ -1,3 +1,34 @@
+# What's New in 2.2.0
+
+_Release date: 2026-11-29._
+
+XISOSharp 2.2.0 publishes the CLI as the **`XISOSharp.Cli` .NET tool**:
+
+```bash
+dotnet tool install --global XISOSharp.Cli
+xisosharp -v
+```
+
+The tool is framework-dependent and targets `net8.0`, `net9.0`, `net10.0` and
+`net11.0`. It carries the same version, README and icon as the library, and the
+GitHub release bundles plus the self-contained `publish-cli.ps1` builds remain
+available. The retired `XISOSharp.Tool` package ID is not reused.
+
+## Fixes and packaging
+
+- Restored the `net8.0`/`net9.0` SourceLink 10.0.403 pin after a later
+  dependency bump reintroduced the `System.IO.Hashing` TFM warning; Release
+  builds are warning-free again.
+- CI now packs both NuGet packages, installs the packed CLI tool in a clean
+  tool path, smoke-tests `xisosharp -v`, and publishes both on version tags.
+- Package validation now compares against the published 2.1.1 baseline.
+
+## Verification
+
+The full suite is **2323 passed / 1 opt-in skip** on `net11.0` and **2245 passed
+/ 1 opt-in skip** on each of `net8.0`, `net9.0` and `net10.0`. Build, formatting,
+InspectCode and pack are clean.
+
 # What's New in 2.1.1
 
 _Release date: 2026-11-29._

@@ -4,14 +4,15 @@
 
 | Target | Status | Notes |
 |---|---|---|
-| `net11.0` | **STS** (supported to 14 Nov 2028) | Additional target; C# 15; ships in the release bundles. |
+| `net11.0` | **STS** (supported to 14 Nov 2028) | Additional target; C# 15; ships in the release bundles and the `XISOSharp.Cli` tool. |
 | `net10.0` | **LTS** (supported to 14 Nov 2028) | Supported compatibility target. |
 | `net9.0` | EOL (10 Nov 2026) | Supported compatibility target; no security fixes after EOL. |
 | `net8.0` | EOL (10 Nov 2026) | Supported compatibility target; no security fixes after EOL. |
 
 2.0.1 restored the `net8.0`/`net9.0`/`net10.0` assets that 2.0.0 accidentally
-dropped; 2.1.0 keeps that matrix and adds STFS-to-ISO conversion, and 2.1.1 is
-a maintenance release with no target changes.
+dropped; 2.1.0 keeps that matrix and adds STFS-to-ISO conversion, 2.1.1 is a
+maintenance release with no target changes, and 2.2.0 adds the
+`XISOSharp.Cli` dotnet tool package on the same matrix.
 `netstandard2.0`/`net6.0` are **not** targets: the library uses
 `Span<T>`/`FileStreamOptions`/`SHA3_256` and modern BCL APIs. Consumers on
 older frameworks can use the 1.4.x package line.
@@ -19,13 +20,13 @@ older frameworks can use the 1.4.x package line.
 ## Versioning
 
 - **Major**: breaking public-API changes (announced in the release notes).
-- **Minor**: additive APIs, new CLI verbs/flags, behavior fixes. Optional
+- **Minor**: additive APIs, new CLI verbs/flags, new package IDs, behavior fixes. Optional
   parameters may be added; package validation against the previous release
   catches accidental removals.
 - **Patch**: fixes only, no new public surface.
 
 The package validates against `PackageValidationBaselineVersion` (currently
-2.1.0). The `FAC-01` facade removals remain part of the baseline history. Do
+2.1.1). The `FAC-01` facade removals remain part of the baseline history. Do
 not add suppressions without a written reason.
 
 ## Platform support

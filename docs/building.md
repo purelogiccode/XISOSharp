@@ -39,7 +39,7 @@ The solution contains:
 | Project | Target(s) | Output |
 |---|---|---|
 | `XISOSharp` | net8.0, net9.0, net10.0, net11.0 (C# 15) | `XISOSharp.dll` + NuGet package |
-| `XISOSharp.Cli` | net8.0, net9.0, net10.0, net11.0 (ships: net11.0) | `XISOSharp` executable |
+| `XISOSharp.Cli` | net8.0, net9.0, net10.0, net11.0 (ships: net11.0) | `XISOSharp` executable + `XISOSharp.Cli` dotnet tool |
 | `XISOSharp.Gui` | net11.0 | Avalonia GUI (shippable, shells out to the CLI) |
 | `XISOSharp.Tests` | net8.0, net9.0, net10.0, net11.0 | xUnit test assembly (engine + CLI) |
 | `ZArchiveSharp` (`ZArchiveSharp.Tests` / `ZArchiveSharp.Benchmarks` / `ZArchiveSharp.Cli`) | — | Lives in the sibling `../CSharp_ZArchiveSharp` repo (own solution); consumed here as NuGet package `ZArchiveSharp` 1.4.0 (`ZArchiveSharp.Cli` is a `dotnet tool`, not a library reference) |
@@ -57,9 +57,9 @@ The solution contains:
 > (override → sibling → `PATH` + `-v` probe) in the core library — no per-app runners.
 
 > [!NOTE]
-> The Core project packs a NuGet package only via an explicit
-> `dotnet pack XISOSharp -c Release -o ./artifacts` (CI `pack` job, releases) —
-> plain `dotnet build` stays clean (`GeneratePackageOnBuild` is off).
+> The Core and CLI projects pack NuGet packages only via explicit
+> `dotnet pack` calls (CI `pack` job, releases) - plain `dotnet build` stays
+> clean (`GeneratePackageOnBuild` is off).
 
 ## Test
 
@@ -122,18 +122,25 @@ The library package (`XISOSharp`) is configured in `XISOSharp.csproj`:
 | Reproducibility | `Deterministic` + `ContinuousIntegrationBuild` on CI (repo-wide, incl. CLI/GUI binaries) |
 | Signing | Strong-named (`XISOSharp.snk`, committed — contributors sign with no setup) |
 | Trimming/AOT | `IsTrimmable`, AOT-compatible library surface (no in-repo AOT publish) |
-| API validation | `EnablePackageValidation` + strict mode (library only — apps ship as binaries, not NuGet) |
+| API validation | `EnablePackageValidation` + strict mode (library only; the CLI is a dotnet tool) |
 | Metadata | MIT license, README, icon, tags (`xiso`, `xbox`, `extract-xiso`, …) |
 
 Pack manually:
 
 ```bash
 dotnet pack XISOSharp -c Release -o ./artifacts
+dotnet pack XISOSharp.Cli -c Release -o ./artifacts
 ```
+
+`XISOSharp.Cli` is a framework-dependent .NET tool (`PackAsTool`, command
+`xisosharp`, `net8.0`/`net9.0`/`net10.0`/`net11.0`). It carries the same
+version, README and icon; `RuntimeIdentifiers`/`PublishSingleFile`/trimming are
+disabled while packing (`_IsPacking`) so the tool payload stays a normal
+framework-dependent build.
 
 ## Distribution artifacts
 
-Besides the NuGet package and the six RID bundles, the repository ships
+Besides the NuGet packages and the six RID bundles, the repository ships
 desktop-integration artifacts:
 
 | Artifact | Source | Validation |
@@ -196,8 +203,9 @@ tags (`v*` or bare `[0-9]*`, both accepted by MinVer and the publish gate):
     consistency checks.
 11. **package-install-smoke** - Windows installs the winget manifest and the
     Scoop bucket, macOS installs the Homebrew cask; each runs `xisosharp -v`.
-12. **pack** - after every gate: `dotnet pack` the library (the only published
-    package), optionally signs it, then uploads the nupkgs.
+12. **pack** - after every gate: `dotnet pack` the library and the
+    `XISOSharp.Cli` dotnet tool, smoke-test the tool package, optionally sign
+    the packages, then upload the nupkgs.
 13. **publish** (only on version tags, environment `nuget`) - push the nupkgs to
     nuget.org using the `NUGET_API_KEY` secret.
 
@@ -219,8 +227,8 @@ packages and GitHub Actions, and security updates are enabled repository-wide.
 
 Pushing a version tag (`1.6.0` or `v1.6.0`) does two independent things:
 
-- `ci.yml` packs and publishes `XISOSharp.<version>.nupkg` + `.snupkg` (the
-  library is the only NuGet package) to NuGet.
+- `ci.yml` packs and publishes `XISOSharp.<version>.nupkg` + `.snupkg` and
+  `XISOSharp.Cli.<version>.nupkg` to NuGet.
 - `release.yml` builds the six framework-dependent bundles from the same tag:
   Windows `release_<version>_<rid>.zip` (`win-x64`, `win-arm64`), Linux
   `release_<version>_<rid>.tar.gz` (`linux-x64`, `linux-arm64`) and macOS

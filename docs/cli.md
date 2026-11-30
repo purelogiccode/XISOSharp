@@ -2,8 +2,11 @@
 
 The `XISOSharp` command-line tool mirrors the original C tool's interface and adds a
 number of modern conveniences — **Redump archival** (XboxKit parity) and **xdvdfs parity**
-(`build-image`, CISO, checksum). This page is the complete reference: syntax, modes,
-options, validation flags, exit codes, and batch behavior.
+(`build-image`, CISO, checksum). Install it with
+`dotnet tool install --global XISOSharp.Cli` (command `xisosharp`) or use a
+release bundle; the syntax below uses `XISOSharp` for the bundle executable.
+This page is the complete reference: syntax, modes, options, validation flags,
+exit codes, and batch behavior.
 
 - [Syntax](#syntax)
 - [Modes](#modes)

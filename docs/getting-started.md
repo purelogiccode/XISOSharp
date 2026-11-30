@@ -20,6 +20,16 @@ command-line tool or the .NET library.
 
 ## Option 1 — The command-line tool
 
+### .NET tool (recommended)
+
+```bash
+dotnet tool install --global XISOSharp.Cli
+xisosharp -v
+```
+
+The framework-dependent tool targets .NET 8, 9, 10 and 11; install a matching
+runtime. Update with `dotnet tool update --global XISOSharp.Cli`.
+
 ### Build or download
 
 ```bash

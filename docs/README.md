@@ -131,7 +131,7 @@ sit at the repository root with no grouping folders.
 | Project | Description |
 |---|---|
 | `XISOSharp` | Class library (NuGet package `XISOSharp`) — complete read/write engine |
-| `XISOSharp.Cli` | Command-line tool `XISOSharp` (extract-xiso-compatible flags) |
+| `XISOSharp.Cli` | Command-line tool `XISOSharp` and `XISOSharp.Cli` dotnet tool (extract-xiso-compatible flags) |
 | `XISOSharp.Gui` | Avalonia desktop app (dark-only, shells out to the CLI) |
 | `XISOSharpTester` | WPF GUI for batch regression testing against the reference C tool (Windows-only) |
 | `XISOSharp.Tests` | xUnit test suite |

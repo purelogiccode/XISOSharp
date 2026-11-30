@@ -676,16 +676,37 @@ jobs:
             global.json
 
       - name: Restore
-        run: dotnet restore XISOSharp/XISOSharp.csproj
+        run: dotnet restore XISOSharp.Cli/XISOSharp.Cli.csproj
 
       - name: Build library
         run: dotnet build XISOSharp/XISOSharp.csproj --no-restore --configuration Release
 
       - name: Pack
-        # The library is the only packable project (it also carries strict
-        # package validation); .snupkg holds its symbols. The CLI ships as
-        # GitHub release bundles only.
-        run: dotnet pack XISOSharp/XISOSharp.csproj --no-build --configuration Release --output artifacts
+        # The library carries strict package validation and .snupkg symbols;
+        # the CLI packs as the XISOSharp.Cli framework-dependent dotnet tool
+        # (`dotnet tool install -g XISOSharp.Cli`, command `xisosharp`).
+        run: |
+          dotnet pack XISOSharp/XISOSharp.csproj --no-build --configuration Release --output artifacts
+          dotnet pack XISOSharp.Cli/XISOSharp.Cli.csproj --no-restore --configuration Release --output artifacts
+
+      - name: Smoke-test the CLI tool package
+        shell: bash
+        run: |
+          set -euo pipefail
+          pkg="$(find artifacts -maxdepth 1 -name 'XISOSharp.Cli.*.nupkg' -print -quit)"
+          if [ -z "$pkg" ]; then
+            echo "::error::XISOSharp.Cli package was not produced."
+            exit 1
+          fi
+          version="${pkg#artifacts/XISOSharp.Cli.}"
+          version="${version%.nupkg}"
+          tool_dir="$RUNNER_TEMP/xiso-tool"
+          rm -rf "$tool_dir"
+          dotnet tool install --tool-path "$tool_dir" --add-source artifacts \
+            --ignore-failed-sources XISOSharp.Cli --version "$version"
+          banner="$("$tool_dir/xisosharp" -v)"
+          echo "$banner"
+          grep -Eq '^XISOSharp v[0-9]+\.[0-9]+\.[0-9]+' <<< "$banner"
 
       - name: Sign packages (optional)
         # DST-01: NuGet author signing. Enable by adding the `NUGET_SIGNING_CERT`
