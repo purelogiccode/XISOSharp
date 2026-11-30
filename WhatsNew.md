@@ -15,8 +15,8 @@ behavior changes; the 2.1.0 STFS-to-ISO conversion and the four-TFM
   dependency warns on the older TFMs, so the pin keeps Release builds
   warning-free.
 - CI actions updated (`actions/dependency-review-action` 5.0.1,
-  `ossf/scorecard-action` 2.6.0), and the 2.1.0 winget/Scoop/Homebrew
-  manifests are refreshed from the published assets.
+  `ossf/scorecard-action` 2.6.0), and the winget/Scoop/Homebrew manifests are
+  refreshed from the published assets.
 - Package validation now compares against the published 2.1.0 baseline.
 
 ## Verification

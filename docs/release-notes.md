@@ -21,9 +21,9 @@ builds. No public API or CLI behavior changes.**
 
 ### Packaging
 
-- Refreshed the winget, Scoop and Homebrew manifests from the published 2.1.0
-  assets and recorded the 2.1.0 tag CI, release and Docker verification in the
-  project history.
+- Refreshed the winget, Scoop and Homebrew manifests from the published assets
+  and recorded the 2.1.0 tag CI, release and Docker verification in the project
+  history.
 
 ### Tests
 

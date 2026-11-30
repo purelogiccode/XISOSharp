@@ -31,7 +31,7 @@ AOT-compatible library + CLI.
 
 **2.1.1** is the latest release. It is a maintenance release with **no public
 API or CLI behavior changes**: Avalonia 12.2.0 for the desktop app, Serilog
-4.4.1, Meziantou.Analyzer 3.0.343, refreshed GitHub Actions and 2.1.0 package
+4.4.1, Meziantou.Analyzer 3.0.343, refreshed GitHub Actions and package
 manifests, and a SourceLink pin that keeps Release builds warning-free on
 `net8.0`/`net9.0`. The 2.1.0 feature set carries forward: **STFS-to-ISO
 conversion** via `convert` and `XisoReader.Rewrite`, which turn a single-file
