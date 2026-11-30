@@ -125,10 +125,10 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
 
 ### Versioning facts
 
-- **2.1.0 is published (2026-11-16).** Do not reuse the version or move the
-  `2.1.0` tag again. It adds STFS-to-ISO conversion and content-based STFS
-  detection on top of the 2.0.1 multi-target matrix; the next release must use
-  a new tag (e.g. `2.1.1` or later).
+- **2.1.1 is published (2026-11-29).** Do not reuse the version or move the
+  `2.1.1` tag again. It is a maintenance release on top of 2.1.0's STFS-to-ISO
+  conversion and content-based STFS detection; the next release must use a new
+  tag (e.g. `2.1.2` or later).
 - Version comes from git tags via **MinVer**. Never add or edit a `Version`
   property in a csproj.
 - Release tags are bare semver: `1.0.0`, `1.0.1`, `1.0.2` (`v1.0.2` also
