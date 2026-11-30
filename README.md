@@ -18,7 +18,7 @@
 [![Downloads](https://img.shields.io/github/downloads/purelogiccode/XISOSharp/total)](https://github.com/purelogiccode/XISOSharp/releases)
 [![Code size](https://img.shields.io/github/languages/code-size/purelogiccode/XISOSharp)](https://github.com/purelogiccode/XISOSharp)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey)](https://github.com/purelogiccode/XISOSharp)
-[![Avalonia](https://img.shields.io/badge/Avalonia-12.1.6-blueviolet)](https://avaloniaui.net/)
+[![Avalonia](https://img.shields.io/badge/Avalonia-12.2.0-blueviolet)](https://avaloniaui.net/)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/purelogiccode/XISOSharp/pulls)
 
 **XISOSharp is the most advanced library for managing Xbox XISO/XDVDFS images.**
@@ -29,13 +29,18 @@ Beyond the C baseline it merges the archival power of
 [xdvdfs](https://github.com/antangelo/xdvdfs) into one trimmable,
 AOT-compatible library + CLI.
 
-**2.1.0** is the latest release. It adds **STFS-to-ISO conversion**:
-`convert` and `XisoReader.Rewrite` turn a single-file XBLA/XBLIG package (even
-one misnamed `.iso`) into an optimized XISO by extracting its file table and
-repacking it, leaving the package untouched. STFS detection is content-based,
-the new `XisoImageFormat.Stfs` makes every sector-image API refuse a package
-with an actionable message, host-I/O diagnostics recognize the FAT32 4 GB
-limit, and truncated reads preserve the short read as an inner `IOException`.
+**2.1.1** is the latest release. It is a maintenance release with **no public
+API or CLI behavior changes**: Avalonia 12.2.0 for the desktop app, Serilog
+4.4.1, Meziantou.Analyzer 3.0.343, refreshed GitHub Actions and 2.1.0 package
+manifests, and a SourceLink pin that keeps Release builds warning-free on
+`net8.0`/`net9.0`. The 2.1.0 feature set carries forward: **STFS-to-ISO
+conversion** via `convert` and `XisoReader.Rewrite`, which turn a single-file
+XBLA/XBLIG package (even one misnamed `.iso`) into an optimized XISO by
+extracting its file table and repacking it, leaving the package untouched.
+STFS detection is content-based, the new `XisoImageFormat.Stfs` makes every
+sector-image API refuse a package with an actionable message, host-I/O
+diagnostics recognize the FAT32 4 GB limit, and truncated reads preserve the
+short read as an inner `IOException`.
 The 2.0.1 compatibility matrix remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`
 with C# 15. The 1.9.0 feature set carries forward: `disc-info`,
 `apply-skeleton`, `file-hashes`, `verify-dat`, parallel collection verbs,

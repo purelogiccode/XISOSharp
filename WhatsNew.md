@@ -1,3 +1,30 @@
+# What's New in 2.1.1
+
+_Release date: 2026-11-29._
+
+XISOSharp 2.1.1 is a maintenance release. There are no public API or CLI
+behavior changes; the 2.1.0 STFS-to-ISO conversion and the four-TFM
+(`net8.0`/`net9.0`/`net10.0`/`net11.0`) compatibility matrix carry forward.
+
+## Dependencies and builds
+
+- `Avalonia` 12.2.0 for the desktop app, `Serilog` 4.4.1 for the
+  CLI/GUI/Tester, and `Meziantou.Analyzer` 3.0.343.
+- `net8.0`/`net9.0` keep `Microsoft.SourceLink.GitHub` 10.0.403;
+  `net10.0`/`net11.0` use 11.0.100. SourceLink 11's `System.IO.Hashing` 11
+  dependency warns on the older TFMs, so the pin keeps Release builds
+  warning-free.
+- CI actions updated (`actions/dependency-review-action` 5.0.1,
+  `ossf/scorecard-action` 2.6.0), and the 2.1.0 winget/Scoop/Homebrew
+  manifests are refreshed from the published assets.
+- Package validation now compares against the published 2.1.0 baseline.
+
+## Verification
+
+The full suite is **2323 passed / 1 opt-in skip** on `net11.0` and **2245 passed
+/ 1 opt-in skip** on each of `net8.0`, `net9.0` and `net10.0`. Build, formatting,
+InspectCode and package validation are clean.
+
 # What's New in 2.1.0
 
 _Release date: 2026-11-16._

@@ -1,5 +1,36 @@
 # Release Notes
 
+## 2.1.1
+
+**Release date:** 2026-11-29.
+
+**Patch release: dependency and packaging refresh with warning-free Release
+builds. No public API or CLI behavior changes.**
+
+### Build and dependencies
+
+- `Avalonia` 12.1.6 → 12.2.0 (GUI), `Serilog` 4.4.0 → 4.4.1
+  (CLI/GUI/Tester), and `Meziantou.Analyzer` 3.0.341 → 3.0.343.
+- `net8.0`/`net9.0` keep `Microsoft.SourceLink.GitHub` 10.0.403. SourceLink 11
+  pulls `System.IO.Hashing` 11, whose build-transitive target warns on those
+  TFMs; `net10.0`/`net11.0` keep 11.0.100. This restores the warning-free
+  Release build documented for 2.1.0.
+- GitHub Actions: `actions/dependency-review-action` 5.0.1 and
+  `ossf/scorecard-action` 2.6.0.
+- Package validation baseline moves from 2.0.1 to 2.1.0.
+
+### Packaging
+
+- Refreshed the winget, Scoop and Homebrew manifests from the published 2.1.0
+  assets and recorded the 2.1.0 tag CI, release and Docker verification in the
+  project history.
+
+### Tests
+
+- `net11.0`: **2323 passed / 1 opt-in skip**
+- `net8.0`, `net9.0`, `net10.0`: **2245 passed / 1 opt-in skip** each
+- Build and InspectCode are warning-free; formatting and docs links are clean.
+
 ## 2.1.0
 
 **Release date:** 2026-11-16.

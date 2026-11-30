@@ -29,6 +29,7 @@ preserves the completed-work sections from the retired missing-feature plan
 | `2.0.0` | 2026-11-13 | Major release: .NET 11/C# 15 retarget; platform-native bundles (Windows `.zip`, Linux `.tar.gz`, macOS `.dmg`); drive-root picker fix; Docker, updater and packaging updates. Accidentally shipped net11-only and was superseded by 2.0.1. |
 | `2.0.1` | 2026-11-14 | Patch release: restores `net8.0`/`net9.0`/`net10.0` package, CLI, test and fixture-generator targets alongside `net11.0`; CI installs the runtime matrix for all four test hosts. |
 | `2.1.0` | 2026-11-16 | Minor release: XBLA/XBLIG STFS packages convert to optimized ISOs through `convert`/`XisoReader.Rewrite` (extract + repack); content-based STFS detection (`XisoImageFormat.Stfs`, misnamed `.iso` included); FAT32 file-too-large and truncated-read diagnostics; package baseline moves to 2.0.1. |
+| `2.1.1` | 2026-11-29 | Patch release: Avalonia 12.2.0, Serilog 4.4.1 and Meziantou.Analyzer 3.0.343; SourceLink 10.0.403 retained on `net8.0`/`net9.0` for warning-free Release builds; GitHub Actions and 2.1.0 package manifests refreshed; package validation baseline moves to 2.1.0. No public API or CLI behavior changes. |
 
 Release notes and per-release detail live in [Release Notes](release-notes.md) and
 [`WhatsNew.md`](https://github.com/purelogiccode/XISOSharp/blob/master/WhatsNew.md).
@@ -270,6 +271,8 @@ items became `BRF-11`…`BRF-13` in the (now retired) missing-feature plan.
 | 2026-11-16 | STFS-to-ISO conversion | 2.1.0 | `convert` and `XisoReader.Rewrite` extract an XBLA/XBLIG package's file table and repack it as an optimized XISO; content detection reports `XisoImageFormat.Stfs` (misnamed `.iso` included) and the sector-image APIs refuse it; `HostIoDiagnostics` maps FAT32 `ERROR_FILE_TOO_LARGE`/`EFBIG`; truncated reads preserve the inner `TruncatedCopyException`; create/rewrite summaries report real file/byte totals; conversion tree matches the `Extract-STFS` 1.0.0 reference byte-for-byte. |
 | 2026-11-16 | 2.1.0 verification | 2.1.0 | Suite 2323/1 on net11 and 2245/1 on each of net8/net9/net10; build 0 warnings (SourceLink 11 restricted to net10/net11); InspectCode 0; format and docs links clean; package baseline 2.0.1; master CI `43909738364` and release dry run `43909787120` green. |
 | 2026-11-16 | 2.1.0 released | 2.1.0 | Tag `3081e30`; tag CI `43916570501` green including NuGet publish; release `43916570706` green with six native bundles + SPDX; Docker `43916570538` green; packaging manifests refreshed. |
+| 2026-11-29 | 2.1.1 dependency refresh | 2.1.1 | Avalonia 12.2.0, Serilog 4.4.1 and Meziantou.Analyzer 3.0.343; SourceLink 10.0.403 restored on net8/net9 after the 11.0.100 bump reintroduced the System.IO.Hashing TFM warning; GitHub Actions bumped; 2.1.0 winget/Scoop/Homebrew manifests refreshed from the published assets. |
+| 2026-11-29 | 2.1.1 verification | 2.1.1 | Suite 2323/1 on net11 and 2245/1 on each of net8/net9/net10; build 0 warnings; InspectCode 0; format and docs links clean; pack against the 2.1.0 baseline succeeds. |
 
 ## Historical handoff (2026-11-07)
 

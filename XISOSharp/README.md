@@ -46,12 +46,15 @@ metadata for GOD/STFS, XEX thumbnail export, loose `.xex`/`.xbe` parsing,
 The reviewed 1.9.0 API cleanup also removes the 1.x StfsSharp compatibility
 facades; reference the `StfsSharp` package directly.
 
-XISOSharp 2.1.0 adds **STFS-to-ISO conversion**: `XisoReader.Rewrite` (and the
-CLI's `convert`) extracts a single-file XBLA/XBLIG package's file table and
-repacks it as an optimized XISO, leaving the package untouched. Detection is
-content-based (the new `XisoImageFormat.Stfs`), so a package misnamed `.iso` is
-refused by the sector-image APIs with an actionable message. The 2.0.1
-compatibility matrix remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15.
+XISOSharp 2.1.1 is a maintenance release with no public API changes; Release
+builds stay warning-free on `net8.0`/`net9.0` by keeping
+`Microsoft.SourceLink.GitHub` 10.0.403. The 2.1.0 feature set adds
+**STFS-to-ISO conversion**: `XisoReader.Rewrite` (and the CLI's `convert`)
+extracts a single-file XBLA/XBLIG package's file table and repacks it as an
+optimized XISO, leaving the package untouched. Detection is content-based (the
+new `XisoImageFormat.Stfs`), so a package misnamed `.iso` is refused by the
+sector-image APIs with an actionable message. The 2.0.1 compatibility matrix
+remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15.
 The 1.9.1 GUI folder-picker fixes carry forward, and the drive-root/non-local
 selection fix resolves Avalonia's relative URIs through `TryGetLocalPath`.
 
