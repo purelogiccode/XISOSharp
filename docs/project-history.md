@@ -276,7 +276,8 @@ items became `BRF-11`…`BRF-13` in the (now retired) missing-feature plan.
 | 2026-11-29 | 2.1.1 verification | 2.1.1 | Suite 2323/1 on net11 and 2245/1 on each of net8/net9/net10; build 0 warnings; InspectCode 0; format and docs links clean; pack against the 2.1.0 baseline succeeds; master CI `46332803913` green. |
 | 2026-11-29 | 2.1.1 released | 2.1.1 | Tag `1990ee1`; tag CI `46337293142` green including NuGet publish; release `46337293005` green with six native bundles + SPDX; Docker `46337293038` green; packaging manifests refreshed. |
 | 2026-11-29 | 2.2.0 CLI tool package | 2.2.0 | CLI packs as the `XISOSharp.Cli` framework-dependent dotnet tool (`PackAsTool`, command `xisosharp`, `net8.0`/`net9.0`/`net10.0`/`net11.0`) while the release bundles stay framework-dependent; CI packs both packages and smoke-tests the packed tool; SourceLink 10.0.403 restored on `net8.0`/`net9.0`; package validation baseline moves to 2.1.1. |
-| 2026-11-29 | 2.2.0 verification | 2.2.0 | Suite 2323/1 on net11 and 2245/1 on each of net8/net9/net10; build 0 warnings; InspectCode 0; format and docs links clean; library + CLI packs succeed; packed tool installs and `xisosharp -v` passes. |
+| 2026-11-29 | 2.2.0 verification | 2.2.0 | Suite 2323/1 on net11 and 2245/1 on each of net8/net9/net10; build 0 warnings; InspectCode 0; format and docs links clean; library + CLI packs succeed; packed tool installs and `xisosharp -v` passes; master CI `46344196135` green. |
+| 2026-11-29 | 2.2.0 released | 2.2.0 | Tag `9b5e68f`; tag CI `46346960251` green including NuGet publish of `XISOSharp` and `XISOSharp.Cli`; release `46346960344` green with six native bundles + SPDX; Docker `46346960361` green; packaging manifests refreshed. |
 
 ## Historical handoff (2026-11-07)
 
