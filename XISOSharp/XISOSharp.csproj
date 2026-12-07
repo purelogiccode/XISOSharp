@@ -75,7 +75,7 @@
               The library lives in the sibling CSharp_ZArchiveSharp repo (separate solution);
               local changes there are consumed here by publishing a new package version. -->
     <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="11.0.0" />
-    <PackageReference Include="ZArchiveSharp" Version="1.4.0" />
+    <PackageReference Include="ZArchiveSharp" Version="1.5.0" />
     <!-- CCISharp is consumed as a NuGet package (https://www.nuget.org/packages/CCISharp).
              The library lives in the sibling CSharp_CCISharp repo; local changes there are
              consumed here by publishing a new package version. -->
