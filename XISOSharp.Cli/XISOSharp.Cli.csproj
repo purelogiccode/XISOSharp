@@ -39,11 +39,11 @@
     <ProjectReference Include="$(RepoRoot)XISOSharp\XISOSharp.csproj" />
     <None Include="README.md" Pack="true" PackagePath="\" />
     <None Include="icon\icon.png" Pack="true" PackagePath="\" />
-    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="11.0.0" />
-    <PackageReference Include="Serilog" Version="4.4.1" />
-    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
-    <PackageReference Include="Serilog.Sinks.Debug" Version="3.0.0" />
-    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="11.0.1" />
+    <PackageReference Include="Serilog" Version="4.4.2" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
+    <PackageReference Include="Serilog.Sinks.Debug" Version="3.0.1" />
+    <PackageReference Include="Serilog.Sinks.File" Version="8.0.0" />
   </ItemGroup>
 
   <!-- Version stamps (Version/InformationalVersion/FileVersion) derived from git tags, same as the library. -->
@@ -99,7 +99,7 @@
   </Target>
 
   <ItemGroup>
-    <PackageReference Include="Meziantou.Analyzer" Version="3.0.343">
+    <PackageReference Include="Meziantou.Analyzer" Version="3.0.354">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
