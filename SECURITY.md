@@ -4,11 +4,15 @@
 
 | Version | Supported |
 | --- | --- |
-| 1.6.x | :white_check_mark: |
-| < 1.6 | :x: |
+| 2.2.x | :white_check_mark: |
+| < 2.2 | :x: |
 
-Security fixes ship in the latest minor release. Pre-release builds
-(`*-alpha.*`, `*-beta.*`) are not supported.
+Security fixes ship in the latest minor release (currently the 2.2 line,
+including 2.2.1). Pre-release builds (`*-alpha.*`, `*-beta.*`) are not
+supported. The `net8.0` and `net9.0` compatibility targets reached end of life
+on 10 November 2026; see the
+[Support Policy](https://github.com/purelogiccode/XISOSharp/blob/master/docs/support-policy.md)
+for the target matrix.
 
 ## Reporting a vulnerability
 
