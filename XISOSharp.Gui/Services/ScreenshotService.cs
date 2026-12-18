@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
@@ -27,17 +28,32 @@ internal static class ScreenshotService
 
     /// <summary>
     /// Gets the primary screenshot folder: <c>Screenshot</c> beside the running
-    /// executable. Uses the process executable path when available so published
-    /// single-file builds do not resolve inside the temp extraction directory.
+    /// executable. Uses the process executable path when it is the entry
+    /// assembly so published single-file builds do not resolve inside the temp
+    /// extraction directory; test hosts and <c>dotnet</c> launches fall back to
+    /// <see cref="AppContext.BaseDirectory"/>.
     /// </summary>
     internal static string PrimaryFolder
     {
         get
         {
+            string baseDirectory = AppContext.BaseDirectory;
             string? processPath = Environment.ProcessPath;
-            string baseDirectory = !string.IsNullOrEmpty(processPath)
-                ? Path.GetDirectoryName(processPath) ?? AppContext.BaseDirectory
-                : AppContext.BaseDirectory;
+            if (!string.IsNullOrEmpty(processPath))
+            {
+                string? processDirectory = Path.GetDirectoryName(processPath);
+                string? entryAssemblyName = Assembly.GetEntryAssembly()?.GetName().Name;
+                if (!string.IsNullOrEmpty(processDirectory)
+                    && !string.IsNullOrEmpty(entryAssemblyName)
+                    && string.Equals(
+                        Path.GetFileNameWithoutExtension(processPath),
+                        entryAssemblyName,
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    baseDirectory = processDirectory;
+                }
+            }
+
             return Path.Combine(baseDirectory, FolderName);
         }
     }
