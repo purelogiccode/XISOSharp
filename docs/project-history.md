@@ -283,6 +283,7 @@ items became `BRF-11`…`BRF-13` in the (now retired) missing-feature plan.
 | 2026-12-18 | 2.2.1 verification | 2.2.1 | Suite 2348/1 on net11 and 2270/1 on each of net8/net9/net10; build 0 warnings; InspectCode 0; format and docs links clean; package validation baseline moves to 2.2.0. |
 | 2026-12-18 | 2.2.1 security setup | 2.2.1 | Security tab audited: Dependabot alerts and security updates, CodeQL, secret scanning with push protection, private vulnerability reporting and the `Protect master` ruleset verified; `SECURITY.md` updated to the `2.2.x` support window; non-provider patterns and validity checks remain unavailable on the free organization plan. |
 | 2026-12-18 | 2.2.1 released | 2.2.1 | Tag `b4c52cb`; tag CI `50363460934` green including NuGet publish of `XISOSharp` and `XISOSharp.Cli` 2.2.1; release `50363460908` green with six native bundles + SPDX; Docker `50363460843` green; packaging manifests refreshed. |
+| 2026-12-18 | Update download redirect | post-2.2.1 | CLI update notices and the GUI update prompt now open the matching platform asset download URL, falling back to the release page/releases index when no asset is attached; suite 2360/1 on net11 and 2276/1 on each of net8/net9/net10. |
 
 ## Historical handoff (2026-11-07)
 

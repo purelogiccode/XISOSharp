@@ -57,10 +57,10 @@
                 ToolTip.Tip="Close this message without opening the page" />
         <Button Name="AcceptButton"
                 Classes="accent"
-                Content="Open GitHub"
+                Content="Download"
                 Click="Accept_Click"
                 IsDefault="True"
-                ToolTip.Tip="Open the release page in the default browser" />
+                ToolTip.Tip="Open the download URL in the default browser" />
       </StackPanel>
     </StackPanel>
   </Border>

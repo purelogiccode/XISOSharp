@@ -229,4 +229,31 @@ public class UpdateCheckerExtraTests : IDisposable
         using JsonDocument doc = JsonDocument.Parse(json);
         Assert.Null(UpdateChecker.FindAssetUrl(doc.RootElement, "1.2.3", "win-x64"));
     }
+
+    /// <summary>Verifies update redirects prefer the matching platform asset download URL.</summary>
+    [Fact]
+    public void DownloadUrl_AssetPresent_ReturnsAssetUrl()
+    {
+        Assert.Equal(
+            "https://github.com/purelogiccode/XISOSharp/releases/download/1.2.3/release_1.2.3_win-x64.zip",
+            UpdateChecker.DownloadUrl(
+                "https://github.com/purelogiccode/XISOSharp/releases/download/1.2.3/release_1.2.3_win-x64.zip",
+                "https://github.com/purelogiccode/XISOSharp/releases/tag/1.2.3"));
+    }
+
+    /// <summary>Verifies update redirects fall back to the release page, then the releases index.</summary>
+    [Theory]
+    [InlineData(null, "https://github.com/purelogiccode/XISOSharp/releases/tag/1.2.3",
+        "https://github.com/purelogiccode/XISOSharp/releases/tag/1.2.3")]
+    [InlineData("", "https://github.com/purelogiccode/XISOSharp/releases/tag/1.2.3",
+        "https://github.com/purelogiccode/XISOSharp/releases/tag/1.2.3")]
+    [InlineData("   ", "https://github.com/purelogiccode/XISOSharp/releases/tag/1.2.3",
+        "https://github.com/purelogiccode/XISOSharp/releases/tag/1.2.3")]
+    [InlineData(null, null, "https://github.com/purelogiccode/XISOSharp/releases")]
+    [InlineData("", "", "https://github.com/purelogiccode/XISOSharp/releases")]
+    public void DownloadUrl_AssetMissing_FallsBackToReleasePage(string? assetUrl, string? releaseUrl,
+        string expected)
+    {
+        Assert.Equal(expected, UpdateChecker.DownloadUrl(assetUrl, releaseUrl));
+    }
 }

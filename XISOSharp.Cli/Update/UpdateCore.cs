@@ -396,6 +396,14 @@ internal static class UpdateCore
     }
 
     /// <summary>
+    /// Returns the URL to open for a newer release: the matching platform
+    /// asset download URL when present, otherwise the release page (falling
+    /// back to the releases index).
+    /// </summary>
+    internal static string DownloadUrl(string? assetUrl, string? releaseUrl) =>
+        !string.IsNullOrWhiteSpace(assetUrl) ? assetUrl : ReleasePageUrl(releaseUrl);
+
+    /// <summary>
     /// Returns the release page URL to open, falling back to the releases
     /// index when the payload carries no URL.
     /// </summary>

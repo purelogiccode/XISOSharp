@@ -94,16 +94,17 @@ dotnet publish XISOSharp.Cli -c Release -f net11.0 -r win-x64 --self-contained
 On every launch the CLI compares its version against the latest GitHub release
 (at most one network request per 24 hours — the result is cached under
 `%LocalAppData%/XISOSharp/update-check.json`). When a newer release exists you get
-a stderr notice with the release URL and the matching platform asset
+a stderr notice with the matching platform asset download URL
 (`release_<version>_<rid>.<ext>`: Windows `.zip`, Linux `.tar.gz`, macOS `.dmg`;
-e.g. `release_1.0.0_win-x64.zip`), and on an interactive console you are offered
-to open the release page in your browser.
+e.g. `release_1.0.0_win-x64.zip`) and release notes URL, and on an interactive
+console you are offered to open that download URL in your browser (falling back
+to the release page when the asset is absent).
 
 ```text
 [UPDATE] XISOSharp 1.0.3 is available (you have 1.0.2).
 [UPDATE] Download: https://github.com/purelogiccode/XISOSharp/releases/download/1.0.3/release_1.0.3_win-x64.zip
 [UPDATE] Release notes: https://github.com/purelogiccode/XISOSharp/releases/tag/1.0.3
-Open the release page in your browser now? [y/N]:
+Open the download URL in your browser now? [y/N]:
 ```
 
 Skipped (no network, no output) for `-q`/`-Q`/`-v` runs and under test hosts.

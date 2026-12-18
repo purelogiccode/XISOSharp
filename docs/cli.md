@@ -694,11 +694,12 @@ XISOSharp --checksum game.iso
 - **Automatic update checks:** every launch compares the running version against
   the latest GitHub release (at most one request per 24 h, cached in
   `%LocalAppData%/XISOSharp/update-check.json`). A newer release prints an
-  `[UPDATE]` notice to stderr with the release URL and the matching platform
-  asset (`release_<version>_<rid>.<ext>`: Windows `.zip`, Linux `.tar.gz`,
+  `[UPDATE]` notice to stderr with the matching platform asset download URL
+  (`release_<version>_<rid>.<ext>`: Windows `.zip`, Linux `.tar.gz`,
   macOS `.dmg`; RIDs `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`,
-  `MacOsX-x64`, `MacOsX-arm64`), and offers to open the release page on
-  interactive consoles. Skipped for `-q`/`-Q`/`-v`, test hosts, and
+  `MacOsX-x64`, `MacOsX-arm64`) and release notes URL, and offers to open that
+  download URL on interactive consoles (falling back to the release page when
+  the asset is absent). Skipped for `-q`/`-Q`/`-v`, test hosts, and
   `XISO_NO_UPDATE_CHECK=1`; never fails the run, never files a bug report.
 
 See also: [Getting Started](getting-started.md) · [Validation](validation.md) ·

@@ -11,8 +11,10 @@ namespace XISOSharp.Cli;
 /// GitHub release update check for the CLI. Once per launch (at most one
 /// network request per 24 hours, daily result cached on disk) the latest
 /// GitHub release is compared against the running version. When a newer
-/// release exists the user is notified on stderr with the release URL and,
-/// on an interactive console, offered to open it in a browser.
+/// release exists the user is notified on stderr with the platform asset
+/// download URL (and release notes URL) and, on an interactive console,
+/// offered to open the download URL in a browser (falling back to the release
+/// page when no asset is attached).
 /// Release assets follow the <c>release_&lt;version&gt;_&lt;rid&gt;.&lt;ext&gt;</c>
 /// convention: zip on Windows, tar.gz on Linux, dmg on macOS (e.g.
 /// <c>release_1.0.0_win-x64.zip</c>, <c>release_1.0.0_linux-x64.tar.gz</c>).
@@ -104,6 +106,10 @@ internal static class UpdateChecker
     internal static string? FindAssetUrl(JsonElement release, string tag, string rid) =>
         UpdateCore.FindAssetUrl(release, tag, rid);
 
+    /// <summary>Picks the URL to open: platform asset download URL, else release page.</summary>
+    internal static string DownloadUrl(string? assetUrl, string? releaseUrl) =>
+        UpdateCore.DownloadUrl(assetUrl, releaseUrl);
+
     /// <summary>Per-user cache file path for the daily probe result.</summary>
     internal static string DefaultCachePath() => UpdateCore.DefaultCachePath();
 
@@ -136,23 +142,24 @@ internal static class UpdateChecker
                 Logger.LogErr($"[UPDATE] Release notes: {latest.Url}\n");
             }
 
+            string downloadUrl = UpdateCore.DownloadUrl(latest.AssetUrl, latest.Url);
+
             Logger.LogErr($"[UPDATE] Set {DisableEnvVar}=1 to disable this check.\n");
 
             // Offer the redirect only on an interactive console: scripts and
             // pipes get the notice above, never a blocking prompt.
-            if (!Environment.UserInteractive || Console.IsInputRedirected || Console.IsOutputRedirected ||
-                string.IsNullOrWhiteSpace(latest.Url))
+            if (!Environment.UserInteractive || Console.IsInputRedirected || Console.IsOutputRedirected)
             {
                 return;
             }
 
-            Console.Error.Write("Open the release page in your browser now? [y/N]: ");
+            Console.Error.Write("Open the download URL in your browser now? [y/N]: ");
             string? answer = Console.ReadLine();
             if (string.Equals(answer?.Trim(), "y", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(answer?.Trim(), "yes", StringComparison.OrdinalIgnoreCase))
             {
-                _ = Process.Start(new ProcessStartInfo(latest.Url) { UseShellExecute = true });
-                Logger.LogErr("[UPDATE] Opening the release page.\n");
+                _ = Process.Start(new ProcessStartInfo(downloadUrl) { UseShellExecute = true });
+                Logger.LogErr("[UPDATE] Opening the download URL.\n");
             }
         }
         catch (Exception ex)

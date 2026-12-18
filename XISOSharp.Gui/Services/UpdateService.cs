@@ -61,7 +61,10 @@ internal static class UpdateService
                 return null;
             }
 
-            return new UpdateCheckResult(local, latest.Tag, UpdateCore.ReleasePageUrl(latest.Url));
+            return new UpdateCheckResult(
+                local,
+                latest.Tag,
+                UpdateCore.DownloadUrl(latest.AssetUrl, latest.Url));
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or JsonException
                                        or InvalidOperationException)
@@ -101,4 +104,14 @@ internal static class UpdateService
     /// <param name="url">Release URL from the API payload.</param>
     /// <returns>Absolute URL for the browser.</returns>
     internal static string ReleasePageUrl(string? url) => UpdateCore.ReleasePageUrl(url);
+
+    /// <summary>
+    /// Returns the URL to open for a newer release: the matching platform
+    /// asset download URL when present, otherwise the release page.
+    /// </summary>
+    /// <param name="assetUrl">Platform asset download URL from the API payload.</param>
+    /// <param name="releaseUrl">Release page URL from the API payload.</param>
+    /// <returns>Absolute download or release page URL for the browser.</returns>
+    internal static string DownloadUrl(string? assetUrl, string? releaseUrl) =>
+        UpdateCore.DownloadUrl(assetUrl, releaseUrl);
 }

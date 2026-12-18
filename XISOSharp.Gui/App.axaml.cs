@@ -87,7 +87,7 @@ public class App : Application
 
     /// <summary>
     /// Probes GitHub for a newer release once at startup and, when one exists,
-    /// asks the user whether to open the release page. Best effort: failures
+    /// asks the user whether to open its download URL. Best effort: failures
     /// are debug-logged and never block or fail startup.
     /// </summary>
     private static async Task CheckForUpdatesAsync(MainViewModel viewModel, MainWindow window)
@@ -100,6 +100,10 @@ public class App : Application
                 return;
             }
 
+            string tag = update.LatestTag.TrimStart('v', 'V');
+            string localVersion = update.LocalVersion;
+            string downloadUrl = update.DownloadUrl;
+
             await Dispatcher.UIThread.InvokeAsync(async () =>
             {
                 if (!await WaitForShownAsync(window).ConfigureAwait(true))
@@ -107,17 +111,16 @@ public class App : Application
                     return;
                 }
 
-                string tag = update.LatestTag.TrimStart('v', 'V');
                 bool open = await MessageBoxWindow.ShowAsync(
                     window,
                     "Update available",
-                    $"XISOSharp {tag} is available (you have {update.LocalVersion}).\n\n" +
-                    "Open the GitHub release page to download the new version?",
-                    "Open GitHub",
+                    $"XISOSharp {tag} is available (you have {localVersion}).\n\n" +
+                    "Open the download URL in your browser?",
+                    "Download",
                     "Later").ConfigureAwait(true);
-                if (open && !UrlOpener.TryOpen(update.ReleaseUrl))
+                if (open && !UrlOpener.TryOpen(downloadUrl))
                 {
-                    viewModel.LogMessage("[GUI] Could not open the release page in the default browser.");
+                    viewModel.LogMessage("[GUI] Could not open the download URL in the default browser.");
                 }
             }).ConfigureAwait(false);
         }
