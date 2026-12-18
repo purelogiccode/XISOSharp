@@ -17,8 +17,13 @@ internal static class CisoSplitFile
     /// mirroring Rust <c>Path::with_extension(format!("{n}.cso"))</c>:
     /// <c>game.cso</c> → <c>game.1.cso</c>, <c>game</c> → <c>game.1.cso</c>, <c>a.b.cso</c> → <c>a.b.1.cso</c>.
     /// </summary>
-    internal static string PartPath(string outputCsoPath, long partIndex) =>
-        Path.ChangeExtension(outputCsoPath, $"{partIndex + 1}.cso");
+    internal static string PartPath(string outputCsoPath, long partIndex)
+    {
+        string stem = outputCsoPath.EndsWith(".cso", StringComparison.OrdinalIgnoreCase)
+            ? outputCsoPath[..^4]
+            : outputCsoPath;
+        return $"{stem}.{partIndex + 1}.cso";
+    }
 
     /// <summary>
     /// Returns true when <paramref name="path"/> refers to the first part of a split CSO
@@ -32,12 +37,24 @@ internal static class CisoSplitFile
     internal static List<FileStream> OpenParts(string firstPartPath, FileShare share = FileShare.Read)
     {
         List<FileStream> parts = new();
-        foreach (string partPath in DiscoverPartPaths(firstPartPath))
+        try
         {
-            parts.Add(new FileStream(partPath, FileMode.Open, FileAccess.Read, share, 65536));
-        }
+            foreach (string partPath in DiscoverPartPaths(firstPartPath))
+            {
+                parts.Add(new FileStream(partPath, FileMode.Open, FileAccess.Read, share, 65536));
+            }
 
-        return parts;
+            return parts;
+        }
+        catch
+        {
+            foreach (FileStream part in parts)
+            {
+                part.Dispose();
+            }
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -54,11 +71,12 @@ internal static class CisoSplitFile
         }
 
         string baseName = firstPartPath[..^PartSuffixLength];
+        string extension = firstPartPath[^4..];
         for (int i = 1; ; i++)
         {
             // Append rather than ChangeExtension: a dotted base (`My.Game.1.cso`
             // -> `My.Game`) must yield `My.Game.2.cso`, not `My.2.cso`.
-            string partPath = $"{baseName}.{i}.cso";
+            string partPath = $"{baseName}.{i}{extension}";
             if (!File.Exists(partPath)) break;
             parts.Add(partPath);
         }
@@ -77,13 +95,13 @@ internal static class CisoSplitFile
         string prefix = stem + ".";
         try
         {
-            foreach (string candidate in Directory.EnumerateFiles(directory, prefix + "*.cso"))
+            foreach (string candidate in Directory.EnumerateFiles(directory))
             {
                 string name = Path.GetFileName(candidate);
                 if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!name.EndsWith(".cso", StringComparison.OrdinalIgnoreCase)) continue;
 
-                string digits = name[prefix.Length..^".cso".Length];
+                string digits = name[prefix.Length..^4];
                 if (!int.TryParse(digits, System.Globalization.NumberStyles.None,
                         System.Globalization.CultureInfo.InvariantCulture, out int index))
                 {

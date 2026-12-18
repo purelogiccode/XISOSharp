@@ -108,6 +108,8 @@ public static class XisoZarchive
     {
         ct.ThrowIfCancellationRequested();
         string outZar = zarPath ?? DeriveZarPath(isoPath);
+        if (XisoPaths.AreSamePath(isoPath, outZar))
+            throw new IOException("Source and destination paths are the same");
         using FileStream isoFs = new(isoPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
         return CreateZar(isoFs, isoOffset, outZar, false, quiet, ct, compressor, progress);
     }
@@ -141,6 +143,8 @@ public static class XisoZarchive
         IProgress<ZarProgress>? progress = null)
     {
         ct.ThrowIfCancellationRequested();
+        if (!string.IsNullOrEmpty(isoFs.Name) && XisoPaths.AreSamePath(isoFs.Name, zarPath))
+            throw new IOException("Source and destination paths are the same");
         if (!quiet) Logger.Log($"[INFO] Writing ZArchive to {zarPath}\n");
         // Only a destination this call started writing may be deleted on
         // failure: a parse error before packing must leave an existing .zar
@@ -305,6 +309,41 @@ public static class XisoZarchive
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    /// <summary>
+    /// Computes the hash of a ZArchive entry after applying the <c>.xbe</c> media-enable
+    /// patch, mirroring <see cref="XisoReader.ComputeFileHashWithMediaEnablePatch"/>.
+    /// </summary>
+    internal static byte[]? ComputeFileHashWithMediaEnablePatch(string zarPath, string internalPath,
+        HashAlgorithmName algorithm)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(zarPath);
+        ArgumentNullException.ThrowIfNull(internalPath);
+
+        using ZArchiveReader reader = OpenZarOrThrow(zarPath);
+        if (!TryResolveZarFile(reader, internalPath, out uint node, out ulong size, out bool isDirectory))
+            return null;
+        if (isDirectory)
+            throw new InvalidDataException($"Cannot hash a directory: {internalPath}");
+
+        long length = (long)size;
+        ulong consumed = 0;
+        try
+        {
+            // ReSharper disable once AccessToDisposedClosure — read runs synchronously inside ComputeHash.
+            return MediaEnableHasher.ComputeHash(algorithm, length, (buffer, offset, count) =>
+            {
+                ulong read = reader.ReadFromFile(node, consumed, buffer.AsSpan(offset, count));
+                consumed += read;
+                return (int)read;
+            });
+        }
+        catch (TruncatedCopyException ex)
+        {
+            throw new InvalidDataException(
+                $"Truncated ZArchive file data for {internalPath}: expected {size}, remaining {size - consumed}.", ex);
         }
     }
 
@@ -781,6 +820,17 @@ public static class XisoZarchive
         int depth = 0,
         bool isRoot = false)
     {
+        // Hardening (#16): bound subdirectory nesting - a corrupt subdir cycle
+        // throws a named error instead of recursing until the stack overflows.
+        // Intra-table AVL depth is bounded by the explicit in-order stack below,
+        // so a pathological left-skewed table is packed instead of being cut off
+        // at MaxTocDepth (Phase 4 follow-up).
+        if (depth > Constants.MaxTocDepth)
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry: maximum directory depth {Constants.MaxTocDepth} exceeded (possible directory cycle).");
+        }
+
         if (dirSize == 0)
         {
             // A zero-size nested dirent is a real-world xdvdfs quirk (empty
@@ -793,16 +843,6 @@ public static class XisoZarchive
         }
 
         if (childOffset >= dirSize) return;
-        // Hardening (#16): bound subdirectory nesting — a corrupt subdir cycle
-        // throws a named error instead of recursing until the stack overflows.
-        // Intra-table AVL depth is bounded by the explicit in-order stack below,
-        // so a pathological left-skewed table is packed instead of being cut off
-        // at MaxTocDepth (Phase 4 follow-up).
-        if (depth > Constants.MaxTocDepth)
-        {
-            throw new XisoFormatException(
-                $"invalid TOC entry: maximum directory depth {Constants.MaxTocDepth} exceeded (possible directory cycle).");
-        }
 
         visited ??= [];
         List<ParseEntry> pending = [];
@@ -815,10 +855,16 @@ public static class XisoZarchive
                 next = null;
                 if (offset < dirSize)
                 {
+                    if (offset < 0 || offset > (long)dirSize - Constants.FilenameOffset)
+                    {
+                        throw new XisoFormatException(
+                            $"invalid TOC entry: entry header at offset {offset} exceeds directory table size {dirSize}.");
+                    }
+
                     if (!visited.Add(offset))
                     {
                         throw new XisoFormatException(
-                            $"invalid TOC entry: directory cycle detected — table offset {offset} was already visited.");
+                            $"invalid TOC entry: directory cycle detected - table offset {offset} was already visited.");
                     }
 
                     if (visited.Count > Constants.MaxTocEntriesPerTable)
@@ -836,6 +882,12 @@ public static class XisoZarchive
                     uint entrySize = ReadUInt(isoFs);
                     byte attrs = (byte)isoFs.ReadByte();
                     byte nameLen = (byte)isoFs.ReadByte();
+                    if (offset + Constants.FilenameOffset + nameLen > dirSize)
+                    {
+                        throw new XisoFormatException(
+                            $"invalid TOC entry: name at offset {offset} exceeds directory table size {dirSize}.");
+                    }
+
                     byte[] nameBytes = new byte[nameLen];
                     if (nameLen > 0)
                     {
@@ -873,7 +925,14 @@ public static class XisoZarchive
                                 $"{Constants.MaxTocStackFrames} frames (possible corrupt offset chain).");
                         }
 
-                        next = (long)left * 4;
+                        long leftOffset = (long)left * 4;
+                        if (leftOffset >= dirSize)
+                        {
+                            throw new XisoFormatException(
+                                $"invalid TOC entry: left child offset {leftOffset} points outside directory table size {dirSize}.");
+                        }
+
+                        next = leftOffset;
                         continue;
                     }
 
@@ -881,7 +940,14 @@ public static class XisoZarchive
 
                     if (right != 0 && right != 0xFFFF)
                     {
-                        next = (long)right * 4;
+                        long rightOffset = (long)right * 4;
+                        if (rightOffset >= dirSize)
+                        {
+                            throw new XisoFormatException(
+                                $"invalid TOC entry: right child offset {rightOffset} points outside directory table size {dirSize}.");
+                        }
+
+                        next = rightOffset;
                         continue;
                     }
                 }
@@ -895,7 +961,14 @@ public static class XisoZarchive
                 AddParseNode(isoFs, isoOffset, parent, names, lookup, entry, depth);
                 if (entry.Right != 0 && entry.Right != 0xFFFF)
                 {
-                    next = (long)entry.Right * 4;
+                    long rightOffset = (long)entry.Right * 4;
+                    if (rightOffset >= dirSize)
+                    {
+                        throw new XisoFormatException(
+                            $"invalid TOC entry: right child offset {rightOffset} points outside directory table size {dirSize}.");
+                    }
+
+                    next = rightOffset;
                     resumed = true;
                     break;
                 }

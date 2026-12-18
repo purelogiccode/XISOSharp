@@ -323,15 +323,32 @@ public static class XisoWriter
 
             int slashPos = dir.LastIndexOfAny([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]) + 1;
             isoDir = dir[slashPos..];
-            if (isoDir is "." or "..")
+
+            bool isFilesystemRoot = false;
+            try
             {
-                // A relative source such as `-c .` / `-c ..` has no usable last
-                // component; use the resolved directory's own name and default
-                // the output to its parent.
+                string fullSource = Path.GetFullPath(rootDirectory);
+                string? pathRoot = Path.GetPathRoot(fullSource);
+                isFilesystemRoot = !string.IsNullOrEmpty(pathRoot) &&
+                    string.Equals(XisoPaths.TrimTrailingSeparators(fullSource).TrimEnd(
+                            Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        pathRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        XisoPaths.PathComparison);
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or IOException)
+            {
+                Logger.LogDebug($"Source root probe failed for '{rootDirectory}': {ex.Message}");
+            }
+
+            if (isoDir is "." or ".." || string.IsNullOrEmpty(isoDir) || isFilesystemRoot)
+            {
+                // A relative source such as `-c .` / `-c ..` or a filesystem root
+                // has no usable last input component; use the resolved directory's
+                // own name (falling back to "root") and default output to its parent.
                 string resolvedSource = Path.TrimEndingDirectorySeparator(sourceRootPath ?? rootDirectory);
                 isoDir = Path.GetFileName(resolvedSource);
-                if (isoDir.Length == 0)
-                    isoDir = Constants.PathCharStr;
+                if (string.IsNullOrEmpty(isoDir))
+                    isoDir = "root";
 
                 try
                 {
@@ -412,7 +429,22 @@ public static class XisoWriter
         // never needs to change the process working directory.
         if (inRoot != null && sourceStream == null)
         {
-            AssignHostPaths(inRoot, Path.Combine(cwd, isoDir));
+            string hostRoot = Path.Combine(cwd, isoDir);
+            if (!string.IsNullOrEmpty(rootDirectory))
+            {
+                try
+                {
+                    hostRoot = Path.IsPathRooted(rootDirectory)
+                        ? Path.GetFullPath(rootDirectory)
+                        : Path.GetFullPath(Path.Combine(cwd, rootDirectory));
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+                {
+                    Logger.LogDebug($"Source root resolve failed for '{rootDirectory}': {ex.Message}");
+                }
+            }
+
+            AssignHostPaths(inRoot, hostRoot);
         }
 
         long totalBytes = 0;
@@ -547,8 +579,12 @@ public static class XisoWriter
                 }
                 else
                 {
-                    sourceStream.Seek(Constants.HeaderOffset + Constants.HeaderDataLength +
-                                      Constants.SectorOffsetSize + Constants.DirTableSize + sourceDiscLseek,
+                    long headerBase = XisoReader.TryFindHeaderBase(sourceStream, sourceDiscLseek,
+                        out long detectedHeader)
+                        ? detectedHeader
+                        : sourceDiscLseek + Constants.HeaderOffset;
+                    sourceStream.Seek(headerBase + Constants.HeaderDataLength +
+                                      Constants.SectorOffsetSize + Constants.DirTableSize,
                         SeekOrigin.Begin);
                     Span<byte> ftBuf = stackalloc byte[8];
                     sourceStream.ReadExactly(ftBuf);
@@ -714,7 +750,8 @@ public static class XisoWriter
                     : Constants.PathCharStr,
                 PrependOffset = ctx.PrependOffset,
                 SourceDiscLseek = ctx.SourceDiscLseek,
-                IsRemap = ctx.IsRemap
+                IsRemap = ctx.IsRemap,
+                Progress = ctx.Progress
             };
 
             ctx.StructuredProgress?.Report(new ProgressInfo(
@@ -758,12 +795,6 @@ public static class XisoWriter
                 xisoFs.Write(emptySector);
             }
 
-            // Propagate this directory's counts to the caller's context. The
-            // traversal hands each directory a fresh sub-context, so without
-            // this the root context (the success summary and Logger.Total*)
-            // always reported 0 files / 0 bytes.
-            ctx.FilesWritten += subCtx.FilesWritten;
-            ctx.BytesWritten += subCtx.BytesWritten;
         }
 
         return 0;
@@ -877,12 +908,12 @@ public static class XisoWriter
                     bm ??= new BoyerMoore(Constants.MediaEnable);
                     bm.Init();
 
-                    buf[written + n] = 0;
-                    int searchEnd = written + n;
+                    int available = written + n;
+                    buf[available] = 0;
                     int searchPos = 0;
-                    while (searchPos < searchEnd)
+                    while (searchPos < available)
                     {
-                        int found = bm.Search(buf, searchPos, searchEnd - searchPos);
+                        int found = bm.Search(buf, searchPos, available - searchPos);
                         if (found < 0) break;
 
                         buf[found + Constants.MediaEnableBytePos] = Constants.MediaEnableByte;
@@ -892,13 +923,23 @@ public static class XisoWriter
                     if (bytes > 0)
                     {
                         const int overlap = Constants.MediaEnableLength - 1;
-                        xisoFs.Write(buf, 0, written + n - overlap);
-                        Array.Copy(buf, written + n - overlap, buf, 0, overlap);
-                        written = overlap;
+                        int emit = available - overlap;
+                        if (emit > 0)
+                        {
+                            xisoFs.Write(buf, 0, emit);
+                            Array.Copy(buf, emit, buf, 0, overlap);
+                            written = overlap;
+                        }
+                        else
+                        {
+                            // A short first read (fewer than the 7 overlap bytes)
+                            // stays buffered until more data arrives.
+                            written = available;
+                        }
                     }
                     else
                     {
-                        xisoFs.Write(buf, 0, written + n);
+                        xisoFs.Write(buf, 0, available);
                         written = 0;
                     }
                 }
@@ -907,6 +948,14 @@ public static class XisoWriter
                     xisoFs.Write(buf, 0, written + n);
                     written = 0;
                 }
+            }
+
+            // An early EOF while patching left the overlap tail buffered; emit
+            // it so a truncated .xbe keeps its final bytes instead of trailing
+            // padding. Non-.xbe writes always leave written == 0.
+            if (written > 0)
+            {
+                xisoFs.Write(buf, 0, written);
             }
 
             uint originalSize = avl.FileSize;
@@ -1036,7 +1085,6 @@ public static class XisoWriter
 
                 if ((attr & FileAttributes.Directory) != FileAttributes.None)
                 {
-                    emptyDir = false;
                     GenerateAvlTreeLocalCore(ref avl.Subdirectory, ref ioN, ref filesSkipped, entryPath,
                         ref totalBytes, matcher, entryRelPath, symlinkMode);
                 }
@@ -1056,7 +1104,6 @@ public static class XisoWriter
                         continue;
                     }
 
-                    emptyDir = false;
                     FileInfo fi = new(entryPath);
                     long packedLength = PackedFileLength(fi);
                     if (packedLength > uint.MaxValue)
@@ -1089,6 +1136,8 @@ public static class XisoWriter
                     throw new InvalidDataException(
                         $"Cannot pack '{entryRelPath}': a case-insensitive duplicate of '{avl.Filename}' is already in the image.");
                 }
+
+                emptyDir = false;
             }
             catch (UnauthorizedAccessException)
             {
@@ -1163,6 +1212,7 @@ public static class XisoWriter
         {
             Logger.LogErr($"warning: cannot read source directory '{directoryPath}': {ex.Message}, skipping.\n");
             filesSkipped++;
+            outRoot = AvlNode.EmptySubdirectory;
             return 0;
         }
 
@@ -1199,7 +1249,6 @@ public static class XisoWriter
                 Logger.Flush();
 
                 AvlNode avl = new() { Filename = entryName };
-                emptyDir = false;
 
                 if (entry.IsDirectory)
                 {
@@ -1208,6 +1257,7 @@ public static class XisoWriter
                         : directoryPath + "/" + entryName;
                     GenerateAvlTreeSourceCore(ref avl.Subdirectory, ref ioN, ref filesSkipped,
                         sourceFilesystem, childDirectory, ref totalBytes, matcher, entryRelPath);
+                    avl.Subdirectory ??= AvlNode.EmptySubdirectory;
                 }
                 else
                 {
@@ -1235,6 +1285,8 @@ public static class XisoWriter
                     throw new InvalidDataException(
                         $"Cannot pack '{entryRelPath}': a case-insensitive duplicate of '{avl.Filename}' is already in the image.");
                 }
+
+                emptyDir = false;
             }
             catch (XisoFileTooLargeException)
             {
@@ -1300,8 +1352,7 @@ public static class XisoWriter
         ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
 
         string fullOutput = Path.GetFullPath(outputIsoPath);
-        string fullSource = Path.GetFullPath(sourceDirectory).TrimEnd(Path.DirectorySeparatorChar,
-            Path.AltDirectorySeparatorChar);
+        string fullSource = XisoPaths.TrimTrailingSeparators(Path.GetFullPath(sourceDirectory));
         ValidateOutputNotColliding(fullSource, fullOutput);
 
         string outputDirectory = Path.GetDirectoryName(fullOutput) ?? Directory.GetCurrentDirectory();
@@ -1333,8 +1384,7 @@ public static class XisoWriter
         ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
 
         string fullOutput = Path.GetFullPath(outputIsoPath);
-        string fullSource = Path.GetFullPath(sourceDirectory).TrimEnd(Path.DirectorySeparatorChar,
-            Path.AltDirectorySeparatorChar);
+        string fullSource = XisoPaths.TrimTrailingSeparators(Path.GetFullPath(sourceDirectory));
         ValidateOutputNotColliding(fullSource, fullOutput);
 
         string outputDirectory = Path.GetDirectoryName(fullOutput) ?? Directory.GetCurrentDirectory();

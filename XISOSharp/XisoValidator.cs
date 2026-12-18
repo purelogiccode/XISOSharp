@@ -21,6 +21,10 @@ public static class XisoValidator
     /// <param name="outputPath">Path to the output image (ISO, CISO/CCI, split set, or <c>.zar</c>).</param>
     /// <param name="verifyChecksums">If <c>true</c>, also verify SHA-256 checksums for each file.</param>
     /// <returns>A <see cref="ValidationResult"/> describing the outcome.</returns>
+    /// <remarks>
+    /// When <see cref="Logger.MediaEnable"/> is <c>true</c>, an output <c>.xbe</c> whose only
+    /// difference from the source is the library's deterministic media-enable patch is accepted.
+    /// </remarks>
     public static ValidationResult ValidateConversion(
         string sourcePath,
         string outputPath,
@@ -50,6 +54,18 @@ public static class XisoValidator
         foreach (FileTreeEntry entry in outputFiles)
         {
             outputDict[entry.Path] = entry;
+        }
+
+        Dictionary<string, FileTreeEntry> sourceDirDict = new(StringComparer.OrdinalIgnoreCase);
+        foreach (FileTreeEntry entry in sourceDirs)
+        {
+            sourceDirDict[entry.Path] = entry;
+        }
+
+        Dictionary<string, FileTreeEntry> outputDirDict = new(StringComparer.OrdinalIgnoreCase);
+        foreach (FileTreeEntry entry in outputDirs)
+        {
+            outputDirDict[entry.Path] = entry;
         }
 
         // Check for missing files (in source but not in output)
@@ -82,6 +98,36 @@ public static class XisoValidator
             }
         }
 
+        // Empty directories are part of the image tree too; compare them so a
+        // conversion that drops or invents one cannot report a clean pass.
+        foreach (string path in sourceDirDict.Keys)
+        {
+            if (!outputDirDict.ContainsKey(path))
+            {
+                issues.Add(new ValidationIssue(
+                    ValidationIssueType.MissingInOutput,
+                    path,
+                    0,
+                    0,
+                    null,
+                    null));
+            }
+        }
+
+        foreach (string path in outputDirDict.Keys)
+        {
+            if (!sourceDirDict.ContainsKey(path))
+            {
+                issues.Add(new ValidationIssue(
+                    ValidationIssueType.ExtraInOutput,
+                    path,
+                    0,
+                    0,
+                    null,
+                    null));
+            }
+        }
+
         // Check file sizes and optionally checksums for files present in both
         foreach ((string path, FileTreeEntry srcEntry) in sourceDict)
         {
@@ -103,7 +149,8 @@ public static class XisoValidator
                 byte[]? srcHash = ComputeFileHash(sourcePath, path);
                 byte[]? outHash = ComputeFileHash(outputPath, path);
 
-                if (srcHash != null && outHash != null && !srcHash.AsSpan().SequenceEqual(outHash))
+                if (srcHash != null && outHash != null && !srcHash.AsSpan().SequenceEqual(outHash) &&
+                    !IsExpectedMediaEnablePatch(sourcePath, path, outHash))
                 {
                     issues.Add(new ValidationIssue(
                         ValidationIssueType.ChecksumMismatch,
@@ -165,6 +212,27 @@ public static class XisoValidator
         IsZarPath(imagePath)
             ? XisoZarchive.ComputeFileHash(imagePath, internalPath, HashAlgorithmName.SHA256)
             : XisoReader.ComputeFileHash(imagePath, internalPath, HashAlgorithmName.SHA256);
+
+    /// <summary>
+    /// Returns true when the output hash matches the source file after applying the
+    /// deterministic <c>.xbe</c> media-enable patch that writes use while
+    /// <see cref="Logger.MediaEnable"/> is enabled.
+    /// </summary>
+    private static bool IsExpectedMediaEnablePatch(string sourcePath, string internalPath, byte[] outputHash)
+    {
+        if (!Logger.MediaEnable ||
+            !internalPath.EndsWith(".xbe", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        byte[]? expectedHash = IsZarPath(sourcePath)
+            ? XisoZarchive.ComputeFileHashWithMediaEnablePatch(sourcePath, internalPath,
+                HashAlgorithmName.SHA256)
+            : XisoReader.ComputeFileHashWithMediaEnablePatch(sourcePath, internalPath,
+                HashAlgorithmName.SHA256);
+        return expectedHash != null && expectedHash.AsSpan().SequenceEqual(outputHash);
+    }
 
     /// <summary>
     /// Recursively collects entries from a directory within an XISO image.

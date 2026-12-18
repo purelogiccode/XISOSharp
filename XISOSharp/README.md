@@ -46,9 +46,14 @@ metadata for GOD/STFS, XEX thumbnail export, loose `.xex`/`.xbe` parsing,
 The reviewed 1.9.0 API cleanup also removes the 1.x StfsSharp compatibility
 facades; reference the `StfsSharp` package directly.
 
-XISOSharp 2.2.0 publishes the CLI as the `XISOSharp.Cli` .NET tool; the library
-API is unchanged. Release builds stay warning-free on `net8.0`/`net9.0` by
-keeping `Microsoft.SourceLink.GitHub` 10.0.403. The 2.1.0 feature set adds
+XISOSharp 2.2.1 is a patch release with broad correctness hardening across
+validation, readers/writers, containers, the CLI and the GUI; the 2.2.0 release
+that publishes the CLI as the `XISOSharp.Cli` .NET tool carries forward, and
+the library API is unchanged. Release builds stay warning-free on
+`net8.0`/`net9.0` by keeping `Microsoft.SourceLink.GitHub` 10.0.403. Validation
+now compares directory trees and accepts the deterministic `.xbe` media-enable
+patch for checksum comparisons when `Logger.MediaEnable` is enabled; disable it
+for strict byte-for-byte comparison. The 2.1.0 feature set adds
 **STFS-to-ISO conversion**: `XisoReader.Rewrite` (and the CLI's `convert`)
 extracts a single-file XBLA/XBLIG package's file table and repacks it as an
 optimized XISO, leaving the package untouched. Detection is content-based (the
@@ -917,9 +922,13 @@ int files = XisoSkeleton.Apply("game.skeleton.xiso", "./game_files", "restored.i
 
 Restores file data into a `XisoSkeleton.Petrify` skeleton, verifies the optional
 SHA-1 `.hash` while writing, and reproduces the original image byte-for-byte.
-Missing/extra source files, size mismatches and hash mismatches are named
-exceptions before the destination is replaced. `symlinkMode` and
-`strictNames` apply the same create-time policies as `XisoWriter`.
+When `Logger.MediaEnable` is enabled, `.xbe` source files are written through
+the same deterministic media-enable patch as packed images, and a supplied
+`.hash` sidecar must contain an entry for every skeleton file (missing or empty
+entries are rejected before writing). Missing/extra source files, size
+mismatches and hash mismatches are named exceptions before the destination is
+replaced. `symlinkMode` and `strictNames` apply the same create-time policies
+as `XisoWriter`.
 
 ### `GlobMatcher`
 
@@ -972,7 +981,7 @@ Static class providing configurable text output. All output is thread-safe and c
 | `TotalBytesAllIsos` | `long` | `0` | Cumulative bytes across all processed ISO images. |
 | `TotalFilesAllIsos` | `int` | `0` | Cumulative file count across all processed ISO images. |
 | `RemoveSystemUpdate` | `bool` | `false` | When `true`, files in `$SystemUpdate` folders are skipped. |
-| `MediaEnable` | `bool` | `true` | When `true`, `.xbe` files are automatically patched for media-enable during creation/rewrite. |
+| `MediaEnable` | `bool` | `true` | When `true`, `.xbe` files are automatically patched for media-enable during creation/rewrite and `XisoSkeleton.Apply`; conversion validation accepts the expected patch. |
 | `XboxDiscLseek` | `long` | `0` | Disc lseek offset detected during verification, used in rewrite mode. |
 
 #### Methods

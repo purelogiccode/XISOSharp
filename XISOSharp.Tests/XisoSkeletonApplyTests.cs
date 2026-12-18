@@ -111,6 +111,64 @@ public sealed class XisoSkeletonApplyTests : IDisposable
     }
 
     [Fact]
+    public void Apply_PetrifyRoundTrip_ReproducesMediaEnabledXbe()
+    {
+        string source = TempDirectory();
+        byte[] xbe = new byte[8192];
+        Array.Fill(xbe, (byte)0x41);
+        "XBEH"u8.CopyTo(xbe);
+        Constants.MediaEnable.CopyTo(xbe, 0x100);
+        File.WriteAllBytes(Path.Combine(source, "default.xbe"), xbe);
+
+        string iso = TempFile(".iso");
+        bool savedMediaEnable = Logger.MediaEnable;
+        Logger.MediaEnable = true;
+        try
+        {
+            Assert.Equal(0, XisoWriter.PackFromDirectory(source, iso, fileTime: 0));
+            string skeleton = TempFile(".skeleton.xiso");
+            string hash = TempFile(".hash");
+            Assert.True(XisoSkeleton.Petrify(iso, skeleton, hash, quiet: true));
+
+            string output = TempFile(".iso");
+            Assert.Equal(1, XisoSkeleton.Apply(skeleton, source, output, hash));
+            Assert.Equal(Sha256(iso), Sha256(output));
+        }
+        finally
+        {
+            Logger.MediaEnable = savedMediaEnable;
+        }
+    }
+
+    [Fact]
+    public void Apply_MissingHashEntry_ThrowsBeforeWriting()
+    {
+        (_, string skeleton, string hash, string source) = CreateFixture();
+        string[] lines = File.ReadAllLines(hash);
+        File.WriteAllLines(hash, lines.Where(static line =>
+            !line.Contains("readme.txt", StringComparison.Ordinal)));
+        string output = TempFile(".iso");
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(
+            () => XisoSkeleton.Apply(skeleton, source, output, hash));
+        Assert.Contains("Missing hash entry", ex.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(output));
+    }
+
+    [Fact]
+    public void Apply_EmptyHashFile_ThrowsBeforeWriting()
+    {
+        (_, string skeleton, string hash, string source) = CreateFixture();
+        File.WriteAllText(hash, string.Empty);
+        string output = TempFile(".iso");
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(
+            () => XisoSkeleton.Apply(skeleton, source, output, hash));
+        Assert.Contains("Missing hash entry", ex.Message, StringComparison.Ordinal);
+        Assert.False(File.Exists(output));
+    }
+
+    [Fact]
     public void Apply_MissingSourceFile_NamesFile()
     {
         (_, string skeleton, _, string source) = CreateFixture();

@@ -218,6 +218,23 @@ public class CisoTests : IDisposable
     }
 
     [Fact]
+    public void DecompressStream_DestinationPositionNonZero_WritesFromStart()
+    {
+        string isoPath = CreateTempIso();
+        byte[] isoBytes = File.ReadAllBytes(isoPath);
+        using MemoryStream src = new(isoBytes, writable: false);
+        using MemoryStream compressed = new();
+        CisoWriter.CompressStream(src, compressed, level: 6);
+
+        compressed.Seek(0, SeekOrigin.Begin);
+        using MemoryStream decompressed = new();
+        decompressed.WriteByte(0xEE);
+        CisoReader.DecompressStream(compressed, decompressed);
+
+        Assert.Equal(isoBytes, decompressed.ToArray());
+    }
+
+    [Fact]
     public void CompressToCso_WithLevelZero_StoresPlainAndRoundTrips()
     {
         string isoPath = CreateTempIso();
@@ -565,6 +582,31 @@ public class CisoTests : IDisposable
         using MemoryStream src = new(cut, writable: false);
         using MemoryStream dst = new();
         Assert.ThrowsAny<Exception>(() => CisoReader.DecompressStream(src, dst));
+    }
+
+    [Fact]
+    public void DecompressToIso_TruncatedPayload_LeavesExistingOutputAndNoTemp()
+    {
+        string isoPath = CreateTempIso();
+        string csoDir = CreateTempDir();
+        string csoPath = Path.Combine(csoDir, "trunc-payload.cso");
+        Assert.Equal(0, CisoWriter.CompressToCso(isoPath, csoPath, level: 6));
+
+        byte[] bytes = File.ReadAllBytes(csoPath);
+        ulong uncompressedSize = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8, 8));
+        uint blockSize = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(16, 4));
+        ulong totalBlocks = (uncompressedSize + blockSize - 1) / blockSize;
+        long payloadStart = 24 + (((long)totalBlocks + 1) * 4);
+        string brokenCso = Path.Combine(csoDir, "broken.cso");
+        File.WriteAllBytes(brokenCso, bytes[..(int)(payloadStart + 100)]);
+
+        string output = Path.Combine(csoDir, "out.iso");
+        File.WriteAllText(output, "sentinel");
+
+        Assert.ThrowsAny<Exception>(() => CisoReader.DecompressToIso(brokenCso, output));
+
+        Assert.Equal("sentinel", File.ReadAllText(output));
+        Assert.Empty(Directory.GetFiles(csoDir, "*.tmp"));
     }
 
     [Fact]

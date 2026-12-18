@@ -163,8 +163,10 @@ During create/rewrite, `.xbe` files are scanned for the 8-byte pattern
 `E8 CA FD FF FF 85 C0 7D`; when found, **byte 7 is patched from `0x7D` to `0xEB`**.
 This "media-enable" patch lets homebrew executables run from writable media.
 
-- Implemented with a Boyer–Moore search over overlapping chunks.
-- Enabled by default; disable with `-m` (CLI) or `Logger.MediaEnable = false` (library).
+- Implemented with a Boyer-Moore search over overlapping chunks.
+- Enabled by default for create/rewrite and `XisoSkeleton.Apply`, and accepted
+  by `XisoValidator.ValidateConversion` checksum comparison; disable with `-m`
+  (CLI) or `Logger.MediaEnable = false` (library).
 
 ## Alignment and limits
 

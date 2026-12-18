@@ -1,5 +1,88 @@
 # Release Notes
 
+## 2.2.1
+
+**Release date:** 2026-12-18.
+
+**Patch release: broad correctness and validation hardening across the library,
+CLI and GUI. No public API or CLI flag additions.**
+
+### Validation and skeleton
+
+- `XisoValidator.ValidateConversion` now compares directory trees as well as
+  files, so missing or extra empty directories cannot report a clean pass.
+- With `Logger.MediaEnable` enabled, `.xbe` checksum comparison accepts an
+  output that differs from the source only by the deterministic media-enable
+  patch, for both ISO and ZAR sides (including patterns spanning chunk
+  boundaries). Disable media-enable patching for strict byte comparison.
+- `XisoSkeleton.Apply` applies the same `.xbe` media-enable patch and requires
+  a supplied `.hash` sidecar to cover every skeleton file; missing or empty
+  hash entries are rejected before writing.
+
+### Library fixes
+
+- Fix `.xbe` media-enable buffering on short/truncated reads across chunk
+  boundaries, and keep byte progress monotonic across directory recursion.
+- Treat fewer than 7 bytes on a short read safely; flush buffered overlap at
+  EOF until the file size accounting matches.
+- Preserve empty directory nodes when an entry walk fails or skips its last
+  child instead of turning the directory into a zero-byte file/root.
+- Rewrite FILETIME now resolves the header base, fixing rebuilt sector-0
+  images; `IsOptimizedImage` auto-detects partition offsets for Redump images.
+- Correct deeper `0xFFFF` left/right child sentinel handling in TOC traversal;
+  reject out-of-table child offsets in ZAR parsing; bound ZAR entry headers,
+  names and directory depth consistently.
+- Audit regular file extents against image length, apply optimized-tag checks
+  to empty volumes and repair, and harden `XisoRanges` child extents.
+- Fix `TrimXiso`/`WipeAndTrim` offset arithmetic for prepended/Redump images;
+  `TrimXiso` uses OS-aware same-path comparison.
+- `XisoImage.ListFlat` is depth-bounded; `CopyOut("/")` copies the root;
+  `GetEntryInfo` returns null for paths under a file; root-size-only images
+  extract instead of reporting empty; salvage keeps zero-length files.
+- Prevent `ExtractFiller`/`TryExtractSeed` from overwriting their input image.
+- Fix `XisoWriter` caller-supplied tree host path resolution for nested and
+  absolute root directories, filesystem-root default naming, and source
+  filesystem root handling.
+- Fix Remap TOML escape decoding for Windows paths, preserve leading dotfiles
+  in image paths, and reject `..` components.
+- Fix AVL comparison for embedded NUL names, NUL sanitization/skip on Unix,
+  and UNC root `AreSamePath` canonicalization.
+- Bound/CISO fixes: decompress at position 0, atomic temp output in
+  `DecompressToIso`, bounded DEFLATE expansion, trim stale tails in
+  `CompressStream`, part-gap validation in CCI paths, ZAR source==destination
+  guard, LZ4 acceleration overflow guards, and disposal of partially opened
+  split streams.
+- Case-insensitive split part discovery and dotted-base part naming across
+  ISO/CISO/CCI; `XisoSplitter` now refuses compressed/split container inputs
+  instead of splitting raw container bytes.
+- CLI: `-r` with an existing `.old` backup now exits 1; split/join refuse to
+  delete input parts; container split overwrite removes confirmed existing
+  parts; `file-hashes` refuses to overwrite its input; GOD default names
+  sanitize embedded titles; `--JSON` case handling, output-guard flag coverage
+  and update-check skip rules are fixed.
+- `ProcessRunner` no longer hangs when descendants keep stdout/stderr pipes
+  open after the root exits.
+- GUI: Xbox 360/XEX preview uses `xex-image`; screenshots resolve beside the
+  process executable in single-file builds.
+
+### Dependencies and packaging
+
+- Dependency refresh from post-2.2.0 maintenance: `ZArchiveSharp` 1.5.0,
+  `Avalonia` 12.2.2, `Serilog` 4.4.2, `Serilog.Sinks.File` 8.0.0,
+  `Meziantou.Analyzer` 3.0.357, `Roslynator.Analyzers` 5.1.0,
+  `Microsoft.NET.ILLink.Tasks` 11.0.1, `Microsoft.NET.Test.Sdk` 18.13.0,
+  `xunit.runner.visualstudio` 4.0.2, and GitHub Actions bumps.
+- Restored the `net8.0`/`net9.0` `Microsoft.SourceLink.GitHub` 10.0.403 pin
+  after a later dependency bump reintroduced the `System.IO.Hashing` warning;
+  `net10.0`/`net11.0` use 11.0.101. Release builds are warning-free again.
+- Package validation baseline moves from 2.1.1 to 2.2.0.
+
+### Tests
+
+- `net11.0`: **2348 passed / 1 opt-in skip**
+- `net8.0`, `net9.0`, `net10.0`: **2270 passed / 1 opt-in skip** each
+- Build, formatting, InspectCode and pack are clean.
+
 ## 2.2.0
 
 **Release date:** 2026-11-29.

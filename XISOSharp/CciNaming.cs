@@ -34,7 +34,8 @@ internal static class CciNaming
 
         for (int index = 1; ; index++)
         {
-            string candidate = $"{baseName}.{index}{CciFormat.Extension}";
+            string extension = path[^CciFormat.Extension.Length..];
+            string candidate = $"{baseName}.{index}{extension}";
             if (!File.Exists(candidate)) break;
             parts.Add(candidate);
         }
@@ -102,7 +103,7 @@ internal static class CciNaming
         string prefix = stem + ".";
         try
         {
-            foreach (string candidate in Directory.EnumerateFiles(directory, prefix + "*.cci"))
+            foreach (string candidate in Directory.EnumerateFiles(directory))
             {
                 string name = Path.GetFileName(candidate);
                 if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;

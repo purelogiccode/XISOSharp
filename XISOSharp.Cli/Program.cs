@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -171,7 +172,8 @@ internal static class Program
         AppLogging.Configure("XISOSharp");
         // Machine-readable output (--json) owns stdout: route every human log to
         // stderr for the duration of the run (PlanToEnhance Phase 6).
-        bool jsonRequested = Array.Exists(args, static a => string.Equals(a, "--json", StringComparison.Ordinal));
+        bool jsonRequested = Array.Exists(args, static a =>
+            string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase));
         bool priorRouteInfoToError = Logger.RouteInfoToError;
         if (jsonRequested) Logger.RouteInfoToError = true;
         // Launch ping for usage stats (fire-and-forget, opt out with
@@ -3165,7 +3167,7 @@ internal static class Program
                 if (File.Exists(oldPath))
                 {
                     Logger.LogErr($"{oldPath} already exists, cannot rewrite {xisoPath}\n");
-                    return 0;
+                    return 1;
                 }
 
                 // An explicit -o target may already exist (default output is the
@@ -4501,32 +4503,54 @@ internal static class Program
         // Resolve the path the writer will create (first split part when
         // splitting) so an existing output triggers the -y/-n prompt instead
         // of a silent overwrite.
+        string containerExtension = cci ? ".cci" : ".cso";
         string probePath = probeBase;
         if (effectiveSplit.HasValue)
         {
-            probePath = cci
-                ? Path.ChangeExtension(probeBase, "1.cci")
-                : Path.ChangeExtension(probeBase, "1.cso");
+            probePath = SplitPartPath(probeBase, containerExtension, 1);
         }
         else if (cci && !probePath.EndsWith(".cci", StringComparison.OrdinalIgnoreCase))
         {
             probePath += ".cci";
         }
 
-        // Item #36: the base-name check cannot see split parts; a source named
-        // like its own first part used to pass and fail later inside the writer.
-        if (effectiveSplit.HasValue)
+        List<string> existingOutputs = effectiveSplit.HasValue
+            ? FindExistingContainerParts(probeBase, containerExtension)
+            : (File.Exists(probePath) ? [probePath] : []);
+        if (effectiveSplit.HasValue && InputsContainAnyOutput(existingOutputs, source))
         {
-            if (XisoPaths.AreSamePath(source, probePath))
-            {
-                Logger.LogErr($"Error: output part {probePath} is the same file as the input {source};" +
-                              " choose another name\n");
-                return 1;
-            }
+            Logger.LogErr($"Error: output part is the same file as the input {source}; " +
+                          "choose another name\n");
+            return 1;
         }
 
-        if (!OverwritePrompt.ConfirmOverwrite(probePath, assumeYes, assumeNo))
+        foreach (string existing in existingOutputs)
+        {
+            if (!OverwritePrompt.ConfirmOverwrite(existing, assumeYes, assumeNo))
+                return 1;
+        }
+
+        if (!existingOutputs.Any(existing => XisoPaths.AreSamePath(existing, probePath)) &&
+            !OverwritePrompt.ConfirmOverwrite(probePath, assumeYes, assumeNo))
+        {
             return 1;
+        }
+
+        if (effectiveSplit.HasValue && existingOutputs.Count > 0)
+        {
+            foreach (string existing in existingOutputs)
+            {
+                try
+                {
+                    File.Delete(existing);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Logger.LogErr($"Error compressing: cannot remove existing output {existing}: {ex.Message}\n");
+                    return 1;
+                }
+            }
+        }
 
         try
         {
@@ -4546,6 +4570,76 @@ internal static class Program
         }
     }
 
+    private static bool InputsContainAnyOutput(IReadOnlyList<string> outputs, string source)
+    {
+        if (outputs.Count == 0)
+            return false;
+
+        IReadOnlyList<string> inputs = XisoImageSource.TryDetect(source, out XisoImageSourceInfo? info) &&
+                                       info is not null
+            ? info.Parts
+            : [source];
+        for (int i = 0; i < outputs.Count; i++)
+        {
+            foreach (string input in inputs)
+            {
+                if (XisoPaths.AreSamePath(input, outputs[i]))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string SplitPartBase(string output, string extension)
+    {
+        string full = Path.GetFullPath(output);
+        return full.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
+            ? full[..^extension.Length]
+            : full;
+    }
+
+    private static string SplitPartPath(string output, string extension, int partNumber) =>
+        $"{SplitPartBase(output, extension)}.{partNumber}{extension}";
+
+    private static List<string> FindExistingContainerParts(string output, string extension)
+    {
+        string fullBase = SplitPartBase(output, extension);
+        string directory = Path.GetDirectoryName(fullBase) ?? ".";
+        string stem = Path.GetFileName(fullBase);
+        if (stem.Length == 0)
+            return [];
+
+        string prefix = stem + ".";
+        List<(int Index, string Path)> found = [];
+        try
+        {
+            foreach (string candidate in Directory.EnumerateFiles(directory))
+            {
+                string name = Path.GetFileName(candidate);
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) continue;
+
+                string digits = name[prefix.Length..^extension.Length];
+                if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+                    index < 1)
+                {
+                    continue;
+                }
+
+                found.Add((index, candidate));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Treat an unreadable directory as empty; the writer reports the real error.
+            return [];
+        }
+
+        found.Sort(static (a, b) => a.Index.CompareTo(b.Index));
+        return found.Select(static item => item.Path).ToList();
+    }
+
     /// <summary>
     /// Phase 5: <c>compress --batch</c>. Converts every plain ISO in the batch
     /// directory to CISO or CCI, with the shared skip/continue/parallel and
@@ -4560,7 +4654,6 @@ internal static class Program
         byte version)
     {
         string format = cci ? "cci" : "cso";
-        string partExtension = cci ? "1.cci" : "1.cso";
         bool split = cci ? cciSplitBytes.HasValue : cisoSplitBytes.HasValue;
 
         List<string> sources;
@@ -4587,20 +4680,109 @@ internal static class Program
             batch,
             sources,
             source => BatchConversion.OutputPath(source, batch.OutputName, format, appendExtension: true),
-            (_, output) => split ? [Path.ChangeExtension(output, partExtension)] : [output],
-            (source, output) => cci
-                ? XisoCci.CompressToCci(source, output, level, cciSplitBytes ?? 0, overwrite: true)
-                : CisoWriter.CompressToCso(source, output, level, cisoSplitBytes, version),
+            (_, output) => split
+                ? ContainerSplitTargets(output, cci ? ".cci" : ".cso",
+                    cci ? cciSplitBytes : cisoSplitBytes)
+                : [output],
             (source, output) =>
             {
-                string? refusal = CliOutputGuard.CheckImageOutput(source, output);
-                if (refusal != null)
-                    return refusal;
+                if (split)
+                {
+                    foreach (string existing in FindExistingContainerParts(output, cci ? ".cci" : ".cso"))
+                    {
+                        if (File.Exists(existing))
+                            File.Delete(existing);
+                    }
+                }
 
-                return split
-                    ? CliOutputGuard.CheckImageOutput(source, Path.ChangeExtension(output, partExtension))
-                    : null;
+                return cci
+                    ? XisoCci.CompressToCci(source, output, level, cciSplitBytes ?? 0, overwrite: true)
+                    : CisoWriter.CompressToCso(source, output, level, cisoSplitBytes, version);
+            },
+            (source, output) =>
+            {
+                string extension = cci ? ".cci" : ".cso";
+                IReadOnlyList<string> targets = split
+                    ? ContainerSplitTargets(output, extension, cci ? cciSplitBytes : cisoSplitBytes)
+                    : [output];
+                foreach (string target in targets)
+                {
+                    if (InputsContainAnyOutput([target], source))
+                    {
+                        return $"Error: compress output part {target} is the same file as the input {source}; " +
+                               "choose another name\n";
+                    }
+                }
+
+                return null;
             });
+    }
+
+    private static IReadOnlyList<string> ContainerSplitTargets(string output, string extension, long? splitBytes)
+    {
+        int expected = 1;
+        if (string.Equals(extension, ".cso", StringComparison.OrdinalIgnoreCase) && splitBytes is > 0)
+        {
+            expected = Math.Max(expected, ExpectedCisoSplitPartCount(output, splitBytes.Value));
+        }
+
+        List<string> targets = [];
+        for (int index = 1; index <= expected; index++)
+        {
+            targets.Add(SplitPartPath(output, extension, index));
+        }
+
+        foreach (string existing in FindExistingContainerParts(output, extension))
+        {
+            if (!targets.Any(target => XisoPaths.AreSamePath(target, existing)))
+                targets.Add(existing);
+        }
+
+        return targets;
+    }
+
+    private static int ExpectedCisoSplitPartCount(string output, long splitPoint)
+    {
+        string first = SplitPartPath(output, ".cso", 1);
+        if (!File.Exists(first))
+            return 1;
+
+        try
+        {
+            using FileStream fs = new(first, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Span<byte> header = stackalloc byte[(int)CisoWriter.HeaderSize];
+            fs.ReadExactly(header);
+            uint magic = BinaryPrimitives.ReadUInt32LittleEndian(header[..4]);
+            uint headerSize = BinaryPrimitives.ReadUInt32LittleEndian(header[4..8]);
+            ulong uncompressedSize = BinaryPrimitives.ReadUInt64LittleEndian(header[8..16]);
+            uint blockSize = BinaryPrimitives.ReadUInt32LittleEndian(header[16..20]);
+            byte align = header[21];
+            if (magic != CisoWriter.Magic || headerSize != CisoWriter.HeaderSize ||
+                blockSize != CisoWriter.BlockSize || align > 2 || uncompressedSize > long.MaxValue)
+            {
+                return 1;
+            }
+
+            long blocks = (long)((uncompressedSize + blockSize - 1) / blockSize);
+            long indexLength = blocks + 1;
+            long lastOffset = CisoWriter.HeaderSize + ((indexLength - 1) * 4L);
+            if (indexLength <= 0 || indexLength > int.MaxValue || lastOffset + 4 > fs.Length)
+                return 1;
+
+            fs.Seek(lastOffset, SeekOrigin.Begin);
+            Span<byte> lastEntry = stackalloc byte[4];
+            fs.ReadExactly(lastEntry);
+            long totalCompressed = ((long)BinaryPrimitives.ReadUInt32LittleEndian(lastEntry)) << align;
+            if (totalCompressed <= 0)
+                return 1;
+
+            long parts = (totalCompressed + splitPoint - 1) / splitPoint;
+            return parts is >= 1 and <= int.MaxValue ? (int)parts : 1;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return 1;
+        }
     }
 
     private static int RunDecompressMode(string[] args, int optind)
@@ -4785,7 +4967,8 @@ internal static class Program
         string full = Path.GetFullPath(source).TrimEnd(
             Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         string directory = Path.GetDirectoryName(full) ?? string.Empty;
-        string name = GodHeader.ReadTitle(full)?.TitleName ?? string.Empty;
+        string rawName = GodHeader.ReadTitle(full)?.TitleName ?? string.Empty;
+        string name = SanitizeDefaultFileStem(rawName);
         if (string.IsNullOrWhiteSpace(name))
         {
             name = Path.GetFileName(full);
@@ -4794,6 +4977,27 @@ internal static class Program
         }
 
         return Path.Combine(directory, name + ".iso");
+    }
+
+    /// <summary>
+    /// Reduces a title to a single safe filename stem (no separators, invalid
+    /// host characters, or dot-only names) so an embedded GOD title cannot
+    /// traverse outside the source directory.
+    /// </summary>
+    private static string SanitizeDefaultFileStem(string title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return string.Empty;
+
+        HashSet<char> invalid = [.. Path.GetInvalidFileNameChars(), '/', '\\', ':', '\0'];
+        StringBuilder builder = new(title.Length);
+        foreach (char c in title.Trim())
+        {
+            builder.Append(char.IsControl(c) || invalid.Contains(c) ? '_' : c);
+        }
+
+        string sanitized = builder.ToString().Trim().TrimEnd('.');
+        return sanitized is "." or ".." ? string.Empty : sanitized;
     }
 
     /// <summary>
@@ -5368,6 +5572,19 @@ internal static class Program
             : algorithm == HashAlgorithmName.SHA256
                 ? "sha256"
                 : "sha1";
+
+        if (actualOutput is not null)
+        {
+            foreach (string inputFile in BatchConversion.SourceFiles(source))
+            {
+                string? guardRefusal = CliOutputGuard.CheckImageOutput(inputFile, actualOutput);
+                if (guardRefusal != null)
+                {
+                    Logger.LogErr(guardRefusal);
+                    return 1;
+                }
+            }
+        }
 
         if (actualOutput is not null && !OverwritePrompt.ConfirmOverwrite(actualOutput, assumeYes, assumeNo))
         {
@@ -7152,6 +7369,16 @@ internal static class Program
                     continue;
                 }
 
+                if (File.Exists(iso) &&
+                    (!XisoImageSource.TryDetect(iso, out XisoImageSourceInfo? splitInfo) ||
+                     splitInfo is null || splitInfo.Format != XisoImageFormat.Iso))
+                {
+                    Logger.LogErr($"Error: cannot split '{iso}' directly: input is not a plain .iso image; " +
+                                  "decompress/convert it to ISO first\n");
+                    exit = 1;
+                    continue;
+                }
+
                 string splitBase = outputBase
                                    ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(iso)) ?? "",
                                        Path.GetFileNameWithoutExtension(iso));
@@ -7161,6 +7388,15 @@ internal static class Program
                 bool refused = false;
                 foreach (string collider in collisions)
                 {
+                    if (XisoPaths.AreSamePath(collider, iso))
+                    {
+                        Logger.LogErr($"Error splitting {iso}: output part {collider} is the same file as the input; " +
+                                      "choose another base\n");
+                        exit = 1;
+                        refused = true;
+                        break;
+                    }
+
                     if (!OverwritePrompt.ConfirmOverwrite(collider, assumeYes, assumeNo))
                     {
                         Logger.LogErr($"Error splitting {iso}: not overwriting existing {collider}\n");
@@ -7241,6 +7477,13 @@ internal static class Program
             (source, output) => BatchConversion.SplitTargets(source, output, partSize, halves),
             (source, output) =>
             {
+                if (!XisoImageSource.TryDetect(source, out XisoImageSourceInfo? splitInfo) ||
+                    splitInfo is null || splitInfo.Format != XisoImageFormat.Iso || splitInfo.IsSplit)
+                {
+                    throw new NotSupportedException(
+                        $"cannot split '{source}': input is not a plain .iso image");
+                }
+
                 // The runner confirmed every existing part before this point.
                 foreach (string target in BatchConversion.SplitTargets(source, output, partSize, halves))
                 {
@@ -7255,6 +7498,31 @@ internal static class Program
                     Logger.Log($"split: {part}\n");
                 return 0;
             });
+    }
+
+    /// <summary>
+    /// Returns the matching input part path when <paramref name="output"/> is
+    /// the first part or any existing sibling of <paramref name="firstPart"/>.
+    /// </summary>
+    private static string? FindJoinInputPartCollision(string firstPart, string output)
+    {
+        if (XisoPaths.AreSamePath(firstPart, output))
+            return firstPart;
+        if (!XisoSplitter.IsSplitPath(firstPart))
+            return null;
+
+        string baseName = firstPart[..^6];
+        string extension = firstPart[^4..];
+        for (int index = 2; ; index++)
+        {
+            string part = $"{baseName}.{index}{extension}";
+            if (!File.Exists(part))
+                break;
+            if (XisoPaths.AreSamePath(part, output))
+                return part;
+        }
+
+        return null;
     }
 
     private static int RunJoinMode(string[] args, int optind)
@@ -7349,8 +7617,18 @@ internal static class Program
                 }
 
                 string joined = outputPath
-                                ?? Path.ChangeExtension(first[..^".1.iso".Length], ".iso");
-                // CLI-008: prompt before clobbering an existing output.
+                                ?? first[..^6] + first[^4..];
+                // CLI-008: prompt before clobbering an existing output, but never
+                // treat one of the input parts as a disposable output.
+                string? partCollision = FindJoinInputPartCollision(first, joined);
+                if (partCollision != null)
+                {
+                    Logger.LogErr($"Error joining {first}: output {joined} is one of the split parts; " +
+                                  "choose another name\n");
+                    exit = 1;
+                    continue;
+                }
+
                 if (File.Exists(joined))
                 {
                     if (!File.Exists(first))

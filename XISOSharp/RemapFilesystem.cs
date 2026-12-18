@@ -94,7 +94,7 @@ public static class RemapFilesystem
         if (s.Length >= 2 && ((s[0] == '"' && s[^1] == '"') || (s[0] == '\'' && s[^1] == '\'')))
         {
             string inner = s.Substring(1, s.Length - 2);
-            return inner.Replace("\\\"", "\"").Replace(@"\\", "\\");
+            return s[0] == '"' ? DecodeTomlEscapes(inner) : inner;
         }
 
         return s;
@@ -106,8 +106,7 @@ public static class RemapFilesystem
         // Remove trailing comment outside quotes? ignore.
         if (s.Length >= 2 && s[0] == '"' && s[^1] == '"')
         {
-            string inner = s.Substring(1, s.Length - 2);
-            return inner.Replace("\\\"", "\"").Replace(@"\\", "\\").Replace("\\n", "\n").Replace("\\t", "\t");
+            return DecodeTomlEscapes(s.Substring(1, s.Length - 2));
         }
 
         if (s.Length >= 2 && s[0] == '\'' && s[^1] == '\'')
@@ -115,11 +114,55 @@ public static class RemapFilesystem
             return s.Substring(1, s.Length - 2);
         }
 
-        // Bare value (unlikely for our spec) – return as is without quotes
+        // Bare value (unlikely for our spec) - return as is without quotes
         // Strip possible trailing comment
         int comment = s.IndexOf('#');
         if (comment >= 0) s = s.Substring(0, comment).Trim();
         return s;
+    }
+
+    /// <summary>
+    /// Decodes TOML basic-string escapes in one left-to-right pass. A single
+    /// pass is essential: sequential replacements turn <c>C:\\temp</c> into
+    /// <c>C:\temp</c> and then reinterpret <c>\t</c> as a tab.
+    /// </summary>
+    private static string DecodeTomlEscapes(string inner)
+    {
+        if (inner.IndexOf('\\') < 0)
+        {
+            return inner;
+        }
+
+        StringBuilder sb = new(inner.Length);
+        for (int i = 0; i < inner.Length; i++)
+        {
+            char c = inner[i];
+            if (c != '\\' || i + 1 >= inner.Length)
+            {
+                sb.Append(c);
+                continue;
+            }
+
+            char escaped = inner[++i];
+            switch (escaped)
+            {
+                case '"': sb.Append('"'); break;
+                case '\\': sb.Append('\\'); break;
+                case 'n': sb.Append('\n'); break;
+                case 'r': sb.Append('\r'); break;
+                case 't': sb.Append('\t'); break;
+                case 'b': sb.Append('\b'); break;
+                case 'f': sb.Append('\f'); break;
+                default:
+                    // Unknown escape: preserve both characters literally so a
+                    // Windows path segment is never silently corrupted.
+                    sb.Append('\\');
+                    sb.Append(escaped);
+                    break;
+            }
+        }
+
+        return sb.ToString();
     }
 
     /// <summary>
@@ -496,12 +539,26 @@ public static class RemapFilesystem
     private static string NormalizeImagePath(string rewrite)
     {
         if (string.IsNullOrEmpty(rewrite)) return string.Empty;
-        // Trim leading '.' and '/'
-        string t = rewrite.TrimStart('.', '/');
-        // Split and filter empty components (handles "//" etc)
-        string[] parts = t.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 0) return string.Empty;
-        return string.Join("/", parts);
+        // Split into components so only exact "." segments and empty segments
+        // are dropped: dotfile names such as "/.hidden" must survive.
+        List<string> parts = new();
+        foreach (string part in rewrite.Split('/'))
+        {
+            if (part.Length == 0 || string.Equals(part, ".", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (string.Equals(part, "..", StringComparison.Ordinal))
+            {
+                throw new InvalidDataException(
+                    $"Invalid image path '{rewrite}': '..' components are not allowed.");
+            }
+
+            parts.Add(part);
+        }
+
+        return parts.Count == 0 ? string.Empty : string.Join("/", parts);
     }
 
     private static AvlNode BuildAvlTree(string sourceDir, IReadOnlyList<RemapRule> rules, CancellationToken ct,

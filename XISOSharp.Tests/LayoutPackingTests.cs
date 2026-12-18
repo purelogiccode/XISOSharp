@@ -390,6 +390,25 @@ public class LayoutPackingTests : IDisposable
         Assert.Contains("out of range", ex.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void PackWithLayout_ZeroSizeOutOfRange_Throws()
+    {
+        string src = CreateSource();
+        File.WriteAllBytes(Path.Combine(src, "empty.bin"), []);
+        const string json = """
+        {
+          "volume": { "totalSectors": 300 },
+          "entries": [
+            { "path": "/empty.bin", "isDirectory": false, "startSector": 400, "sectorCount": 0, "size": 0 }
+          ]
+        }
+        """;
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() =>
+            Pack(src, XisoLayoutSpec.ParseJson(json)));
+        Assert.Contains("out of range", ex.Message, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData("/a.txt=32")]
     [InlineData("/a.txt=16")]

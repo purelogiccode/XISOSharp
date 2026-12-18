@@ -150,17 +150,23 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
     {
         ThrowIfDisposed();
         List<ExplorerNode> result = [];
-        Stack<string> pending = new();
-        pending.Push(XisoExplorer.Normalize(internalPath));
+        Stack<(string Directory, int Depth)> pending = new();
+        pending.Push((XisoExplorer.Normalize(internalPath), 0));
         while (pending.Count > 0)
         {
-            string directory = pending.Pop();
+            (string directory, int depth) = pending.Pop();
+            if (depth > Constants.MaxTocDepth)
+            {
+                throw new XisoFormatException(
+                    $"invalid TOC entry at '{directory}': maximum directory depth {Constants.MaxTocDepth} exceeded (possible directory cycle).");
+            }
+
             foreach (ExplorerNode child in _explorer.ListChildren(directory))
             {
                 result.Add(child);
                 if (child.IsDirectory)
                 {
-                    pending.Push(child.FullPath);
+                    pending.Push((child.FullPath, depth + 1));
                 }
             }
         }

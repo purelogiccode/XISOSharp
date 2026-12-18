@@ -545,6 +545,16 @@ internal static class CliCommands
     internal static string[] Audit(string image) => ["-V", image];
 
     /// <summary>
+    /// Builds the XEX thumbnail extraction argv (<c>xex-image --type thumbnail</c>).
+    /// </summary>
+    /// <param name="image">Image or loose XEX path.</param>
+    /// <param name="internalPath">Path of the XEX inside the image.</param>
+    /// <param name="output">Output PNG path.</param>
+    /// <returns>The XEX image argument list.</returns>
+    internal static string[] XexImage(string image, string internalPath, string output) =>
+        ["xex-image", image, internalPath, "--type", "thumbnail", "-o", output];
+
+    /// <summary>
     /// Builds the XBE asset extraction argv (<c>--xbe-image</c> plus
     /// <c>--type</c> and <c>-o</c>).
     /// </summary>

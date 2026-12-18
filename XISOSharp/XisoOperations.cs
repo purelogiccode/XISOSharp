@@ -49,6 +49,8 @@ public static class XisoOperations
         long? xisoLengthOverride = null, bool quiet = false, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (XisoPaths.AreSamePath(inputPath, outputFillerPath))
+            throw new IOException($"Output '{outputFillerPath}' must not overwrite its input '{inputPath}'");
         using FileStream isoFs = new(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
         long xisoLength = xisoLengthOverride ?? isoFs.Length - isoOffset;
         // If isoOffset lies inside a Redump, clamp to that partition's declared length via tables if possible
@@ -70,6 +72,8 @@ public static class XisoOperations
         bool quiet = false, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (!string.IsNullOrEmpty(isoFs.Name) && XisoPaths.AreSamePath(isoFs.Name, outputFillerPath))
+            throw new IOException($"Output '{outputFillerPath}' must not overwrite its input '{isoFs.Name}'");
         (List<(uint Start, uint End)> bones, List<(uint Start, uint End)> fileRanges) =
             XisoRanges.GetXisoRanges(isoFs, isoOffset, quiet);
         List<(uint Start, uint End)> ranges = XisoRanges.MergeRanges(bones, fileRanges);
@@ -159,6 +163,8 @@ public static class XisoOperations
     {
         uint? seed = ExtractSeed(inputPath, xisoOffset, quiet);
         if (!seed.HasValue) return false;
+        if (XisoPaths.AreSamePath(inputPath, outputSeedPath))
+            throw new IOException($"Output '{outputSeedPath}' must not overwrite its input '{inputPath}'");
         using FileStream seedFs = new(outputSeedPath, FileMode.Create, FileAccess.Write, FileShare.None);
         Span<byte> seedBytes = stackalloc byte[4];
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(seedBytes, seed.Value);
@@ -272,8 +278,7 @@ public static class XisoOperations
     {
         cancellationToken.ThrowIfCancellationRequested();
         string outPath = outputPath ?? inputPath; // if same, we'll truncate in place via temp
-        bool inPlace = string.Equals(Path.GetFullPath(inputPath), Path.GetFullPath(outPath),
-            StringComparison.OrdinalIgnoreCase);
+        bool inPlace = XisoPaths.AreSamePath(inputPath, outPath);
 
         if (inPlace)
         {
@@ -283,9 +288,10 @@ public static class XisoOperations
                 XisoRanges.GetXisoRanges(fs, isoOffset, quiet);
             List<(uint Start, uint End)> ranges = XisoRanges.MergeRanges(bones, fileRanges);
             if (ranges.Count == 0) return false;
-            long trimmedLen = ((long)ranges[^1].End + 1) * SectorSize;
-            // For standalone XISO, trimmedLen is within xiso partition; account for isoOffset
-            long totalTrimmed = isoOffset + trimmedLen;
+            // GetXisoRanges returns absolute file sectors, so the end offset
+            // already includes isoOffset.
+            long totalTrimmed = ((long)ranges[^1].End + 1) * SectorSize;
+            long trimmedLen = Math.Max(0, totalTrimmed - isoOffset);
             if (!quiet) Logger.Log($"[INFO] Trimming XISO to {trimmedLen} bytes (partition) / {totalTrimmed} total\n");
             if (totalTrimmed < fs.Length)
                 fs.SetLength(totalTrimmed);
@@ -298,11 +304,11 @@ public static class XisoOperations
                 XisoRanges.GetXisoRanges(isoFs, isoOffset, quiet);
             List<(uint Start, uint End)> ranges = XisoRanges.MergeRanges(bones, fileRanges);
             if (ranges.Count == 0) return false;
-            long trimmedLen = ((long)ranges[^1].End + 1) * SectorSize;
-            // Need total bytes to copy: isoOffset + trimmedLen, but if isoOffset>0, copy prefix too.
+            // Copy the prefix plus partition up to the absolute last used sector.
+            long toCopy = ((long)ranges[^1].End + 1) * SectorSize;
+            if (toCopy > isoFs.Length) return false;
             using FileStream outFs = new(outPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
             isoFs.Seek(0, SeekOrigin.Begin);
-            long toCopy = isoOffset + trimmedLen;
             if (!WriteBytes(isoFs, outFs, -1, toCopy)) return false;
             if (!quiet) Logger.Log($"[INFO] Trimmed XISO written to {outPath} ({toCopy} bytes)\n");
             return true;
@@ -324,8 +330,8 @@ public static class XisoOperations
             XisoRanges.GetXisoRanges(isoFs, isoOffset, quiet);
         List<(uint Start, uint End)> ranges = XisoRanges.MergeRanges(bones, fileRanges);
         if (ranges.Count == 0) return false;
-        long trimmedLen = ((long)ranges[^1].End + 1) * SectorSize;
-        long xisoLength = trimmedLen; // we cap at trimmed length
+        long absoluteEnd = ((long)ranges[^1].End + 1) * SectorSize;
+        long xisoLength = absoluteEnd - isoOffset; // partition bytes (ranges are absolute)
 
         using FileStream outFs = new(outputPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
         // Write isoOffset prefix (if Redump) as-is? For standalone XISO, isoOffset 0.

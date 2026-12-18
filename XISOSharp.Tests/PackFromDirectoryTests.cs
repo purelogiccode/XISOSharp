@@ -328,7 +328,7 @@ public class PackFromDirectoryTests : IDisposable
         // file names resolve against the caller's working directory. The writer
         // resolves them up front instead of chdir-ing into each directory.
         string root = CreateTempDir();
-        string gameDir = Path.Combine(root, "game");
+        string gameDir = Path.Combine(root, "games", "game");
         string subDir = Path.Combine(gameDir, "sub");
         Directory.CreateDirectory(subDir);
         File.WriteAllText(Path.Combine(subDir, "a.txt"), "hello");
@@ -346,7 +346,7 @@ public class PackFromDirectoryTests : IDisposable
         {
             Directory.SetCurrentDirectory(root);
             string canonicalRoot = Directory.GetCurrentDirectory();
-            Assert.Equal(0, XisoWriter.CreateXiso("game", outputDir, tree, null,
+            Assert.Equal(0, XisoWriter.CreateXiso(Path.Combine("games", "game"), outputDir, tree, null,
                 out isoPath, "game.iso", null));
             Assert.Equal(canonicalRoot, Directory.GetCurrentDirectory());
         }

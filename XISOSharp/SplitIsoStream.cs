@@ -13,7 +13,7 @@ namespace XISOSharp;
 /// </remarks>
 internal sealed class SplitIsoStream : Stream
 {
-    private readonly FileStream[] _parts;
+    private readonly FileStream?[] _parts;
     private readonly long[] _starts;
     private long _position;
     private bool _disposed;
@@ -29,7 +29,7 @@ internal sealed class SplitIsoStream : Stream
             throw new ArgumentException("At least one split ISO part is required.", nameof(partPaths));
         }
 
-        _parts = new FileStream[partPaths.Count];
+        _parts = new FileStream?[partPaths.Count];
         _starts = new long[partPaths.Count];
 
         try
@@ -49,7 +49,7 @@ internal sealed class SplitIsoStream : Stream
                     });
 
                 _starts[i] = position;
-                position = checked(position + _parts[i].Length);
+                position = checked(position + _parts[i]!.Length);
             }
 
             Length = position;
@@ -106,7 +106,7 @@ internal sealed class SplitIsoStream : Stream
         while (total < buffer.Length && Position < Length)
         {
             int partIndex = FindPart(Position);
-            FileStream part = _parts[partIndex];
+            FileStream part = _parts[partIndex]!;
             long localOffset = Position - _starts[partIndex];
             int toRead = (int)Math.Min(buffer.Length - total, part.Length - localOffset);
             if (toRead <= 0) break;
@@ -178,9 +178,9 @@ internal sealed class SplitIsoStream : Stream
 
     private void DisposeParts()
     {
-        foreach (FileStream part in _parts)
+        foreach (FileStream? part in _parts)
         {
-            part.Dispose();
+            part?.Dispose();
         }
     }
 }

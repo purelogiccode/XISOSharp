@@ -74,6 +74,43 @@ public sealed class ZarValidateTests : IDisposable
     }
 
     [Fact]
+    public void ValidateConversion_ZarToIso_WithChecksums_AcceptsMediaEnablePatch()
+    {
+        string work = CreateTempDir("xiso_zar_validate");
+        string sourceDir = Path.Combine(work, "media-src");
+        Directory.CreateDirectory(sourceDir);
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        byte[] xbe = new byte[8192];
+        "XBEH"u8.CopyTo(xbe);
+        pattern.CopyTo(xbe, 0x100);
+        File.WriteAllBytes(Path.Combine(sourceDir, "default.xbe"), xbe);
+
+        string sourceIsoDir = CreateTempDir("xiso_zar_validate");
+        bool savedMediaEnable = Logger.MediaEnable;
+        try
+        {
+            Logger.MediaEnable = false;
+            Assert.Equal(0, XisoWriter.CreateXiso(sourceDir, sourceIsoDir, null, null,
+                out string? sourceIso, null, null));
+            Assert.NotNull(sourceIso);
+            string zar = CreateZar(sourceIso, Path.Combine(work, "media.zar"));
+
+            string outputIso = Path.Combine(work, "media-out.iso");
+            Logger.MediaEnable = true;
+            Assert.Equal(0, XisoZarchive.ConvertZarToIso(zar, outputIso, overwrite: true));
+
+            ValidationResult result = XisoValidator.ValidateConversion(zar, outputIso, verifyChecksums: true);
+
+            Assert.True(result.Passed, $"Expected media-enable patch to validate: {string.Join("; ", result.Issues)}");
+            Assert.Empty(result.Issues);
+        }
+        finally
+        {
+            Logger.MediaEnable = savedMediaEnable;
+        }
+    }
+
+    [Fact]
     public void ValidateConversion_ZarToIso_DetectsChecksumMismatch()
     {
         string work = CreateTempDir("xiso_zar_validate");
@@ -116,6 +153,18 @@ public sealed class ZarValidateTests : IDisposable
         Assert.False(result.Passed);
         Assert.Contains(result.Issues, static i =>
             i.Type == ValidationIssueType.MissingInOutput && string.Equals(i.Path, "/a.txt", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void CreateZar_SourceEqualsDestination_ThrowsWithoutTouchingImage()
+    {
+        string work = CreateTempDir("xiso_zar_validate");
+        string iso = CreateIso(work, "src");
+        byte[] before = File.ReadAllBytes(iso);
+
+        Assert.Throws<IOException>(() => XisoZarchive.CreateZar(iso, iso, quiet: true));
+
+        Assert.Equal(before, File.ReadAllBytes(iso));
     }
 
     [Fact]

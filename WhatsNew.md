@@ -1,3 +1,41 @@
+# What's New in 2.2.1
+
+_Release date: 2026-12-18._
+
+XISOSharp 2.2.1 is a patch release with broad correctness fixes across the
+library, CLI and GUI, plus a dependency refresh. There are no public API or
+CLI flag additions.
+
+## Highlights
+
+- **Validation:** conversion validation now checks directory trees (including
+  empty directories). With `Logger.MediaEnable` enabled (the default), an
+  output `.xbe` that differs only by the deterministic media-enable patch is
+  accepted for ISO/ZAR comparisons; disable it for strict byte comparison.
+- **Skeleton Apply:** applies the same `.xbe` media-enable patch and requires
+  a supplied `.hash` sidecar to cover every file.
+- **Container and reader fixes:** TOC sentinel handling, sector-0 rewrite
+  FILETIME, audit extent/tag checks, prepended-image trim math, CISO temp
+  output/bounded Deflate/split overwrite, CCI gap validation, case-insensitive
+  and dotted-base split part discovery, ZAR bounds/path guards, LZ4
+  acceleration safety, and more.
+- **CLI/GUI:** `-r` returns 1 when `.old` exists; split/join/file-hashes guard
+  against clobbering inputs; GOD default names are sanitized; `--JSON` and
+  misplaced-flag handling are consistent; ProcessRunner no longer hangs on
+  inherited pipes; Xbox 360 XEX thumbnails and single-file screenshot paths
+  work.
+- **Build:** `net8.0`/`net9.0` keep the warning-free SourceLink 10.0.403 pin;
+  `net10.0`/`net11.0` use 11.0.101. Package validation baseline moves to
+  2.2.0.
+
+See [docs/release-notes.md](docs/release-notes.md) for the full list.
+
+## Verification
+
+The full suite is **2348 passed / 1 opt-in skip** on `net11.0` and **2270
+passed / 1 opt-in skip** on each of `net8.0`, `net9.0` and `net10.0`. Build,
+formatting, InspectCode and pack are clean.
+
 # What's New in 2.2.0
 
 _Release date: 2026-11-29._

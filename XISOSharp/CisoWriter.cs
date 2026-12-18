@@ -527,8 +527,20 @@ public static class CisoWriter
             dest.Write(leBuf);
         }
 
-        // Seek to end
+        // Seek to end (and trim any stale tail when reusing a longer stream)
         dest.Seek(position, SeekOrigin.Begin);
+        try
+        {
+            if (dest.Length > position)
+            {
+                dest.SetLength(position);
+            }
+        }
+        catch (NotSupportedException)
+        {
+            // CisoSplitOutput cannot report/trim a composite length.
+        }
+
         progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
     }
 

@@ -265,7 +265,7 @@ already-masked `ExplorerNode.Attributes` / `EntryInfo.Attributes`.
 
 | Method | Description |
 |---|---|
-| `ValidationResult ValidateConversion(string sourcePath, string outputPath, bool verifyChecksums = false)` | Compare two images' file trees (counts, paths, sizes, optional SHA-256). Either side may be ISO, CISO/CCI (single or split), a split plain-ISO set, or a `.zar` archive |
+| `ValidationResult ValidateConversion(string sourcePath, string outputPath, bool verifyChecksums = false)` | Compare two images' file trees (counts, paths, sizes, optional SHA-256). Either side may be ISO, CISO/CCI (single or split), a split plain-ISO set, or a `.zar` archive. When `Logger.MediaEnable` is enabled, the expected `.xbe` media-enable patch is accepted during checksum comparison |
 | `void LogResult(ValidationResult result, string sourcePath, string outputPath)` | Print the `[VALIDATE]` summary |
 | `void WriteReport(ValidationResult result, string sourcePath, string outputPath, string reportPath)` | Write a JSON report |
 
@@ -319,7 +319,10 @@ failures.
 `public static int XisoSkeleton.Apply(skeletonPath, sourceDirectory, outputPath,
 hashPath = null, cancellationToken = default, strictNames = false)` restores
 file data into a `Petrify` skeleton, verifies the optional SHA-1 `.hash` while
-writing, and reproduces the original image byte-for-byte. The overload with
+writing, and reproduces the original image byte-for-byte. When
+`Logger.MediaEnable` is enabled, `.xbe` source files go through the same
+deterministic media-enable patch as packed images; a supplied `.hash` must
+contain an entry for every skeleton file. The overload with
 `SymlinkMode` applies the create-time link policy to the source tree.
 
 ## Unpack & path safety

@@ -149,7 +149,8 @@ internal static class XisoEntryNames
             case ExtractNamePolicy.Skip:
                 // A name that SanitizeEntryName would change is unsafe on this
                 // host; skip it instead of creating a surprising replacement.
-                if (IsInvalidEntryName(name) ||
+                if (name is "." or ".." ||
+                    IsInvalidEntryName(name) ||
                     !string.Equals(SanitizeEntryName(name), name, StringComparison.Ordinal))
                 {
                     resolvedName = name;
@@ -164,7 +165,7 @@ internal static class XisoEntryNames
                 // capable names flagged by IsInvalidEntryName abort the walk.
                 // Other host-invalid characters still fail per-file at create
                 // time with their natural named error.
-                if (IsInvalidEntryName(name))
+                if (name is "." or ".." || IsInvalidEntryName(name))
                 {
                     Logger.LogErr($"filename '{name}' contains invalid character(s), aborting.\n");
                     throw new XisoFormatException($"Filename '{name}' contains invalid character(s).");
@@ -264,7 +265,7 @@ internal static class XisoEntryNames
     // create time with a named ExtractFileException under Reject, which
     // continue-on-error can record; Sanitize replaces them on Windows.
     private static bool IsInvalidEntryChar(char c) =>
-        c is '/' or '\\' ||
+        c is '/' or '\\' or '\0' ||
         (OperatingSystem.IsWindows() &&
          (c == ':' || c is '<' or '>' or '"' or '|' or '?' or '*' || c < ' '));
 }

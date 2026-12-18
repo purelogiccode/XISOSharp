@@ -42,6 +42,10 @@ public sealed class CciBlockDevice : IBlockDevice
     {
         ArgumentException.ThrowIfNullOrEmpty(cciPath);
 
+        // CCISharp opens the contiguous prefix only; reject a missing middle
+        // part here instead of exposing a silently truncated block device.
+        _ = CciNaming.DiscoverPartPaths(cciPath);
+
         CciError error = CciFile.Open(
             cciPath,
             new CciReaderOptions { Share = share },

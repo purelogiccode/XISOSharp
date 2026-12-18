@@ -810,8 +810,11 @@ internal sealed partial class MainViewModel : ObservableObject
             string temp = Path.Combine(Path.GetTempPath(), $"xiso_preview_{Guid.NewGuid():N}.png");
             try
             {
-                int exit = await RunJobAsync("xbe-image",
-                    CliCommands.XbeImage(source, internalPath, kind, temp)).ConfigureAwait(false);
+                bool isXex = internalPath.EndsWith(".xex", StringComparison.OrdinalIgnoreCase);
+                int exit = await RunJobAsync(isXex ? "xex-image" : "xbe-image",
+                    isXex
+                        ? CliCommands.XexImage(source, internalPath, temp)
+                        : CliCommands.XbeImage(source, internalPath, kind, temp)).ConfigureAwait(false);
                 if (exit != 0 || !File.Exists(temp))
                 {
                     SetOnUi(() =>

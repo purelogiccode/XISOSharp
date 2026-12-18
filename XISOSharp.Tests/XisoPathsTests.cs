@@ -187,6 +187,10 @@ public sealed class XisoPathsTests : IDisposable
         Assert.True(XisoPaths.AreSamePath(@"\\server\share\dir", @"\\server\share\dir\"));
 
     [WindowsOnlyFact]
+    public void AreSamePath_UncRoot_TrailingSeparator_Match() =>
+        Assert.True(XisoPaths.AreSamePath(@"\\server\share", @"\\server\share\"));
+
+    [WindowsOnlyFact]
     public void IsWithinDirectory_Unc_TrailingSeparator_Matches() =>
         Assert.True(XisoPaths.IsWithinDirectory(
             @"\\server\share\dir\out.iso", @"\\server\share\dir\"));

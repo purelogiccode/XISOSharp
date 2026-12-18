@@ -66,6 +66,14 @@ public class AvlTreeTests
         Assert.Equal(0, AvlTree.AvlCompareKey("ABC", "abc"));
     }
 
+    [Fact]
+    public void AvlCompareKey_EmbeddedNul_IsDistinct()
+    {
+        Assert.True(AvlTree.AvlCompareKey("A\0B", "A") > 0);
+        Assert.True(AvlTree.AvlCompareKey("A", "A\0B") < 0);
+        Assert.NotEqual(0, AvlTree.AvlCompareKey("A\0B", "AB"));
+    }
+
     /// <summary>
     /// Verifies that inserting into an empty tree makes the
     /// inserted node the root, returns <see cref="AvlResult.AvlBalanced"/>,

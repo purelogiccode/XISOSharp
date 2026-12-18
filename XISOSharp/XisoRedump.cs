@@ -409,13 +409,6 @@ public static class XisoRedump
                         return false;
                     }
                 }
-                else
-                {
-                    // Optionally load sectors if file exists anyway for zero-skip logic (PRNG path already)
-                    string secPath = securitySectorsPath ?? "sectors.txt";
-                    if (File.Exists(secPath))
-                        securitySectors = SecuritySectors.ParseFile(secPath, redumpLength, xgdType, quiet) ?? [];
-                }
             }
         }
         else

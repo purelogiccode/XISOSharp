@@ -76,12 +76,16 @@ XISOSharp --petrify -o <skeleton.xiso> <input.iso>   # hash derives as <base>.ha
 
 `XisoSkeleton.Petrify` - XISO with file extents zeroed + SHA-1 hex per file (`CollectFileEntries` sorted by `Offset`, `SHA1` streaming `sector*SectorSize+isoOffset`, line `hex + " " + path`). Skeleton = every filesystem (bone) sector verbatim, the system preamble (ECMA-119 PVD + optimized tag) and all-0xFF file-tail padding preserved, everything else zeroed, walked as keep-segments so bone islands inside mixed bone/file extents survive (zeroing to merged-extent ends would pave over them and leave an unlistable skeleton - see [Troubleshooting](troubleshooting.md#petrify-battle-skipped-oracle-emits-unreadable-skeleton)). On Redump inputs only the game partition is emitted (no Redump prefix), matching `xboxkit -p` sizing.
 
-`XisoSkeleton.Apply` is the inverse: it copies the skeleton's filesystem/system sectors, places each source file at its recorded extent, and verifies the optional `.hash` while writing. Missing/extra files, size mismatches and hash mismatches are named errors; `Petrify` → `Apply` on the same tree reproduces the original image byte-for-byte.
+`XisoSkeleton.Apply` is the inverse: it copies the skeleton's filesystem/system sectors, places each source file at its recorded extent, and verifies the optional `.hash` while writing. When `Logger.MediaEnable` is enabled (the default), `.xbe` files are written through the same deterministic media-enable patch as packed images, so `Petrify` → `Apply` on the same source tree remains byte-identical; a supplied `.hash` must cover every skeleton file (missing or empty entries are rejected). Missing/extra files, size mismatches and hash mismatches are named errors; `Petrify` → `Apply` on the same tree reproduces the original image byte-for-byte.
 
 ```bash
 XISOSharp --petrify -o game.skeleton.xiso game.iso
 XISOSharp apply-skeleton game.skeleton.xiso ./files -o game-restored.iso --hash game.hash
 ```
+
+`Apply` applies the same deterministic `.xbe` media-enable patch as packed
+images when `Logger.MediaEnable` is enabled, and a supplied `.hash` must cover
+every skeleton file; missing or empty entries are rejected before writing.
 
 `disc-info` reports the XGD/Redump layout used by these workflows:
 

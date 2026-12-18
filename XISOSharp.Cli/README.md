@@ -23,9 +23,11 @@ Command-line tool for creating, extracting, listing, and rewriting Xbox ISO (XIS
 
 This project is a direct conversion of the [extract-xiso](https://github.com/XboxDev/extract-xiso) CLI tool (reference build [202609111233](https://github.com/XboxDev/extract-xiso/releases/tag/build-202609111233)) from C to C#. It provides the same interface and produces byte-identical output for all operations, plus 40+ extra modes (Redump archival, xdvdfs parity, audit/repair/salvage, CISO/CCI, disc/DAT inspection, skeleton overlay, per-file hashes, checksums).
 
-Version 2.2.0 publishes the CLI as the `XISOSharp.Cli` .NET tool (install with
-`dotnet tool install --global XISOSharp.Cli`, command `xisosharp`); the CLI
-behavior is unchanged and the `net8.0`/`net9.0` SourceLink pin stays at
+Version 2.2.1 is a patch release with broad correctness hardening across the
+library, CLI and GUI, plus a dependency refresh; the 2.2.0 publication of the
+CLI as the `XISOSharp.Cli` .NET tool (`dotnet tool install --global
+XISOSharp.Cli`, command `xisosharp`) carries forward. The CLI behavior is
+unchanged apart from fixes, and the `net8.0`/`net9.0` SourceLink pin stays at
 10.0.403 so Release builds remain warning-free. The 2.1.0 feature set adds
 **STFS-to-ISO conversion**
 (`XISOSharp convert <package> <out.iso>`: extract the package file table, then
@@ -168,7 +170,7 @@ printed and the tool exits 1.
 | `verify-dat <dat> <image>...` | Redump-style XML DAT verification (size + MD5/SHA-1/CRC32); reports verified/ambiguous/not-in-DAT/missing entries, `--json` |
 | `file-hashes <image>` | Generate a per-file sidecar for ISO/split/CISO/CCI/GOD/STFS/ZAR (`--algorithm sha1\|sha256\|md5`, `-o <file>`, `--json`) |
 | `disc-info <image>` | XGD/Redump layout inspector: XGD type/wave, video/game partitions, PFI layer break, security sectors and Redump-size warnings (`--json`, `--sectors`, `--skip-sectors`) |
-| `apply-skeleton <skeleton> <dir> -o <out>` | Restore a `--petrify` skeleton from a source tree; verifies the optional `.hash` (`--strict-names`) |
+| `apply-skeleton <skeleton> <dir> -o <out>` | Restore a `--petrify` skeleton from a source tree; verifies the optional `.hash` (`--strict-names`; `.hash` must cover every file) |
 | `xex-image <image> <path> --type thumbnail -o <out.png>` | Export the XDBF `0x8000` thumbnail; a loose `.xex` is accepted |
 | `title-info <image> [--json]` | Root `default.xbe`, `default.xex` or `default_mp.xbe` title metadata (name, ID, region, disc, version); Xbox 360 XDBF adds publisher/developer/genre/description/thumbnail presence. A GOD header or its `.data` folder, or a single-file XBLA/XBLIG STFS package, reports `XContent` name/ID/disc metadata |
 | `split` / `join` (`joinsplit`) | Split into `<base>.1.iso`… parts / reassemble (`--size`, `--output`, `--batch`; default size `0xFF000000`, 4 GiB − 16 MiB) |
@@ -190,7 +192,7 @@ printed and the tool exits 1.
 | `-d <directory>` | Extract: output directory. Rewrite: directory for the rewritten ISO |
 | `-D` | Rewrite: delete old xiso after processing. `build-image`: dry-run alias |
 | `-h` | Print help and exit (the ONLY help flag) |
-| `-m` | Disable automatic `.xbe` media-enable patching (create/rewrite; not recommended) |
+| `-m` | Disable automatic `.xbe` media-enable patching (create/rewrite/apply-skeleton; not recommended) |
 | `-n`, `--no` | Never overwrite: refuse when an output exists (cannot combine with `-y`) |
 | `-y`, `--yes` | Always overwrite without prompting |
 | `-o <filename>` | Custom output filename (rewrite/rebuild/compress); relative or rooted paths used as-is |

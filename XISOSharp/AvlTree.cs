@@ -23,13 +23,11 @@ public static class AvlTree
     /// </returns>
     public static int AvlCompareKey(string lhs, string rhs)
     {
-        int i = 0;
-        while (true)
+        int min = Math.Min(lhs.Length, rhs.Length);
+        for (int i = 0; i < min; i++)
         {
-            char a = i < lhs.Length ? lhs[i] : '\0';
-            char b = i < rhs.Length ? rhs[i] : '\0';
-            i++;
-
+            char a = lhs[i];
+            char b = rhs[i];
             if (a is >= 'a' and <= 'z')
             {
                 a = (char)(a - 32);
@@ -40,23 +38,13 @@ public static class AvlTree
                 b = (char)(b - 32);
             }
 
-            if (a != 0)
+            if (a != b)
             {
-                if (b != 0)
-                {
-                    if (a < b) return -1;
-                    if (a > b) return 1;
-                }
-                else
-                {
-                    return 1;
-                }
-            }
-            else
-            {
-                return b != 0 ? -1 : 0;
+                return a < b ? -1 : 1;
             }
         }
+
+        return lhs.Length.CompareTo(rhs.Length);
     }
 
     /// <summary>

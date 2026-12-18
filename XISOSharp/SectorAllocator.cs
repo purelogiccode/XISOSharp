@@ -41,6 +41,12 @@ public sealed class SectorAllocator
                 "Total sectors must be non-negative.");
         }
 
+        if (totalSectors > uint.MaxValue)
+        {
+            throw new ArgumentOutOfRangeException(nameof(totalSectors), totalSectors,
+                $"Total sectors must not exceed the addressable range ({uint.MaxValue}).");
+        }
+
         if (firstFreeSector > totalSectors)
         {
             throw new ArgumentOutOfRangeException(nameof(firstFreeSector), firstFreeSector,

@@ -365,6 +365,49 @@ public class RemapFilesystemTests : IDisposable
     }
 
     [Fact]
+    public void GenerateSpecText_RoundTrip_PreservesWindowsPaths()
+    {
+        List<RemapRule> rules = new()
+        {
+            new RemapRule { HostGlob = "src/**", ImagePath = @"dest\temp\new/{1}" },
+        };
+        string output = @"C:\temp\new\out.iso";
+
+        string toml = RemapFilesystem.GenerateSpecText(rules, output);
+        (string? parsedOutput, List<RemapRule> parsed) = RemapFilesystem.ParseSpecText(toml);
+
+        Assert.Equal(output, parsedOutput);
+        RemapRule rule = Assert.Single(parsed);
+        Assert.Equal(rules[0].HostGlob, rule.HostGlob);
+        Assert.Equal(rules[0].ImagePath, rule.ImagePath);
+    }
+
+    [Fact]
+    public void DryRunRemap_PreservesLeadingDotfile()
+    {
+        string src = CreateTempDir();
+        CreateFile(src, ".hidden", "secret");
+        Assert.True(RemapRule.TryParse("**:{0}", out RemapRule? rule, out _));
+
+        IReadOnlyList<(string HostPath, string ImagePath)> mappings =
+            RemapFilesystem.DryRunRemap(src, [rule!]);
+
+        Assert.Contains(mappings, static m =>
+            string.Equals(m.HostPath, "/.hidden", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(m.ImagePath, "/.hidden", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void DryRunRemap_ParentComponentInImagePath_Throws()
+    {
+        string src = CreateTempDir();
+        CreateFile(src, "file.txt", "x");
+        Assert.True(RemapRule.TryParse("**:../escape", out RemapRule? rule, out _));
+
+        Assert.Throws<InvalidDataException>(() => RemapFilesystem.DryRunRemap(src, [rule!]));
+    }
+
+    [Fact]
     public void GenerateSpecText_WithoutOutput_OmitsMetadata()
     {
         List<RemapRule> rules = new() { new RemapRule { HostGlob = "**", ImagePath = "{0}" } };

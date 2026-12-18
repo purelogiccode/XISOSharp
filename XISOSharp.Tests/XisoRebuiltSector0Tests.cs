@@ -94,6 +94,19 @@ public sealed class XisoRebuiltSector0Tests : IDisposable
     }
 
     [Fact]
+    public void Rewrite_Sector0Layout_PreservesFileTime()
+    {
+        (_, string rebuilt) = CreateImages();
+        string outDir = NewTempDir();
+
+        int rc = XisoReader.Rewrite(rebuilt, outDir, out string? rewritten);
+
+        Assert.Equal(0, rc);
+        Assert.NotNull(rewritten);
+        Assert.Equal(TestFileTime, XisoReader.GetFileTimeRaw(rewritten));
+    }
+
+    [Fact]
     public void GetVolumeInfo_DetectsSector0Descriptor()
     {
         (string standard, string rebuilt) = CreateImages();

@@ -46,6 +46,17 @@ internal class WdsafpContext
 }
 
 /// <summary>
+/// Shared progress counters across all recursive write contexts of one image,
+/// so per-file progress never resets when the walk enters a subdirectory.
+/// Internal implementation detail.
+/// </summary>
+internal sealed class WriteProgressState
+{
+    internal long BytesWritten;
+    internal int FilesWritten;
+}
+
+/// <summary>
 /// Context passed through the write-tree traversal, bundling the output stream,
 /// optional source stream (for rewrite mode), progress callback, and path.
 /// Internal implementation detail.
@@ -102,9 +113,20 @@ internal class WriteTreeContext
     /// <summary>When <c>true</c>, file data is read from <see cref="DataStructures.AvlNode.HostPath"/> instead of the current directory.</summary>
     internal bool IsRemap;
 
+    /// <summary>Shared counters for this operation (also shared with child directory contexts).</summary>
+    internal WriteProgressState Progress { get; init; } = new();
+
     /// <summary>Bytes actually written by this operation (per-operation progress state).</summary>
-    internal long BytesWritten;
+    internal long BytesWritten
+    {
+        get => Progress.BytesWritten;
+        set => Progress.BytesWritten = value;
+    }
 
     /// <summary>Files actually written by this operation (per-operation progress state).</summary>
-    internal int FilesWritten;
+    internal int FilesWritten
+    {
+        get => Progress.FilesWritten;
+        set => Progress.FilesWritten = value;
+    }
 }

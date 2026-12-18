@@ -347,6 +347,27 @@ public class XisoOperationsTests : IDisposable
     }
 
     [Fact]
+    public void TrimXiso_PrependedIso_TrimsWithPrefixAndRemainsValid()
+    {
+        string src = CreateSourceDir(PopulateSimple);
+        string iso = CreateIso(src, prependSectors: 16);
+        const long offset = 16L * Constants.SectorSize;
+        string outDir = CreateTempDir();
+        string trimmed = Path.Combine(outDir, "trimmed-prepended.iso");
+        long originalLength = new FileInfo(iso).Length;
+
+        bool ok = XisoOperations.TrimXiso(iso, trimmed, offset, quiet: true);
+
+        Assert.True(ok);
+        Assert.True(File.Exists(trimmed));
+        Assert.True(new FileInfo(trimmed).Length <= originalLength);
+        Assert.True(XisoReader.GetVolumeInfo(trimmed, 16).IsValid);
+        string extract = CreateTempDir();
+        Assert.Equal(0, XisoReader.Extract(trimmed, extract, llCompat: false, skipSectors: 16));
+        Assert.Equal("hello", File.ReadAllText(Path.Combine(extract, "a.txt")));
+    }
+
+    [Fact]
     public void TrimXiso_InPlace_TrimsFileAndRemainsValid()
     {
         string src = CreateSourceDir(PopulateSimple);

@@ -68,6 +68,29 @@ public class ProgressInfoTests : IDisposable
     }
 
     [Fact]
+    public void CreateXiso_ByteProgress_NeverRegressesAcrossDirectories()
+    {
+        string src = CreateSourceTree();
+        string outputDir = CreateTempDir();
+        List<long> reported = [];
+        long expected = Directory.EnumerateFiles(src, "*", SearchOption.AllDirectories)
+            .Sum(static f => new FileInfo(f).Length);
+
+        int result = XisoWriter.CreateXiso(src, outputDir, null, null, out _, null,
+            (current, _) => reported.Add(current));
+
+        Assert.Equal(0, result);
+        Assert.NotEmpty(reported);
+        for (int i = 1; i < reported.Count; i++)
+        {
+            Assert.True(reported[i] >= reported[i - 1],
+                $"progress regressed from {reported[i - 1]} to {reported[i]}");
+        }
+
+        Assert.Equal(expected, reported[^1]);
+    }
+
+    [Fact]
     public void CreateXiso_ProgressEvents_ReportCountsFirstAndFinishLast()
     {
         string src = CreateSourceTree();

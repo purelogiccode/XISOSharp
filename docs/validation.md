@@ -64,10 +64,15 @@ used elsewhere they are rejected (exit 1). A mismatch exits 2.
 ## What is compared
 
 1. **File counts** — total files and directories.
-2. **File paths** — case-insensitive matching per the XDVDFS spec.
+2. **Paths** — case-insensitive matching per the XDVDFS spec, including empty
+   directories.
 3. **File sizes** — byte-accurate.
 4. **Checksums** — SHA-256 per file, only when `--validate-checksums` is given.
-   A `.zar` side hashes its name-tree entries directly (no extraction).
+   A `.zar` side hashes its name-tree entries directly (no extraction). While
+   `Logger.MediaEnable` is enabled (the default), an output `.xbe` that differs
+   from the source only by the deterministic media-enable patch is accepted;
+   disable media-enable patching (`-m` or `Logger.MediaEnable = false`) for
+   strict byte-identical comparison.
 
 Reported issue types: `MissingInOutput`, `ExtraInOutput`, `SizeMismatch`,
 `ChecksumMismatch`.

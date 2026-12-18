@@ -99,19 +99,7 @@ public static class ProcessRunner
             // (disposed-capture analyzer) and guarantees unregistration before dispose.
             await using (effectiveToken.Register(static state =>
                          {
-                             Process proc = (Process)state!;
-                             try
-                             {
-                                 if (!proc.HasExited)
-                                 {
-                                     proc.Kill(entireProcessTree: true);
-                                 }
-                             }
-                             catch (Exception ex) when (ex is InvalidOperationException or Win32Exception
-                                                            or NotSupportedException or ObjectDisposedException)
-                             {
-                                 // Already exited, disposed, or cannot kill — the wait below still completes.
-                             }
+                             CancelProcess((Process)state!);
                          }, process))
             {
                 StringBuilder stdoutBuilder = new();
@@ -122,17 +110,33 @@ public static class ProcessRunner
                 try
                 {
                     await process.WaitForExitAsync(effectiveToken).ConfigureAwait(false);
+                    // A descendant that inherited the stdout/stderr pipes can keep
+                    // them open after the root exits; bound the drain with the same
+                    // token so timeout/cancellation closes our read ends instead of
+                    // hanging forever.
+                    await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(effectiveToken).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException ex)
                 {
-                    TryKill(process);
+                    CancelProcess(process);
+                    try
+                    {
+                        // Closing the readers unblocks the pumps; observe them so
+                        // they do not linger as unobserved faulted tasks.
+                        await Task.WhenAll(stdoutTask, stderrTask).WaitAsync(TimeSpan.FromSeconds(1))
+                            .ConfigureAwait(false);
+                    }
+                    catch (Exception pumpEx)
+                    {
+                        // Pumps were aborted or faulted during cancellation.
+                        Logger.LogDebug($"Process output pump aborted after cancellation: {pumpEx.Message}");
+                    }
+
                     cancellationToken.ThrowIfCancellationRequested();
                     throw new TimeoutException(
                         $"Process timed out after {timeout!.Value.TotalSeconds:N0} seconds: {fileName} {string.Join(" ", args)}",
                         ex);
                 }
-
-                await Task.WhenAll(stdoutTask, stderrTask).ConfigureAwait(false);
 
                 int exitCode = GetExitCodeSafe(process);
                 return new ProcessRunResult
@@ -203,7 +207,7 @@ public static class ProcessRunner
         }
     }
 
-    private static void TryKill(Process process)
+    private static void CancelProcess(Process process)
     {
         try
         {
@@ -215,7 +219,25 @@ public static class ProcessRunner
         catch (Exception ex) when (ex is InvalidOperationException or Win32Exception
                                        or NotSupportedException or ObjectDisposedException)
         {
-            // Best effort — already exited or cannot kill.
+            // Already exited or cannot kill.
+        }
+
+        try
+        {
+            process.StandardOutput.Close();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or IOException)
+        {
+            // Reader already closed/disposed.
+        }
+
+        try
+        {
+            process.StandardError.Close();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or IOException)
+        {
+            // Reader already closed/disposed.
         }
     }
 

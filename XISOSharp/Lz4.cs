@@ -83,7 +83,7 @@ public static class Lz4
 
         while (true)
         {
-            int nonMatchCount = acceleration << IncreaseStepSizeBitShift;
+            long nonMatchCount = (long)acceleration << IncreaseStepSizeBitShift;
             int nextCur = cur;
             int candidate;
             int offset;
@@ -92,17 +92,18 @@ public static class Lz4
             // 1 << IncreaseStepSizeBitShift non-matches.
             while (true)
             {
-                int stepSize = nonMatchCount >> IncreaseStepSizeBitShift;
+                long stepSize = nonMatchCount >> IncreaseStepSizeBitShift;
                 nonMatchCount++;
 
                 cur = nextCur;
-                nextCur += stepSize;
-
                 if (cur > endPosCheck)
                 {
                     WriteLastLiterals(input, destination, ref outPos, literalStart);
                     return outPos;
                 }
+
+                long nextCurLong = nextCur + stepSize;
+                nextCur = nextCurLong > int.MaxValue ? int.MaxValue : (int)nextCurLong;
 
                 int hash = GetHashTableIndex(input, cur);
                 candidate = dict[hash];

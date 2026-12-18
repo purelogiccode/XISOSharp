@@ -504,28 +504,35 @@ public static class XisoSalvager
         }
 
         long dataOffset = ((long)startSector * Constants.SectorSize) + discLseek;
-        if (dataOffset < 0 || dataOffset >= fileLength)
+        if (fileSize > 0)
         {
-            siblings.Remove(stagedName);
-            rawSiblings.Remove(filename);
-            state.Skipped.Add(
-                $"Sector {startSector} (offset {dataOffset}) for '{path}{filename}' exceeds file length {fileLength} (dropped).");
-            return;
-        }
+            if (dataOffset < 0 || dataOffset >= fileLength)
+            {
+                siblings.Remove(stagedName);
+                rawSiblings.Remove(filename);
+                state.Skipped.Add(
+                    $"Sector {startSector} (offset {dataOffset}) for '{path}{filename}' exceeds file length {fileLength} (dropped).");
+                return;
+            }
 
-        long endOffset = dataOffset + fileSize;
-        if (endOffset > fileLength)
-        {
-            siblings.Remove(stagedName);
-            rawSiblings.Remove(filename);
-            state.Skipped.Add(
-                $"'{path}{filename}' size {fileSize} (ends at {endOffset}) exceeds file length {fileLength} (dropped).");
-            return;
+            long endOffset = dataOffset + fileSize;
+            if (endOffset > fileLength)
+            {
+                siblings.Remove(stagedName);
+                rawSiblings.Remove(filename);
+                state.Skipped.Add(
+                    $"'{path}{filename}' size {fileSize} (ends at {endOffset}) exceeds file length {fileLength} (dropped).");
+                return;
+            }
         }
 
         try
         {
-            image.Seek(dataOffset, SeekOrigin.Begin);
+            if (fileSize > 0)
+            {
+                image.Seek(dataOffset, SeekOrigin.Begin);
+            }
+
             using FileStream outFile = new(stagedPath, FileMode.Create, FileAccess.Write, FileShare.None,
                 CopyBufferSize);
             long remaining = fileSize;

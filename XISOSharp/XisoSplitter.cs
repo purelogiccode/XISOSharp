@@ -47,7 +47,10 @@ public static class XisoSplitter
             throw new ArgumentException("Output base path must not be empty.", nameof(outputBase));
         if (partIndex < 0)
             throw new ArgumentOutOfRangeException(nameof(partIndex), "Part index must not be negative.");
-        return Path.ChangeExtension(outputBase, $"{partIndex + 1}.iso");
+        string stem = outputBase.EndsWith(".iso", StringComparison.OrdinalIgnoreCase)
+            ? outputBase[..^4]
+            : outputBase;
+        return $"{stem}.{partIndex + 1}.iso";
     }
 
     /// <summary>
@@ -167,12 +170,13 @@ public static class XisoSplitter
             throw new FileNotFoundException($"Split part not found: {firstPartPath}", firstPartPath);
 
         string baseName = firstPartPath[..^PartSuffixLength];
+        string extension = firstPartPath[^4..];
         List<string> parts = new() { firstPartPath };
         for (int i = 1; ; i++)
         {
             // Append rather than ChangeExtension: a dotted base
             // (`My.Game.1.iso` -> `My.Game`) must yield `My.Game.2.iso`.
-            string next = $"{baseName}.{i + 1}.iso";
+            string next = $"{baseName}.{i + 1}{extension}";
             if (!File.Exists(next))
                 break;
             parts.Add(next);
@@ -216,6 +220,15 @@ public static class XisoSplitter
                         cancellationToken);
                     copied = baseCopied + justCopied;
                 }
+            }
+
+            if (!XisoImageSource.TryDetect(outputPath, out XisoImageSourceInfo? joinedInfo) ||
+                joinedInfo is null ||
+                joinedInfo.Format != XisoImageFormat.Iso ||
+                joinedInfo.IsSplit)
+            {
+                throw new XisoFormatException(
+                    $"Joined output is not a plain XISO image (missing or corrupt parts?): {outputPath}");
             }
 
             VolumeInfo volume = XisoReader.GetVolumeInfo(outputPath);
@@ -269,6 +282,19 @@ public static class XisoSplitter
         {
             throw new NotSupportedException(
                 $"Cannot split STFS package '{isoPath}' directly; extract it first.");
+        }
+
+        if (!XisoImageSource.TryDetect(isoPath, out XisoImageSourceInfo? info) || info is null)
+        {
+            throw new XisoFormatException($"Not a valid XISO: {isoPath}");
+        }
+
+        if (info.Format != XisoImageFormat.Iso)
+        {
+            string message = info.Format == XisoImageFormat.SplitIso
+                ? $"Cannot split split ISO part '{isoPath}' directly; join it first."
+                : $"Cannot split {info.Format} container '{isoPath}' directly; decompress or convert it to a plain .iso first.";
+            throw new NotSupportedException(message);
         }
 
         VolumeInfo volume = XisoReader.GetVolumeInfo(isoPath);

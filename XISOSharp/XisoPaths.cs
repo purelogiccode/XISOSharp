@@ -80,7 +80,24 @@ public static class XisoPaths
             string full = baseDirectory != null && !Path.IsPathRooted(path)
                 ? Path.GetFullPath(path, baseDirectory)
                 : Path.GetFullPath(path);
-            return TrimTrailingSeparators(full);
+            string trimmed = TrimTrailingSeparators(full);
+            // Canonicalize a bare UNC root (`\\server\share` vs `\\server\share\`)
+            // to the trailing-separator form so both spellings compare equal.
+            string? root = Path.GetPathRoot(trimmed);
+            if (!string.IsNullOrEmpty(root))
+            {
+                int rootContentLength = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Length;
+                bool isDriveRelative = trimmed.Length == 2 && trimmed[1] == ':';
+                if (!isDriveRelative &&
+                    trimmed.Length == rootContentLength &&
+                    trimmed[^1] != Path.DirectorySeparatorChar &&
+                    trimmed[^1] != Path.AltDirectorySeparatorChar)
+                {
+                    trimmed += Path.DirectorySeparatorChar;
+                }
+            }
+
+            return trimmed;
         }
         catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException
                                        or UnauthorizedAccessException)

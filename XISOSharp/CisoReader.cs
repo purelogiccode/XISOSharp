@@ -65,26 +65,38 @@ public static class CisoReader
         if (XisoPaths.AreSamePath(csoPath, output))
             throw new IOException("Source and destination paths are the same");
 
-        using Stream src = OpenReadStream(csoPath);
+        string temp = $"{output}.{Guid.NewGuid():N}.tmp";
         try
         {
-            using FileStream dst = new(output, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
-            DecompressStream(src, dst, progress, ct);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // CISO/format failures keep their own type and message; host I/O
-            // failures (including the FAT32 4 GB limit) gain the destination
-            // path and an actionable cause. InvalidDataException is a
-            // SystemException (not an IOException), so it already propagates
-            // untouched; EndOfStreamException is an IOException and must not
-            // be re-wrapped.
-            if (ex is EndOfStreamException)
+            using Stream src = OpenReadStream(csoPath);
+            try
             {
-                throw;
-            }
+                using (FileStream dst = new(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
+                {
+                    DecompressStream(src, dst, progress, ct);
+                }
 
-            throw new IOException(HostIoDiagnostics.Describe(ex, "writing the decompressed ISO", output), ex);
+                File.Move(temp, output, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // CISO/format failures keep their own type and message; host I/O
+                // failures (including the FAT32 4 GB limit) gain the destination
+                // path and an actionable cause. InvalidDataException is a
+                // SystemException (not an IOException), so it already propagates
+                // untouched; EndOfStreamException is an IOException and must not
+                // be re-wrapped.
+                if (ex is EndOfStreamException)
+                {
+                    throw;
+                }
+
+                throw new IOException(HostIoDiagnostics.Describe(ex, "writing the decompressed ISO", output), ex);
+            }
+        }
+        finally
+        {
+            TryDeleteFile(temp);
         }
 
         Logger.Log($"Decompressed {csoPath} -> {output} ({new FileInfo(output).Length} bytes)\n");
@@ -164,6 +176,7 @@ public static class CisoReader
         }
 
         // Decompress each sector
+        dest.Seek(0, SeekOrigin.Begin);
         byte[] blockBuf = new byte[BlockSize];
         long written = 0;
 
@@ -610,9 +623,38 @@ public static class CisoReader
     {
         using MemoryStream ms = new(data.ToArray());
         using DeflateStream ds = new(ms, CompressionMode.Decompress);
-        using MemoryStream outMs = new();
-        ds.CopyTo(outMs);
-        return outMs.ToArray();
+        byte[] output = new byte[BlockSize + 1];
+        int total = 0;
+        while (total < output.Length)
+        {
+            int read = ds.Read(output, total, output.Length - total);
+            if (read == 0) break;
+            total += read;
+        }
+
+        if (total > BlockSize)
+        {
+            throw new InvalidDataException(
+                $"DEFLATE sector expands past the {BlockSize}-byte block size.");
+        }
+
+        return output[..total];
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+        catch (IOException)
+        {
+            // Best effort cleanup of a partial temp output.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best effort cleanup of a partial temp output.
+        }
     }
 
     private static void ReadExact(Stream s, Span<byte> buf)

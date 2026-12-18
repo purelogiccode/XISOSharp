@@ -133,6 +133,10 @@ internal sealed class LayoutPlanner
                     $"warning: sector layout entry '{entry.Path}' is not in the source tree; reserving " +
                     $"{count} sector(s) at {entry.StartSector}.\n");
             }
+            else
+            {
+                ValidateZeroExtentStart(entry.StartSector, entry.Path);
+            }
         }
 
         // Validate and seed in one pass: a large layout has thousands of fixed
@@ -201,14 +205,29 @@ internal sealed class LayoutPlanner
         {
             AddReserved(entry.StartSector, reserved, path);
         }
-        else if (entry.StartSector < FirstLayoutSector)
+        else
         {
-            throw new InvalidDataException(
-                $"Sector layout entry '{path}' starts at sector {entry.StartSector}, inside the " +
-                $"reserved system area [0, {FirstLayoutSector}).");
+            ValidateZeroExtentStart(entry.StartSector, path);
         }
 
         _fixedStarts[node] = entry.StartSector;
+    }
+
+    private void ValidateZeroExtentStart(uint startSector, string path)
+    {
+        if (startSector < FirstLayoutSector)
+        {
+            throw new InvalidDataException(
+                $"Sector layout entry '{path}' starts at sector {startSector}, inside the " +
+                $"reserved system area [0, {FirstLayoutSector}).");
+        }
+
+        if (_spec.TotalSectors is { } total && startSector > (ulong)total)
+        {
+            throw new InvalidDataException(
+                $"Sector layout entry '{path}' starts at sector {startSector}, out of range: the layout " +
+                $"declares {total} total sector(s).");
+        }
     }
 
     private static uint RequiredSectors(AvlNode node, bool isDirectory)

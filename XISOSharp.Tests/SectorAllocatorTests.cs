@@ -71,6 +71,13 @@ public class SectorAllocatorTests : IDisposable
         Assert.Equal(expected, SectorAllocator.RequiredSectors(bytes));
 
     [Fact]
+    public void Constructor_TotalSectorsBeyondAddressableRange_Throws()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new SectorAllocator(0, (long)uint.MaxValue + 1));
+    }
+
+    [Fact]
     public void AllocateContiguous_StartsAtRootSectorAndBumps()
     {
         SectorAllocator allocator = new();

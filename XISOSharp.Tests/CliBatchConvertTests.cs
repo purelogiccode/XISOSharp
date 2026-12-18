@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using XISOSharp.Cli;
 
 namespace XISOSharp.Tests;
@@ -458,6 +459,36 @@ public sealed class CliBatchConvertTests : IDisposable
         Assert.Equal(new[] { single }, BatchConversion.SourceFiles(single));
         string zar = Path.Combine(dir, "archive.1.zar");
         Assert.Equal(new[] { zar }, BatchConversion.SourceFiles(zar));
+    }
+
+    [Fact]
+    public void CliCompress_ExistingSplitParts_AreReplacedWithAssumeYes()
+    {
+        string work = CreateTempDir("xiso_cli_batch");
+        string isoDir = Path.Combine(work, "iso");
+        string iso = CreateLargeIso(work, isoDir, "large");
+        string output = Path.Combine(work, "compressed", "game.cso");
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+
+        using (LogCapture capture = new())
+        {
+            Assert.Equal(0, Program.Main(
+                ["compress", iso, output, "--ciso-split", "65536", "-y"]));
+            Assert.True(File.Exists(Path.Combine(work, "compressed", "game.1.cso")), capture.Output);
+        }
+
+        using (LogCapture capture = new())
+        {
+            Assert.Equal(0, Program.Main(
+                ["compress", iso, output, "--ciso-split", "65536", "-y"]));
+            Assert.True(File.Exists(Path.Combine(work, "compressed", "game.1.cso")), capture.Output);
+        }
+
+        Assert.True(CisoReader.DecompressToIso(
+            Path.Combine(work, "compressed", "game.1.cso"), Path.Combine(work, "roundtrip.iso")) == 0);
+        Assert.Equal(
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(iso))),
+            Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(Path.Combine(work, "roundtrip.iso")))));
     }
 
     private static string CreateLargeIso(string work, string isoDir, string name)

@@ -106,4 +106,15 @@ public class XisoEntryNamesTests
         Assert.True(renamed);
         Assert.Equal("a_b_c.txt", resolved);
     }
+
+    [Fact]
+    public void NulCharacter_IsSanitizedAndSkipped_OnEveryPlatform()
+    {
+        const string name = "a\0b";
+        Assert.Equal("a_b", XisoEntryNames.SanitizeEntryName(name));
+
+        HashSet<string> used = new(StringComparer.Ordinal);
+        Assert.False(XisoEntryNames.TryResolveExtractionName(
+            name, ExtractNamePolicy.Skip, used, out _, out _));
+    }
 }

@@ -350,7 +350,7 @@ public static class XisoSkeleton
         ValidateSourceNames(sourceFiles.Keys, strictNames);
 
         ValidateSourceTree(entries, sourceFiles);
-        if (expectedHashes.Count > 0)
+        if (hashPath != null)
         {
             ValidateHashEntries(entries, expectedHashes);
         }
@@ -373,7 +373,8 @@ public static class XisoSkeleton
                 skeletonStream.Seek(0, SeekOrigin.Begin);
                 skeletonStream.CopyTo(output, 1 << 20);
 
-                byte[] buffer = new byte[1 << 20];
+                byte[] buffer = new byte[(1 << 20) + 1];
+                const int overlap = Constants.MediaEnableLength - 1;
                 foreach ((string internalPath, long offset, uint size) in entries)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
@@ -383,21 +384,81 @@ public static class XisoSkeleton
                     using SHA1 sha1 = SHA1.Create();
                     output.Seek(offset, SeekOrigin.Begin);
 
-                    long remaining = size;
-                    while (remaining > 0)
+                    bool patchXbe = Logger.MediaEnable && internalPath.Length >= 4 &&
+                                    internalPath.EndsWith(".xbe", StringComparison.OrdinalIgnoreCase);
+                    if (patchXbe)
                     {
-                        int toRead = (int)Math.Min(buffer.Length, remaining);
-                        int read = input.Read(buffer, 0, toRead);
-                        if (read <= 0)
+                        BoyerMoore matcher = new(Constants.MediaEnable);
+                        matcher.Init();
+                        int carried = 0;
+                        long remaining = size;
+                        while (remaining > 0)
                         {
-                            throw new InvalidDataException(
-                                $"Source file '{source.FullPath}' ended before the skeleton extent " +
-                                $"({size} bytes expected for '{internalPath}').");
-                        }
+                            int toRead = (int)Math.Min(buffer.Length - 1 - carried, remaining);
+                            int read = input.Read(buffer, carried, toRead);
+                            if (read <= 0)
+                            {
+                                throw new InvalidDataException(
+                                    $"Source file '{source.FullPath}' ended before the skeleton extent " +
+                                    $"({size} bytes expected for '{internalPath}').");
+                            }
 
-                        sha1.TransformBlock(buffer, 0, read, null, 0);
-                        output.Write(buffer, 0, read);
-                        remaining -= read;
+                            remaining -= read;
+                            int available = carried + read;
+                            buffer[available] = 0;
+                            int searchPos = 0;
+                            while (searchPos < available)
+                            {
+                                int found = matcher.Search(buffer, searchPos, available - searchPos);
+                                if (found < 0)
+                                {
+                                    break;
+                                }
+
+                                buffer[found + Constants.MediaEnableBytePos] = Constants.MediaEnableByte;
+                                searchPos = found + Constants.MediaEnableLength;
+                            }
+
+                            if (remaining > 0)
+                            {
+                                int emit = available - overlap;
+                                if (emit > 0)
+                                {
+                                    sha1.TransformBlock(buffer, 0, emit, null, 0);
+                                    output.Write(buffer, 0, emit);
+                                    Array.Copy(buffer, emit, buffer, 0, overlap);
+                                    carried = overlap;
+                                }
+                                else
+                                {
+                                    carried = available;
+                                }
+                            }
+                            else
+                            {
+                                sha1.TransformBlock(buffer, 0, available, null, 0);
+                                output.Write(buffer, 0, available);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        long remaining = size;
+                        while (remaining > 0)
+                        {
+                            int toRead = (int)Math.Min(buffer.Length, remaining);
+                            int read = input.Read(buffer, 0, toRead);
+                            if (read <= 0)
+                            {
+                                throw new InvalidDataException(
+                                    $"Source file '{source.FullPath}' ended before the skeleton extent " +
+                                    $"({size} bytes expected for '{internalPath}').");
+                            }
+
+                            sha1.TransformBlock(buffer, 0, read, null, 0);
+                            output.Write(buffer, 0, read);
+                            remaining -= read;
+                        }
                     }
 
                     sha1.TransformFinalBlock([], 0, 0);
@@ -591,6 +652,16 @@ public static class XisoSkeleton
             if (!skeletonPaths.Contains(path))
             {
                 throw new InvalidDataException($"Extra hash entry '{path}': it has no entry in the skeleton.");
+            }
+        }
+
+        foreach ((string path, _, uint size) in entries)
+        {
+            string key = NormalizeHashPath(path);
+            if (!expectedHashes.ContainsKey(key))
+            {
+                throw new InvalidDataException(
+                    $"Missing hash entry '{path}': the skeleton file ({size} bytes) would be unverified.");
             }
         }
     }

@@ -86,13 +86,30 @@ public static class XisoRepairer
             throw new XisoFormatException($"Not a valid XISO: {isoPath}");
 
         AuditResult initial = XisoReader.AuditXiso(isoPath);
+        long fileLength = new FileInfo(isoPath).Length;
         if (volInfo is { RootDirSector: 0, RootDirSize: 0 })
         {
-            // Empty volume: the audit passes by definition, nothing to walk.
-            return new RepairResult([], initial.Issues, null, dryRun);
+            // Empty volume: only the optimized-tag fix can apply.
+            PendingFix? emptyTagFix = DecideTagFix(isoPath, fileLength, volInfo.DiscLseek);
+            if (emptyTagFix is null)
+                return new RepairResult([], initial.Issues, null, dryRun);
+            if (dryRun)
+                return new RepairResult([emptyTagFix.Message], initial.Issues, null, dryRun);
+
+            string emptyBackup = isoPath + ".old";
+            if (createBackup && !File.Exists(emptyBackup))
+                File.Copy(isoPath, emptyBackup);
+
+            using (FileStream fs = new(isoPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 65536))
+            {
+                emptyTagFix.Apply(fs);
+            }
+
+            AuditResult reauditEmpty = XisoReader.AuditXiso(isoPath);
+            return new RepairResult([emptyTagFix.Message], reauditEmpty.Issues,
+                createBackup ? emptyBackup : null, false);
         }
 
-        long fileLength = new FileInfo(isoPath).Length;
         HashSet<long> trustedAttrs = new();
         HashSet<string> decidedKeys = new(StringComparer.Ordinal);
         List<string> fixedMessages = new();

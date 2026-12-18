@@ -213,6 +213,10 @@ public static class XisoCci
             throw new IOException("Source and destination paths are the same.");
         }
 
+        // CCISharp stops at the first missing part; validate the contiguous set
+        // here so a gap is a named error instead of a silently truncated ISO.
+        _ = CciNaming.DiscoverPartPaths(cciPath);
+
         CciError error = CciFile.Open(
             cciPath,
             new CciReaderOptions { Share = FileShare.Read },

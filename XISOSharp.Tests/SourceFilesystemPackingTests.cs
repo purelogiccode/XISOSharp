@@ -131,6 +131,36 @@ public sealed class SourceFilesystemPackingTests : IDisposable
     }
 
     [Fact]
+    public void SourceFilesystem_TruncatedXbe_FlushesBufferedOverlapTail()
+    {
+        string work = CreateTempDir();
+        byte[] data = new byte[50];
+        Array.Fill(data, (byte)0x41);
+        "XBEH"u8.CopyTo(data);
+        Constants.MediaEnable.CopyTo(data, 40);
+        byte[] expected = (byte[])data.Clone();
+        expected[40 + Constants.MediaEnableBytePos] = Constants.MediaEnableByte;
+
+        bool savedMediaEnable = Logger.MediaEnable;
+        Logger.MediaEnable = true;
+        Logger.Quiet = true;
+        try
+        {
+            string iso = Path.Combine(work, "truncated.iso");
+            Assert.Equal(0, XisoWriter.PackFromDirectory(
+                new TruncatedXbeFilesystem(data), "", iso, fileTime: 0));
+
+            using XisoImage image = XisoImage.Open(iso);
+            Assert.Equal(expected, image.ReadFile("/default.xbe"));
+        }
+        finally
+        {
+            Logger.MediaEnable = savedMediaEnable;
+            Logger.Quiet = false;
+        }
+    }
+
+    [Fact]
     public async Task ConcurrentMemorySources_AreIndependentAndCwdFree()
     {
         string work = CreateTempDir();
@@ -257,5 +287,26 @@ public sealed class SourceFilesystemPackingTests : IDisposable
                 : [];
 
         public Stream OpenRead(string path) => new MemoryStream([1]);
+    }
+
+    /// <summary>Source store whose declared .xbe length exceeds the bytes its stream returns.</summary>
+    private sealed class TruncatedXbeFilesystem(byte[] bytes) : ISourceFilesystem
+    {
+        public bool DirectoryExists(string path) => path.Length == 0;
+
+        public IReadOnlyList<SourceEntry> EnumerateEntries(string path) =>
+            path.Length == 0
+                ? [new SourceEntry("default.xbe", IsDirectory: false, Length: bytes.LongLength + 14)]
+                : [];
+
+        public Stream OpenRead(string path) => new ShortReadMemoryStream(bytes, 3);
+    }
+
+    /// <summary>Memory stream that returns at most <c>maxRead</c> bytes per Read call.</summary>
+    private sealed class ShortReadMemoryStream(byte[] bytes, int maxRead)
+        : MemoryStream(bytes, writable: false)
+    {
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, Math.Min(count, maxRead));
     }
 }

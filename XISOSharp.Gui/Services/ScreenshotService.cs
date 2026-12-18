@@ -27,9 +27,20 @@ internal static class ScreenshotService
 
     /// <summary>
     /// Gets the primary screenshot folder: <c>Screenshot</c> beside the running
-    /// executable (<see cref="AppContext.BaseDirectory"/>).
+    /// executable. Uses the process executable path when available so published
+    /// single-file builds do not resolve inside the temp extraction directory.
     /// </summary>
-    internal static string PrimaryFolder => Path.Combine(AppContext.BaseDirectory, FolderName);
+    internal static string PrimaryFolder
+    {
+        get
+        {
+            string? processPath = Environment.ProcessPath;
+            string baseDirectory = !string.IsNullOrEmpty(processPath)
+                ? Path.GetDirectoryName(processPath) ?? AppContext.BaseDirectory
+                : AppContext.BaseDirectory;
+            return Path.Combine(baseDirectory, FolderName);
+        }
+    }
 
     /// <summary>
     /// Gets the fallback screenshot folder under

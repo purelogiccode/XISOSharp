@@ -246,6 +246,8 @@ public class XisoSplitTests : IDisposable
         Assert.Throws<ArgumentOutOfRangeException>(() => XisoSplitter.PartPath("game", -1));
         Assert.Throws<ArgumentException>(() => XisoSplitter.PartPath("", 0));
         Assert.Throws<ArgumentException>(() => XisoSplitter.PartPath(null!, 0));
+        Assert.Equal("My.Game.1.iso", XisoSplitter.PartPath("My.Game", 0));
+        Assert.Equal("My.Game.2.iso", XisoSplitter.PartPath("My.Game.iso", 1));
     }
 
     [Fact]

@@ -398,7 +398,7 @@ public static class XisoReader
             // the header to report IsOptimized at the right offset.
             using BlockDeviceStream stream = new(dev, leaveOpen: true);
             long discLseek = FindDeviceHeader(dev)?.DiscLseek ?? 0;
-            return new AuditResult(true, 0, 0, []) { IsOptimized = ProbeOptimizedTag(stream, discLseek, out _) };
+            return AuditEmptyVolume(stream, discLseek, requireOptimizedTag);
         }
         catch (Exception ex)
         {
@@ -535,7 +535,7 @@ public static class XisoReader
                 return;
             }
 
-            if (read.LeftOffset != 0)
+            if (read.LeftOffset != 0 && read.LeftOffset != Constants.PadShort)
             {
                 long leftSeek;
                 try
@@ -590,7 +590,7 @@ public static class XisoReader
                     continue;
                 }
 
-                if (node.ROffset != 0)
+                if (node.ROffset != 0 && node.ROffset != Constants.PadShort)
                 {
                     ushort rOffset = node.ROffset;
                     if (llCompat)
@@ -711,8 +711,24 @@ public static class XisoReader
             ReadExact(fs, shortBuf);
             ushort leftOffset = BinaryPrimitives.ReadUInt16LittleEndian(shortBuf);
 
-            bool isPad = leftOffset == Constants.PadShort;
-            if (!isPad && leftOffset == Constants.EmptyDirectorySentinel)
+            bool isPad = false;
+            if (leftOffset == Constants.PadShort)
+            {
+                if (entryPos == dirStart)
+                {
+                    // 0xFF-filled empty directory table sentinel.
+                    isPad = true;
+                }
+                else
+                {
+                    // A deeper 0xFFFF is "no left child", not padding: the
+                    // entry itself must still be parsed (mirrors the other
+                    // table walkers).
+                    leftOffset = Constants.EmptyDirectorySentinel;
+                    ReadExact(fs, headerRest);
+                }
+            }
+            else if (leftOffset == Constants.EmptyDirectorySentinel)
             {
                 // 0x0000 may be a valid left child offset (no left child) for a real
                 // entry, or the xdvdfs empty-directory sentinel (14 bytes all zeros).
@@ -722,7 +738,7 @@ public static class XisoReader
                         headerRest[6] == 0 && headerRest[7] == 0 && headerRest[8] == 0 &&
                         headerRest[9] == 0 && headerRest[10] == 0 && headerRest[11] == 0;
             }
-            else if (!isPad)
+            else
             {
                 ReadExact(fs, headerRest);
             }
@@ -2160,8 +2176,21 @@ public static class XisoReader
         long pos = imageStream.Position;
         try
         {
-            imageStream.Seek(((long)(skipSectors ?? 0) * Constants.SectorSize) + Constants.OptimizedTagOffset,
-                SeekOrigin.Begin);
+            long discLseek = 0;
+            if (skipSectors.HasValue)
+            {
+                discLseek = (long)skipSectors.Value * Constants.SectorSize;
+            }
+            else
+            {
+                VolumeInfo info = GetVolumeInfo(imageStream, "memory", null);
+                if (info.IsValid)
+                {
+                    discLseek = info.DiscLseek;
+                }
+            }
+
+            imageStream.Seek(discLseek + Constants.OptimizedTagOffset, SeekOrigin.Begin);
             Span<byte> tagBuf = stackalloc byte[Constants.OptimizedTagLength];
             // Fill the tag like the sibling probes (ReadExact): a legitimate
             // short read must not report "not optimized" (Todo #48).
@@ -2612,7 +2641,7 @@ public static class XisoReader
             Logger.Log($"{(mode == ExtractMode.Extract ? "extracting" : "listing")} {name}:\n\n");
         }
 
-        if (rootDirSect != 0 && rootDirSize != 0)
+        if (rootDirSize != 0)
         {
             string buf = string.Concat(
                 outputPath ?? "",
@@ -3326,13 +3355,25 @@ public static class XisoReader
 
         if (volInfo is { RootDirSector: 0, RootDirSize: 0 })
         {
-            // Empty (header-only) image: valid with nothing walked, but the
-            // optimized tag is still reported through IsOptimized.
-            return new AuditResult(true, 0, 0, []) { IsOptimized = ProbeOptimizedTag(fs, volInfo.DiscLseek, out _) };
+            return AuditEmptyVolume(fs, volInfo.DiscLseek, requireOptimizedTag);
         }
 
         return AuditStream(fs, fs.Length, volInfo.RootDirSector, volInfo.RootDirSize, volInfo.DiscLseek,
             requireOptimizedTag);
+    }
+
+    private static AuditResult AuditEmptyVolume(Stream stream, long discLseek, bool requireOptimizedTag)
+    {
+        bool isOptimized = ProbeOptimizedTag(stream, discLseek, out bool tagReadFailed);
+        if (!isOptimized && requireOptimizedTag)
+        {
+            string issue = tagReadFailed
+                ? "Could not read optimized tag (file too short)."
+                : "Optimized tag not found at offset 31337.";
+            return new AuditResult(false, 0, 0, [issue]) { IsOptimized = false };
+        }
+
+        return new AuditResult(true, 0, 0, []) { IsOptimized = isOptimized };
     }
 
     /// <summary>
@@ -3663,7 +3704,8 @@ public static class XisoReader
         }
 
         long sectorOffset = ((long)entry.StartSector * Constants.SectorSize) + discLseek;
-        if (sectorOffset >= fileLength)
+        bool badStart = entry.FileSize > 0 && (sectorOffset < 0 || sectorOffset >= fileLength);
+        if (badStart)
         {
             issues.Add(
                 $"Sector {entry.StartSector} (offset {sectorOffset}) for '{path}{entry.Filename}' exceeds file length {fileLength}.");
@@ -3681,7 +3723,7 @@ public static class XisoReader
         {
             dirsChecked++;
 
-            if (entry.FileSize > 0 && sectorOffset < fileLength)
+            if (entry.FileSize > 0 && !badStart)
             {
                 long endOffset = sectorOffset + entry.FileSize;
                 if (endOffset > fileLength)
@@ -3697,6 +3739,15 @@ public static class XisoReader
         else
         {
             filesChecked++;
+            if (entry.FileSize > 0 && !badStart)
+            {
+                long endOffset = sectorOffset + entry.FileSize;
+                if (endOffset > fileLength)
+                {
+                    issues.Add(
+                        $"File '{path}{entry.Filename}' size {entry.FileSize} (ends at {endOffset}) exceeds file length {fileLength}.");
+                }
+            }
         }
     }
 
@@ -3873,7 +3924,18 @@ public static class XisoReader
 
         string entryName = segments[^1];
 
-        IReadOnlyList<EntryInfo> entries = ListDirectory(imageStream, imageName, dirPath);
+        IReadOnlyList<EntryInfo> entries;
+        try
+        {
+            entries = ListDirectory(imageStream, imageName, dirPath);
+        }
+        catch (InvalidDataException)
+        {
+            // An intermediate component is missing or is a file; the documented
+            // contract for GetEntryInfo is a null result, not a throw.
+            return null;
+        }
+
         return entries.FirstOrDefault(e =>
             string.Equals(e.Name, entryName, StringComparison.OrdinalIgnoreCase));
     }
@@ -4311,13 +4373,20 @@ public static class XisoReader
         cancellationToken.ThrowIfCancellationRequested();
         string isoPath = imageName;
         Stream fs = imageStream;
-        EntryInfo? entry = GetEntryInfo(fs, isoPath, internalPath);
-        if (entry == null)
-            throw new InvalidDataException($"Path not found in XISO: {internalPath}");
-
         VolumeInfo volInfo = GetVolumeInfo(fs);
         if (!volInfo.IsValid)
             throw new XisoFormatException($"Not a valid XISO: {isoPath}");
+
+        if (string.Equals(internalPath, "/", StringComparison.Ordinal))
+        {
+            CopyOutDirectory(fs, isoPath, "/", destPath, volInfo, options, cancellationToken, progress: progress);
+            options?.ThrowIfFailed(isoPath);
+            return;
+        }
+
+        EntryInfo? entry = GetEntryInfo(fs, isoPath, internalPath);
+        if (entry == null)
+            throw new InvalidDataException($"Path not found in XISO: {internalPath}");
 
         if (entry.IsDirectory)
         {
@@ -4766,6 +4835,47 @@ public static class XisoReader
     }
 
     /// <summary>
+    /// Computes the hash of a file inside an image after applying the <c>.xbe</c>
+    /// media-enable patch, for validation of outputs produced with
+    /// <see cref="Logger.MediaEnable"/> enabled.
+    /// </summary>
+    /// <param name="isoPath">Path to the image.</param>
+    /// <param name="internalPath">Path within the image.</param>
+    /// <param name="algorithm">Hash algorithm to use.</param>
+    /// <returns>Hash of the patched file data, or <c>null</c> if the file does not exist.</returns>
+    internal static byte[]? ComputeFileHashWithMediaEnablePatch(string isoPath, string internalPath,
+        HashAlgorithmName algorithm)
+    {
+        using Stream fs = OpenImageStream(isoPath);
+        EntryInfo? entry = GetEntryInfo(fs, isoPath, internalPath);
+        if (entry == null)
+            return null;
+
+        if (entry.IsDirectory)
+            throw new InvalidDataException($"Cannot hash a directory: {internalPath}");
+
+        if (entry.FileSize == 0)
+            return MediaEnableHasher.ComputeHash(algorithm, 0, static (_, _, _) => 0);
+
+        VolumeInfo volInfo = GetVolumeInfo(fs);
+        if (!volInfo.IsValid)
+            throw new XisoFormatException($"Not a valid XISO: {isoPath}");
+
+        fs.Seek(((long)entry.StartSector * Constants.SectorSize) + volInfo.DiscLseek, SeekOrigin.Begin);
+
+        try
+        {
+            // ReSharper disable once AccessToDisposedClosure — read runs synchronously inside ComputeHash.
+            return MediaEnableHasher.ComputeHash(algorithm, entry.FileSize,
+                (buffer, offset, count) => fs.Read(buffer, offset, count));
+        }
+        catch (TruncatedCopyException ex)
+        {
+            throw new IOException($"Unexpected end of file data at sector {entry.StartSector}", ex);
+        }
+    }
+
+    /// <summary>
     /// Stream overload of <see cref="ComputeFileHash(string, string, HashAlgorithmName)"/>
     /// over an already-open image (plain or CISO-backed). The stream must be
     /// readable + seekable and is left open.
@@ -4939,7 +5049,7 @@ public static class XisoReader
     {
         List<(string Path, byte[] Hash)> results = new();
         VolumeInfo volInfo = GetVolumeInfo(isoPath);
-        if (!volInfo.IsValid || volInfo.RootDirSector == 0)
+        if (!volInfo.IsValid || volInfo is { RootDirSector: 0, RootDirSize: 0 })
             return results;
 
         CollectHashes(isoPath, internalPath, algorithm, results);

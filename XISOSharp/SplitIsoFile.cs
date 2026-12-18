@@ -33,9 +33,10 @@ internal static class SplitIsoFile
         if (!IsSplitPath(firstPartPath)) return parts;
 
         string baseName = BaseName(firstPartPath);
+        string extension = firstPartPath[^4..];
         for (int index = 1; ; index++)
         {
-            string candidate = $"{baseName}.{index}.iso";
+            string candidate = $"{baseName}.{index}{extension}";
             if (!File.Exists(candidate)) break;
             parts.Add(candidate);
         }
@@ -66,7 +67,7 @@ internal static class SplitIsoFile
         string prefix = stem + ".";
         try
         {
-            foreach (string candidate in Directory.EnumerateFiles(directory, prefix + "*.iso"))
+            foreach (string candidate in Directory.EnumerateFiles(directory))
             {
                 string name = Path.GetFileName(candidate);
                 if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;

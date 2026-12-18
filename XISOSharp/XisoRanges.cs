@@ -225,14 +225,36 @@ public static class XisoRanges
 
         if (entry.IsDirectory)
         {
+            if (entry.EntrySize > 0)
+            {
+                ValidateExtent(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, "directory table");
+            }
+
             GetValidSectorsCore(isoFs, isoOffset, sysSectors, fileSectors, entry.EntryOffset, entry.EntrySize, 0,
                 null, depth + 1);
             return;
         }
 
+        if (entry.EntrySize > 0)
+        {
+            ValidateExtent(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, "file extent");
+        }
+
         long fileOffset = (isoOffset + entry.EntryOffset) / SectorSize;
         long fileSize = (entry.EntrySize + SectorSize - 1) / SectorSize;
         for (long i = fileOffset; i < fileOffset + fileSize; i++) fileSectors.Add((uint)i);
+    }
+
+    private static void ValidateExtent(Stream isoFs, long isoOffset, long entryOffset, uint entrySize,
+        string what)
+    {
+        long absStart = isoOffset + entryOffset;
+        if (absStart < 0 || absStart >= isoFs.Length ||
+            entrySize > (ulong)(isoFs.Length - absStart))
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry: {what} at offset {absStart} (size {entrySize}) points outside the image (length {isoFs.Length}).");
+        }
     }
 
     /// <summary>One parsed table entry awaiting in-order processing.</summary>
@@ -451,6 +473,11 @@ public static class XisoRanges
         uint rootSize = ReadUInt(isoFs);
 
         List<(string Path, long Offset, uint Size)> results = new();
+        if (rootSize > 0)
+        {
+            ValidateExtent(isoFs, isoOffset, rootOffset * SectorSize, rootSize, "root directory table");
+        }
+
         CollectFileEntries(isoFs, isoOffset, rootOffset * SectorSize, rootSize, 0, "", results);
         results.Sort((a, b) => a.Offset.CompareTo(b.Offset));
         return results;
@@ -625,9 +652,19 @@ public static class XisoRanges
 
         if (entry.IsDirectory)
         {
+            if (entry.EntrySize > 0)
+            {
+                ValidateExtent(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, "directory table");
+            }
+
             CollectFileEntries(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, 0, entry.Path, results, null,
                 depth + 1);
             return;
+        }
+
+        if (entry.EntrySize > 0)
+        {
+            ValidateExtent(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, "file extent");
         }
 
         results.Add((entry.Path, isoOffset + entry.EntryOffset, entry.EntrySize));

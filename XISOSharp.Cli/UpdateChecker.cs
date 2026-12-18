@@ -42,7 +42,10 @@ internal static class UpdateChecker
             {
                 if (string.Equals(arg, "-q", StringComparison.Ordinal) ||
                     string.Equals(arg, "-Q", StringComparison.Ordinal) ||
-                    string.Equals(arg, "-v", StringComparison.Ordinal))
+                    string.Equals(arg, "-v", StringComparison.Ordinal) ||
+                    string.Equals(arg, "-h", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--help", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "--version", StringComparison.OrdinalIgnoreCase))
                 {
                     return;
                 }
