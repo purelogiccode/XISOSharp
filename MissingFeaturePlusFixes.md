@@ -11,6 +11,18 @@ they already implement mounting, archive extraction (ZIP/7z/RAR), CHD and rich
 GUI workflows. Items below are shared primitives or XISOSharp-specific gaps,
 not requests to duplicate those applications.
 
+**Additional reference sources reviewed (2026-12-18):**
+
+- `References/ParseXboxMetadata-main/` — Python reference scripts and
+  XGD1/XGD2/XGD3 documentation PDFs covering **XBE**, **XEX**, **DMI** and
+  **Security Sector (SS)** metadata, plus `CleanSS.py`, `RepairSS.py` and
+  `RebuildSS.py` (SS cleaning/repair/rebuild) and example XEX vectors.
+  No license file is present in that local copy: treat it as a format/behavior
+  reference (scripts + PDFs), not code to copy verbatim.
+- `D:\repo\CSharp_STFSSharp` — standalone **StfsSharp** source (read-only
+  XBLA/XBLIG/Community STFS packages and GOD/SVOD containers); XISOSharp already
+  consumes `StfsSharp` 1.0.0. See [STFSSharp integration](#stfssharp-integration).
+
 ## Priority and status legend
 
 | Label | Meaning |
@@ -54,10 +66,17 @@ not requests to duplicate those applications.
 6. **`FMT-01` — XRD metadata generation.** The only deferred XboxKit feature.
    XboxKit 0.7's own XRD writer is a stub (zeroed hashes, TODO certificates), so
    a complete, verified implementation would make XISOSharp the reference.
-7. **`ARC-01` / `INP-05` — lossy playable rebuild and direct container
+7. **`DISC-01`–`DISC-03` — full DMI/SS disc metadata and security-sector
+   toolkit.** ParseXboxMetadata supplies concrete layouts and reference behavior
+   for DMI sectors, XGD1/XGD2/XGD3 security sectors, SS cleaning, challenge-table
+   repair and raw-2064-sector SS rebuilding. XISOSharp currently reads PFI and
+   only the embedded SS range table; it cannot parse/validate/repair or rebuild
+   SS/DMI metadata. This is a strong preservation/Redump differentiator.
+8. **`ARC-01` / `INP-05` — lossy playable rebuild and direct container
    pipelines.** Rebuild from a trimmed/wiped XISO without filler (XboxKit TODO),
    and convert STFS/GOD/compressed/split inputs directly to CISO/CCI/ZAR without
-   temporary ISO directories.
+   temporary ISO directories. StfsSharp already provides the read-only STFS/GOD
+   primitives needed for the latter (no duplicate STFS reader work required).
 
 ---
 
@@ -412,6 +431,246 @@ boundary in docs; do not replace XDVDFS-specific behavior.
 
 ---
 
+## 3a. Xbox disc metadata, DMI and Security-Sector toolkit
+
+Derived from `References/ParseXboxMetadata-main` (`ParseDMI.py`, `ParseSS.py`,
+`CleanSS.py`, `RepairSS.py`, `RebuildSS.py`, the XGD1/XGD2/XGD3
+`Structure of ... SS and DMI.pdf` specifications, and the XBE/XEX parsers).
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `DISC-01` | DMI sector parser, model, inspection and validation | Missing | P2 |
+| `DISC-02` | Full SS sector parser/model (`SS.bin`/raw sector) and `sectors.txt` bridge | Missing | P1 |
+| `DISC-03` | SS cleaning, challenge-table repair, and raw-2064-sector SS rebuild | Missing | P1/P2 |
+| `DISC-04` | PFI/DMI/SS cross-validation and Redump rebuild integration | Enhancement | P2 |
+| `DISC-05` | Extended XBE/XEX certificate metadata from ParseXBE/ParseXEX | Partial | P2 |
+| `DISC-06` | Disc-sidecar automation (`DMI.bin`/`SS.bin`/`sectors.txt` discovery/naming) | Enhancement | P2 |
+
+### `DISC-01` — DMI sector metadata
+
+ParseXboxMetadata's `ParseDMI.py` reads the 2048-byte Disc Manufacturing
+Information sector and its reserved/trailer layout:
+
+- **XGD1:** system byte `0x01` (`0x000`), XMID (`0x008..0x010`, NUL-terminated),
+  DMI FILETIME (`0x010..0x018`), reserved ranges `0x001..0x008` and
+  `0x019..0x634`, trailer at `0x634..0x800` when non-zero, PFI CRC map
+  (`0x7DC..0x7E4`), Xbox signature (`0x7E4..0x7F0`, expected
+  `0002000058424F5800000000`) and big-endian final checksum (`0x7F0..0x800`).
+- **XGD2/XGD3:** system byte `0x02` (`0x000`), DMI FILETIME (`0x010..0x018`),
+  XOR key id (`0x018`: `1` = beta, `2` = retail), Media ID (`0x020..0x030`,
+  shown as 12-byte hex + `-` + 4-byte hex), XeMID (`0x040..0x050`,
+  NUL-terminated), reserved ranges `0x001..0x010`, `0x019..0x020`,
+  `0x030..0x040` and `0x050..0x634`, same PFI CRC trailer and checksum.
+- The PFI CRC lookup table covers XGD1, XGD2 Waves 0–20, XGD3 Beta/Common and
+  the XGD2 Hybrid disc. `XisoDiscInfo` already parses PFI geometry and detects
+  waves from the PVD timestamp, but has no DMI parser, FILETIME decoding or
+  PFI-CRC map.
+
+**Proposed work:** add a DMI model/parser (`XisoDmi`/`DiscManufacturingInfo`)
+with warnings for malformed system bytes, non-zero reserved ranges, unknown
+PFI CRC, invalid Xbox signature/trailer and bad timestamps/checksum; expose it
+in `XisoDiscInfo`/`disc-info --json` when supplied a `DMI.bin` sidecar or
+explicit path (probe embedded DMI positions only after confirming them on a
+verified fixture); add synthetic XGD1/XGD2/XGD3 tests plus optional local
+ParseXboxMetadata fixture checks. Use the PFI-CRC mapping as a wave/layout
+fallback in `DISC-04`.
+
+### `DISC-02` — Full security-sector parser/model
+
+XISOSharp currently reads only the embedded SS range count at `0x660` and the
+first range table at `0x661` (`XisoDiscInfo`), plus `sectors.txt` through
+`SecuritySectors` (which returns only start sectors and keeps only the first
+range for XGD2/3). It does not expose the rest of the 2048-byte SS sector.
+Missing from the ParseXboxMetadata reference behavior:
+
+- **Layout/type detection:** layer-break bytes `0x00D..0x010` (`0x2033AF` =
+  XGD1, `0x20339F` = XGD2, `0x238E0F` = XGD3), system marker at `0x4BA` and
+  malformed-XGD2 / XGD3-SSv2 (non-zero table at `0x020..0x068`) handling.
+- **PFI block inside the SS:** version/book type/max rate/disc size/layer
+  type/path/layer count/reserved/track density/linear density/BCA flags and
+  PSN data-start/layer-break/data-final calculations with warnings for
+  unexpected values (reconcile offsets/coordinates with the existing
+  `XisoDiscInfo` PFI fixtures before changing validation).
+- **SS header/fields:** `Unknown1`/`Unknown2` values (`0x100..0x108`), SHA-1
+  at `0x108..0x11B`, `CPR_MAI` key (`0x2D0..0x2D4`, or `0x0F0..0x0F4` for
+  XGD3 SSv2 layout), CCRT version/count (`0x300`/`0x301`), XGD1 obfuscated
+  challenge-response entries (`0x302..0x3FF`), XGD2/XGD3 chained-AES challenge
+  table metadata (`0x304..0x400`), creation/authoring/certificate/mastering
+  timestamps, certificate/authoring/mastering GUIDs, SS SHA-1/signature A/B,
+  Media ID (`0x460..0x470`), markers at `0x49E`, `0x4BA`, `0x5FA`, `0x65F`,
+  and both duplicated range tables (`0x661..0x730` and `0x730..0x7FF`).
+- **Challenge/response and range validation:** decrypted CT/CID/tolerance/type/
+  CD/response/angles, CT/RT mapping, angle limits and Kreon/0800/SSv1/SSv2
+  profile warnings; PSN range display including layer-1 complement mapping;
+  SS CRC32, Redump/fixed-angle CRC32 hashes and `abgx360` `SS_XXXXXXXX.bin`
+  filename derivation.
+- **Inputs/integration:** 2048-byte `.bin`/`SS_*.bin`/`*.ss` sidecar or raw
+  sector input, conversion/validation against `sectors.txt` ranges (see also
+  `ARC-02`), and `XisoDiscInfo`/`disc-info --ss` + `ss-info`/JSON output.
+
+### `DISC-03` — SS cleaning, repair and rebuild
+
+Port the behavior/specification of the three Python tools as clean-room C#
+library APIs and CLI verbs. The reference scripts rewrite inputs in place;
+XISOSharp should keep explicit dry-run, atomic replace/backup and structured
+warnings/errors instead:
+
+- **`CleanSS`** (`XisoSecuritySector.Clean`): fixed-angle cleaning for XGD2
+  (SSv1 and `--ssv2` profiles) and XGD3 (both the `0x020` table /
+  `0x048`-based SSv2 layout and the `0x200` table / `0x228`-based Kreon-style
+  layout); `--fix` zeroes stray `0x200..0x2D0`
+  challenge data in XGD1; reject wrong-size/unknown layer-break inputs.
+  Document that the `--ssv2` fixed-angle profile does not match the Redump
+  hash (use the XGD2 Redump profile for archival hashes).
+- **`RepairSS`** (`RepairSS`): decrypt the 252-byte XGD2/XGD3 challenge table
+  with the reference AES-ECB primitive + chained previous-ciphertext XOR;
+  enforce CCRT version `2`, count `21`, marker `0x65F == 0x02`,
+  `0x49E == 0x04`, matching duplicated range tables, `CPR_MAI`/CT01 match,
+  encrypted-entry count 21 and supported CT/RT/angle ranges; reconstruct
+  mismatched CD/response fields or refuse unsafe inputs; explicitly reject
+  XGD1, bad/Kreon XGD3, reserved-byte contamination, CT01 conflicts and
+  unsupported layouts. Keep angle cleaning separate (`CleanSS`) to match the
+  reference behavior.
+- **`RebuildSS`** (`RebuildSS`): accept a raw 2064-byte lead-out sector
+  (12-byte prefix + 2048-byte SS), extract its `CPR_MAI`, descramble range
+  indices by XOR with repeated `CPR_MAI`, rebuild the range tables at
+  `0x661..0x730` and duplicated `0x730..0x7FF`, copy `CPR_MAI` to `0x2D0`
+  (or `0x0F0` for XGD3), repair the challenge table and apply fixed-angle
+  cleaning; handle the XGD1 range-only path and reject malformed/reserved
+  XGD2/XGD3 raw sectors. Document the resulting SSv1/SSv2 profile/hash.
+- Expose deterministic results, warnings/errors, progress/cancellation and
+  round-trip tests; cross-check hashes/filenames against ParseXboxMetadata
+  where fixtures are available.
+- **Licensing guardrail:** reference scripts have no license file in the local
+  copy; derive implementation from the format PDFs/spec and behavior tests, do
+  not copy Python code verbatim. Do not commit third-party example files.
+
+### `DISC-04` — PFI/DMI/SS cross-validation and archival integration
+
+- Extend `XisoDiscInfo`/`disc-info --json` with DMI/SS records and warnings:
+  PFI geometry validation (version/book type/max rate/disc size/layer type/
+  path/layer counts/reserved/track/linear density/BCA flags), PFI layer break
+  vs SS layer break, DMI PFI CRC vs PVD wave/PFI metadata, SS PSN data-start/
+  final (converted from `PSN - 196608` and layer-1 complement coordinates) vs
+  Redump image ranges, both range-table copies (`0x661..0x730` vs
+  `0x730..0x7FF`), `CPR_MAI` vs CCRT CT01 challenge data, and DMI Media ID/
+  XeMID consistency. Use DMI/SS as XGD type/wave fallback only when Redump
+  size/PVD wave is inconclusive, with lower-confidence warnings.
+- Let `rebuild` accept an `SS.bin` (derive ranges and optionally source SS
+  sectors) or SS-derived `sectors.txt`, and add `--export-ss`/`--export-dmi`
+  or a sidecar-extraction command for archival workflows.
+- Add tests with synthetic XGD1/XGD2/XGD3 sectors and optional local
+  ParseXboxMetadata examples (never bundle third-party fixtures); ensure
+  lossy/playable rebuild (`ARC-01`) never claims Redump parity without valid
+  layout/SS evidence.
+
+### `DISC-05` — Extended XBE/XEX certificate metadata
+
+ParseXboxMetadata exposes some fields not yet surfaced by XISOSharp models.
+Several proposed fields already exist, so keep the delta precise:
+
+- **`XbeInfo`:** already covers certificate size/timestamp, title ID/name,
+  alternate title IDs, allowed media, game region, ratings, disc number and
+  certificate version (`Version` at cert `+0xAC`). Add the XBE header
+  `XbeTimestamp` (`0x114`), optional `HeaderSize`/certificate-offset
+  consistency diagnostics, and a `decode_title_id`-style display helper if
+  useful. Note the reference `ParseXBE.py` warns on a 492-byte certificate
+  while the standard XBE certificate is 464 (`0x1D0`) bytes and XISOSharp
+  currently rejects anything else; treat 492 as a reference discrepancy and
+  only relax/add diagnostics if a verified fixture proves a real variant.
+  Expose new fields in `--xbe-info --json`.
+- **`XexInfo`:** already covers execution-info `MediaId` uint, title ID,
+  version, platform, disc number/count, region bitmask and allowed media types
+  from security info. Add the XEX certificate 16-byte **Media ID** (offset
+  `security + 0x140`, displayed as 12-byte hex + `-` + 4-byte hex), full
+  ParseXEX-style region bitmask expansion (Region Free, NTSC/U, NTSC/J,
+  NTSC/J excluding China, Other Asia, China, Japan, PAL/Europe, Oceania), and
+  execution-info `BaseVersion`/`SavegameId` if useful. Verify the reference's
+  TODO list (ratings/timestamps) against the XEX2 layout/SabreTools before
+  modeling—it may not map to real XEX fields. Expose in `xex-info`/
+  `title-info --json` and keep the existing region formatter compatible or
+  additive.
+- Add `ParseXboxMetadata-main/examples/xex/` as an optional local vector set
+  for parser parity (do not commit third-party XEX files into release
+  artifacts).
+
+### `DISC-06` — Sidecar discovery and automation
+
+ParseDMI/ParseSS/CleanSS/RepairSS/RebuildSS accept single files or directories
+(recursive `-r`, `DMI*`/`SS*` `.bin` filters, in-place mutation). Give
+XISOSharp consistent discovery rules for `DMI.bin`, `SS.bin`/`*.ss`,
+`sectors.txt` and `.video.iso`/`.filler`/`.seed`/`--update` companions:
+prefer explicit option over discovered sibling, detect ambiguous/mismatched
+sidecars, validate SS/DMI before use, report actionable messages, and support
+dry-run/backup/atomic writes for batch archival workflows (`disc-info`,
+`validate`, `rebuild`, extraction/export). Do not silently overwrite reference
+sidecars with transformed versions.
+
+### STFSSharp integration
+
+`D:\repo\CSharp_STFSSharp` confirms the standalone read-only **StfsSharp**
+surface (`StfsFile`, `StfsPackage`, `GodHeader`, `GodVolume`,
+`GodVolumeStream`, `StfsPackage.ReadFileChunks`, `StfsPackage.CopyTo`,
+`StfsPackage.ExtractTo`, `StfsPackage.Validate`, `StfsPackageInfo`,
+`GodVolumeInfo`, `StfsTitleInfo`, `GodTitleInfo`, `StfsValidationReport`,
+`StfsProgress`/`StfsProgressKind` and `ExtractNamePolicy`) and its explicit
+non-goals (no STFS writes/rebuild/re-signing/signature verification, no
+CON/LIVE/PIRS, no saves/profiles/DLC). XISOSharp references NuGet
+`StfsSharp` 1.0.0 and already uses it for GOD/SVOD input, STFS package
+listing/extraction/validation, title metadata, per-file checksums/hashes via
+`ReadFileChunks`, and STFS-to-ISO conversion, so **no duplicate reader
+implementation is needed**.
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `STF-01` | Expose `StfsPackageInfo`/`GodVolumeInfo` layout and `Validate` reports in CLI/JSON | Enhancement | P2 |
+| `STF-02` | STFS/GOD progress/cancellation and extraction option parity | Enhancement | P2 |
+| `STF-03` | Direct STFS/GOD streaming pipelines to ISO/CISO/CCI/ZAR (`INP-05`) | Enhancement | P2 |
+| `STF-04` | Detection/factory/adapter reuse and public GOD adapter docs | Enhancement | P3 |
+| `STF-05` | Sibling integration-doc drift and XISOSharp contract docs | Enhancement | P3 |
+
+- **`STF-01`:** `title-info --json` currently reports only title/ID/disc count/
+  content type plus embedded XEX metadata; `title-info` text does not print
+  package/volume layout. `validate` prints `StfsValidationReport` text
+  (`FilesChecked`, `BlocksChecked`, `HashTablesChecked`, issues) but has no
+  machine-readable STFS report. Add a dedicated `stfs-info`/`god-info` command
+  or `--layout`/`--json` fields covering `StfsPackageInfo` (`PackageLength`,
+  `HeaderSize`, `FirstBlockOffset`, `TotalBlockCount`, `FreeBlockCount`,
+  `FileTableBlockCount`, `FileTableBlockNumber`, `IsReadOnlyFormat`,
+  `FileCount`, `DirectoryCount`, `TotalFileSize`, `Kind`, `ContentType`) and
+  `GodVolumeInfo` (`HeaderPath`, `DataDirectory`, `DataFileCount`,
+  `StartingBlock`, `DataBlockCount`, `EnhancedGdf`, `Length`, `Parts`), plus
+  structured `StfsValidationReport` and title info.
+- **`STF-02`:** CLI STFS extraction currently passes `progress: null` to
+  `ExtractTo` and rejects `--continue-on-error`; wire `StfsProgress` into
+  `IProgress<ProgressInfo>`, verify cancellation throughout `ExtractTo` and
+  document or close `--continue-on-error`/`--jobs` gaps (`CLI-03`). Note
+  `ExtractTo` is whole-call and throws on the first unsafe/truncated entry;
+  per-entry recovery or parallel extraction would require upstream StfsSharp
+  support (do not fake it in XISOSharp).
+- **`STF-03`:** `XisoReader.RewriteStfsPackage` extracts an STFS package to a
+  temporary directory and repacks it; direct STFS/GOD streaming pipelines
+  should consume `StfsPackage.CopyTo`/`ReadFileChunks` and
+  `GodVolumeStream`/`GodVolume` into ISO/CISO/CCI/ZAR without a temp tree
+  (keeping bounded temp files only where the target format needs random
+  access). Share naming, deterministic file time, skip-sectors and validation
+  policy with `INP-05`.
+- **`STF-04`:** `GodVolumeBlockDevice` is internal, while
+  `XisoImageSource.OpenBlockDevice` already returns an `IBlockDevice` over GOD
+  and `GodVolume.OpenStream()` provides a seekable `Stream`. Document those
+  public paths for consumers (SimpleXisoDrive/XISOStudio) or expose a direct
+  `GodVolume` → `IBlockDevice` factory. Reuse `StfsFile.IsContainer`/factory
+  helpers to reduce scattered `GodHeader.IsGodContainer` +
+  `StfsPackage.IsStfsPackage` checks in CLI/reader/patcher/repairer.
+- **`STF-05`:** Sibling `docs/interop.md` still describes historical
+  `XISOSharp.GodHeader`/`XISOSharp.StfsPackage`/`GodBlockDevice` facades as
+  "scheduled for removal in XISOSharp 2.0.0"; current 2.2.1 has no such
+  facades and consumes StfsSharp types directly. Do not reintroduce facades;
+  align XISOSharp's `docs/known-limitations.md`/API docs with the actual
+  StfsSharp dependency and its MIT clean-room non-goals.
+
+---
+
 ## 4. Archival, validation, repair and metadata workflows
 
 | ID | Item | Type | Priority |
@@ -667,6 +926,8 @@ XISOStudio's `XisoLibraryScope` semaphore:
 | extract-xiso | #112 GTK GUI, #108 universal macOS CI, #79/#80/#83/#44/#53/#73/#87/#89/#90 readme/build/refactor PRs | Superseded by Avalonia/native packaging or C-specific maintenance; no core feature gap. `FIX-01`/`FIX-02` cover consumer workarounds |
 | XboxKit | #4 UShort failure, #5 XISO compress failure | Bug reports; add fixtures/regression analogues (`TEST-01`) |
 | XboxKit | XRD metadata, trimmed-XISO rebuild without filler, ZAR rebuild | ZAR rebuild implemented; XRD in `FMT-01`; lossy rebuild in `ARC-01` |
+| ParseXboxMetadata (reference repo) | XBE/XEX fields, DMI, SS parsing, CleanSS/RepairSS/RebuildSS | New `DISC-01`–`DISC-06` backlog items (no current XISOSharp equivalents except partial PFI/SS-ranges/XBE/XEX metadata) |
+| StfsSharp (`D:\repo\CSharp_STFSSharp`) | Read-only STFS/GOD readers, stream/adapters, metadata, validation | Already consumed as NuGet `StfsSharp` 1.0.0; integration/API-exposure gaps in `STF-01`–`STF-05` and `INP-05` |
 
 ## 10. Recently completed — do not re-propose
 
