@@ -1,0 +1,683 @@
+# Missing Features, Fixes & Possible Enhancements
+
+**Baseline:** XISOSharp `2.2.1` plus post-release `master` work through `659ae8f`
+(`670251f` update download redirect, `659ae8f` recursive directory `--copy-in`).
+
+**Scope:** XISOSharp library, CLI, and bundled Avalonia GUI. Companion projects
+[SimpleXisoDrive](https://github.com/purelogiccode/SimpleXisoDrive) (Dokan/FUSE
+mounting) and [XISOStudio](https://github.com/purelogiccode/XISOStudio)
+(desktop converter/explorer) are treated as consumers and ecosystem boundaries:
+they already implement mounting, archive extraction (ZIP/7z/RAR), CHD and rich
+GUI workflows. Items below are shared primitives or XISOSharp-specific gaps,
+not requests to duplicate those applications.
+
+## Priority and status legend
+
+| Label | Meaning |
+|---|---|
+| **P1** | High impact: correctness defect, blocks advanced workflows, or repeatedly forces consumer workarounds |
+| **P2** | Valuable feature/enhancement with clear users or upstream parity value |
+| **P3** | Nice-to-have, research, or optional extension |
+| **Fix** | Concrete defect or regression to correct |
+| **Missing** | Capability not present in XISOSharp today |
+| **Partial** | Partially implemented; known limitation or awkward API boundary |
+| **Enhancement** | Existing capability that could be broadened or made safer/faster |
+| **Out of scope** | Deliberately owned by another library/project or explicitly excluded |
+
+## Executive summary — highest-value next work
+
+1. **`FIX-01` — `-s` / `RemoveSystemUpdate` rewrite leaves the `$SystemUpdate`
+   directory entry behind.** XISOStudio works around this by extracting and
+   repacking. The rewrite tree builder inserts the AVL node before the directory
+   filter skips its children, so the folder is emitted empty instead of omitted.
+2. **`FIX-02` — replace process-wide mutable `Logger` settings with per-operation
+   options.** `Logger.MediaEnable`, `Logger.RemoveSystemUpdate`, quiet flags,
+   counters, forwarding hooks, and `XboxDiscLseek` force sibling applications to
+   serialize operations behind a semaphore (see XISOStudio's
+   `XisoLibraryScope`). Extend the existing `AsyncLocal` `XisoLogScope` with all
+   operation policy flags.
+3. **`INP-01` — growable in-place patching.** `XisoPatcher` can only allocate
+   inside existing free sectors and never changes image length. Larger files or
+   directory merges fail on tightly packed images; add an explicit grow mode
+   (append sectors, update volume/PVD total-sector fields and headers) and
+   reusable-extent planning within one batch.
+4. **`INP-03` / `API-01` — stream, `IBlockDevice`, and virtual-image APIs.**
+   Writers, skeleton/redump/split/ZAR operations are mostly file-path-only.
+   SimpleXisoDrive already had to hand-synthesize a virtual ISO from
+   `XisoWriter` layout primitives. Add supported stream/block-device outputs and
+   a reusable virtual XISO source.
+5. **`API-04` — first-class ZAR random-access support.** `XisoImageSource`
+   detects `.zar` but `XisoImage.Open`, `OpenRead`, and `OpenBlockDevice` reject
+   it; SimpleXisoDrive implements its own ZAR→ISO synthesis. Add random-access
+   ZAR entry streams / a decompressed virtual image view and/or explicit ZAR
+   explorer support.
+6. **`FMT-01` — XRD metadata generation.** The only deferred XboxKit feature.
+   XboxKit 0.7's own XRD writer is a stub (zeroed hashes, TODO certificates), so
+   a complete, verified implementation would make XISOSharp the reference.
+7. **`ARC-01` / `INP-05` — lossy playable rebuild and direct container
+   pipelines.** Rebuild from a trimmed/wiped XISO without filler (XboxKit TODO),
+   and convert STFS/GOD/compressed/split inputs directly to CISO/CCI/ZAR without
+   temporary ISO directories.
+
+---
+
+## 1. In-place writing and image mutation
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `INP-01` | Growable images for `XisoPatcher` / in-place space compaction | Missing | P1 |
+| `INP-02` | Delete, rename/move, mkdir and attribute mutation in images | Missing | P2 |
+| `INP-03` | Copy-in from streams, `ISourceFilesystem`, `IBlockDevice`; container outputs; copy-in options | Partial | P1 |
+| `INP-04` | Transactional safety and progress/cancellation for patching | Enhancement | P2 |
+| `INP-05` | Direct transform pipelines (STFS/GOD/compressed/split → CISO/CCI/ZAR) without temp ISO | Missing | P2 |
+| `INP-06` | Timestamp/determinism parity for directory-based `compress`/`convert` | Partial | P2 |
+| `FIX-01` | Rewrite `-s` removes `$SystemUpdate` contents but leaves the folder entry | Fix | P1 |
+
+### `INP-01` — Growable in-place patching
+
+- **Current behavior:** `XisoPatcher.CopyIntoImage` documents that the image
+  length never changes: replacements/data/tables must fit in `SectorLayout`
+  free ranges, and a clean `InvalidDataException` is thrown when they do not.
+  Optimized XISOs are typically packed tightly with only the 64 KiB alignment
+  tail free, so adding files or replacing a file with a larger one often fails.
+- **Proposed work:**
+  - Add an opt-in `allowGrow`/`PatchOptions` mode that appends sectors to the
+    image and updates the standard sector-32 volume descriptors, PVD/terminator
+    total sectors, and rebuilt root/ancestor tables (and the sector-0 header for
+    rebuilt images).
+  - Keep the existing fixed-size behavior as the default for compatibility.
+  - Reuse extents freed by moved/replaced files *within the same batch* rather
+    than reserving them until the next call (the new recursive directory copy
+    planner currently allocates from the initial layout only).
+  - Handle the 4 GiB per-file limit and 32-bit sector fields with explicit
+    typed failures before writing.
+- **Tests:** grow from a packed image with zero free space; grow root/nested
+  tables; verify `GetSectorLayout`, byte-level old-sector wipe, sector-0 header
+  update, cancellation rollback, and volume descriptor bounds.
+- **Consumers:** SimpleXisoDrive only reads today; XISOStudio and CLI users get
+  reliable copy-in on real tightly packed images.
+
+### `INP-02` — Delete, rename/move, mkdir, attributes
+
+- **Missing operations:** There is no way to remove a file or directory,
+  rename/move an entry, create an empty directory without a host directory
+  source, or change entry attributes in an existing image. `--copy-in` only
+  adds/replaces/merges.
+- **Proposed work:** Extend `XisoPatcher` and CLI with `--remove`, `--move` /
+  `--rename`, `--mkdir`, and `--set-attrs` (including recursive variants), with
+  pre-write validation of AVL/reference integrity, empty-directory `0xFF`
+  written conventions, and attribute preservation/masking rules. Directory
+  removal should reject or recursively handle non-empty subtrees explicitly.
+- **Tests:** removing root/nested files and empty/non-empty directories;
+  moving between directories; name collision/type conflict; sector reuse after
+  delete; root-table relocation cascade.
+
+### `INP-03` — Copy-in API completeness
+
+- **Current behavior:** `XisoPatcher.CopyIntoImage`/`XisoReader.CopyIn` accept a
+  host file or directory path; directory merging was added in `659ae8f`.
+  Limitations:
+  - host filesystem paths only (no `Stream`, `ISourceFilesystem`, or
+    `IBlockDevice` source);
+  - uncompressed, non-split, non-GOD, non-STFS targets only;
+  - no output-to-new-file overlay mode for containers/split sets;
+  - no `--dry-run`, structured progress, or cancellation;
+  - directory copy follows file symlinks and skips directory links with a
+    warning, without a selectable `SymlinkMode`.
+- **Proposed work:**
+  - Add `XisoPatcher.PatchOptions` carrying create-backup, allow-grow,
+    symlink mode, log/progress, cancellation, and path/source policy.
+  - Accept `ISourceFilesystem`/stream inputs and expose progress/cancel across
+    file and directory copies.
+  - Add a repack path for containers/STFS/GOD/split inputs that produces a new
+    output image without mutating the container.
+  - Add `--dry-run` and `--symlink-mode follow|skip|reject` support to
+    `--copy-in`.
+- **Tests:** stream/source-store copy, cancellation before/after planning,
+  symlink policies, dry-run byte-identity, container output naming and guards.
+
+### `INP-04` — Transactional patching and preflight
+
+- The new directory planner validates paths, names, conflicts, host lengths and
+  free space before writing, but a disk-full/host-I/O failure during the write
+  phase can still leave a partially modified image when `--no-backup` is used.
+  Single-file copy-in also preflights less aggressively than directory copy.
+- **Proposed work:** either write to a temporary copy and atomically replace
+  the target when growing/repacking, or maintain a small undo journal of
+  changed sector ranges/header fields for rollback. Add a progress channel and
+  cancellation checks between write phases.
+- **Tests:** injected failure between data/table/header writes, no-backup
+  rollback, cancellation at every stage.
+
+### `INP-05` — Direct transformation pipelines
+
+- **Workarounds observed:**
+  - XISOStudio extracts STFS to a temporary ISO before compressing to CISO/CCI
+    and repacks with `RepackWithoutSystemUpdate` for filtered conversions.
+  - XISOStudio rewrites non-optimized/Redump images to a temporary XISO before
+    CISO/CCI compression when an offset or filter is involved.
+- **Proposed work:**
+  - Add direct stream/transcode paths for `STFS/GOD/CISO/CCI/split/Redump`
+    sources into `ISO`, `CISO`, `CCI`, and `ZAR` while applying `SkipSectors`,
+    `PrependSectors`, `RemoveSystemUpdate`, deterministic file time, and
+    optional validation in one pass (or with bounded temp files only when the
+    container format requires random access).
+  - Ensure conversion guards and output naming stay unified across CLI/GUI.
+
+### `INP-06` — Timestamp/determinism parity for directory compression
+
+- xdvdfs PR #155 adds timestamp flags to `pack` and `compress`; XISOSharp
+  supports `--file-time`/`--deterministic` on create, `--pack`, rewrite and
+  `build-image`, but `compress` from a directory currently has no
+  `--file-time`/`--deterministic` option.
+- Add the options to `compress` (single and batch), thread the timestamp into
+  the temporary/direct pack stage, and document existing `--set-filetime` as
+  the post-hoc alternative.
+
+### `FIX-01` — Rewrite leaves an empty `$SystemUpdate` directory
+
+- **Root cause:** In `XisoReader.ReadTocEntry`, `mode == GenerateAvl` inserts the
+  `AvlNode` into the rewrite tree before `ProcessTocEntry` checks
+  `Logger.RemoveSystemUpdate`. The filter skips descending/writing children but
+  the already-inserted directory node remains and is serialized as an empty
+  directory.
+- **Proposed fix:** prune filtered entries before AVL insertion (or remove the
+  node when filtered) for directory and file entries, including nested
+  `$SystemUpdate` names, with the exact `-s` semantics used by create/extract.
+  Make behavior consistent for rewrite, ZAR creation, STFS conversion and any
+  future filter pipeline.
+- **Tests:** rewrite image with top-level and nested `$SystemUpdate`, verify
+  neither the folder nor its contents appear; verify `--validate` passes and
+  `RepackWithoutSystemUpdate` is no longer needed in XISOStudio.
+- **Upstream:** xdvdfs/extract-xiso parity; removes XISOStudio workaround.
+
+---
+
+## 2. Streaming, virtual images, and API coverage
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `API-01` | Stream / `IBlockDevice` output and input overloads for writers, skeleton, splitter, ZAR, CCI, redump | Missing | P1 |
+| `API-02` | Reusable virtual/in-memory XISO image source and writer-to-stream | Missing | P1 |
+| `API-03` | Complete `IBlockDevice`/`Stream` + async/progress overload matrix | Partial | P2 |
+| `API-04` | First-class ZAR random-access reader, virtual image/block device, and `IBlockDevice` path | Missing | P1 |
+| `API-05` | Unified image/explorer abstraction across ISO/split/CISO/CCI/GOD/STFS/ZAR | Enhancement | P2 |
+| `API-06` | Typed lookup/detection failures and probe diagnostics | Partial | P2 |
+
+### `API-01` — Stream / block-device I/O overload matrix
+
+Current path-only surfaces that force temporary files or custom duplication:
+
+| API | Current state | Proposed overload(s) |
+|---|---|---|
+| `XisoWriter.CreateXiso` / `PackFromDirectory` | Output directory/path only | `Stream` / `IBlockDevice` output; `ISourceFilesystem` already exists for input |
+| `XisoSkeleton.Petrify` / `Apply` / `VerifyHashes` | File paths, `FileStream` internals | Stream/device inputs and outputs, progress, cancellation |
+| `XisoSplitter.Split` / `Join` | File paths | Stream/part-list input, stream/part output |
+| `XisoRedump.TryExtractVideo` / `TryExtractUpdate` / `RebuildRedump` | File paths / `FileStream` | Stream/device overloads where random access is possible |
+| `XisoZarchive.CreateZar` / `ExtractZar` / `ListZar` | `FileStream`/path; output path | Generic `Stream` source/destination, `IBlockDevice`, `ISourceFilesystem` |
+| `XisoCci.CompressToCci` / `DecompressToIso` | Paths only; `CisoWriter` already has `CompressStream`/`CisoReader.DecompressStream` | CCI stream compression/decompression and `Stream` output |
+| `XisoPatcher.CopyIntoImage` | Path image + host path | `IBlockDevice`/stream target and `ISourceFilesystem` source (see `INP-03`) |
+| `XisoReader.DecodeXiso(Stream)` | Stream overload rejects `ExtractMode.Rewrite` and has no stream output | Allow stream rewrite to caller-provided output stream |
+| `XisoImageHash` / `XisoChecksum` | `XisoImageHash` path/stream but no `IBlockDevice`; `XisoChecksum` has device | Add device overload and document tree-vs-stored hash semantics |
+
+Add `CancellationToken` and structured `ProgressInfo` consistently to every new
+heavy path.
+
+### `API-02` — Virtual/in-memory XISO source
+
+SimpleXisoDrive's `VirtualXisoImageSource` builds an XDVDFS image over a ZAR
+archive tree in memory by writing directory tables and extents with XISOSharp
+layout primitives. Promote this pattern into the library:
+
+- a public virtual XISO builder/`ISourceFilesystem` bridge that materializes
+  sector/directory metadata without host temp files,
+- random-access read-only `IBlockDevice`/stream view over virtual file extents
+  and directory tables,
+- optional cached directory metadata for large trees,
+- stable behavior for empty files/directories, sector-crossing files,
+  unaligned reads and out-of-range reads,
+- docs/sample for mounting servers/emulators that only accept `image.iso`.
+
+This also supports in-memory test fixtures and network/cloud streaming targets.
+
+### `API-03` — Complete device/stream + async overload matrix
+
+- Several reader APIs currently have path/stream overloads but no
+  `IBlockDevice` overload (for example `GetSectorLayout`,
+  `ComputeFileHashSidecar`, `XisoImageHash.Compute`, `XisoDiscInfo.Read`,
+  `XisoDat.Verify`, `XisoValidator.ValidateConversion`, `XisoSplitter`, and
+  parts of `XisoSkeleton`). Add consistent `IBlockDevice` and `Stream`
+  overloads where meaningful; keep single implementation paths to avoid
+  semantic drift.
+- Add `*Async`/cancellation parity where missing (`XisoReader.Extract`,
+  `XisoSplitter`, `XisoSkeleton`, `XisoRedump`, `XisoPatcher`, ZAR extraction).
+- Ensure all overloads share error types and output naming/detection behavior.
+
+### `API-04` — First-class ZAR support
+
+- Today `XisoImageSource.TryDetect` returns `XisoImageFormat.Zar`, but
+  `XisoImage.Open`, `XisoImageSource.OpenRead`, `OpenBlockDevice`, and
+  `XisoImageHash.Compute` reject it. Callers must use `XisoZarchive` verbs or
+  synthesize a virtual ISO themselves.
+- **Proposed work:**
+  - Add `XisoZarchive.Open`/`OpenEntryStream` with random-access cached zstd
+    block reads and a `ZarBlockDevice` or `IBlockDevice`-compatible virtual
+    sector image (using the existing ZAR tree parser and optional virtual-image
+    builder from `API-02`).
+  - Let `XisoImage`/`XisoExplorer` browse ZAR trees directly, or document and
+    expose a unified `IXisoExplorer` abstraction for ZAR/STFS alongside sector
+    images.
+  - Add `XisoImageHash.Compute` semantics for ZAR (stored bytes vs tree hash)
+    and CLI `hash` parity; expose both values explicitly so they are not
+    confused with ISO hashes.
+  - Add optional `removeUpdate` filtering through list/extract/hash paths.
+- **Tests:** random-access ZAR entry reads, unaligned/large-entry reads, hash
+  parity with `ExtractZar`/`XisoChecksum.ComputeZarChecksum`, virtual `image.iso`
+  synthesis byte identity, multi-part/large archives.
+
+### `API-05` — Unified explorer/image abstraction
+
+- XISOSharp exposes `XisoImage`/`XisoExplorer` for sector images, while
+  SimpleXisoDrive and XISOStudio have separate adapters for STFS, ZAR, CHD and
+  archives. Provide a small interface (`IXisoImage`/`IXisoExplorer`) that
+  covers volume metadata, directory listing, entry lookup, bounded stream
+  reads, copy-out, title metadata and hashing, with adapters for sector
+  images, STFS packages and ZAR trees. This reduces duplicated adapters in both
+  consumers and gives CHD/archive adapters a stable contract.
+
+### `API-06` — Typed failures and diagnostics
+
+- SimpleXisoDrive classifies path misses by matching
+  `"Path not found"` `InvalidDataException` messages (`XisoPathNotFound`).
+  Add a typed path-miss result/exception (or consistent `TryGetEntryInfo`)
+  without breaking existing behavior.
+- `XisoImageSource.TryDetect` returns only `bool`/`null`; add an overload
+  returning a typed failure reason (missing file, invalid magic, unsupported
+  variant, split part missing, truncated header) for CLI/GUI/mount diagnostics.
+  XISOStudio currently has its own error-classification layer for this.
+
+---
+
+## 3. Formats, containers, metadata and archive boundaries
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `FMT-01` | XRD Redump metadata generation | Missing | P2 (high differentiation) |
+| `FMT-02` | Optional CHD input adapter path | Out of scope / adapter | P3 |
+| `FMT-03` | ZIP/7z/RAR archive bridge as `ISourceFilesystem` helper | Out of scope / adapter | P3 |
+| `FMT-04` | STFS write/rebuild/re-sign, CON/LIVE/PIRS, saves/profiles/DLC | Out of scope | — |
+| `FMT-05` | XEX decryption/section decompression and XBE editing/signing | Out of scope | — |
+| `FMT-06` | CCI HC exact parity, CCI stream APIs, split-set recovery validation | Enhancement | P2 |
+| `FMT-07` | Charset/name policy for create/pack/copy-in (CP1252/Latin-1, sanitize/auto-rename) | Enhancement | P2 |
+| `FMT-08` | ZArchive write/extract options and filter completeness | Enhancement | P2 |
+| `FMT-09` | GOD/SVOD writer/repack (read-only currently) | Out of scope / research | P3 |
+| `FMT-10` | Broader ISO9660/ECMA-119 track/TOC and descriptor parsing | Enhancement | P3 |
+
+### `FMT-01` — XRD metadata generation
+
+- **Status:** Deferred in `docs/known-limitations.md`; XboxKit 0.7 has
+  `XboxKit/Helpers.cs` “XRD metadata extraction is coming soon” and
+  `LibXGD/XRD.cs` TODOs for XBE/XEX certificates, ringcodes and all file
+  hashes. There is no verified local oracle yet.
+- **Scope of a complete implementation:**
+  - XRD XML model/serializer compatible with SabreTools XRD schema;
+  - XGD type/subtype/wave/ringcode detection (including hybrid/internal beta
+    and XGD3 cases);
+  - Redump ISO, raw/cooked/video/wiped-video/filler sizes + CRC32/MD5/SHA-1,
+    security-sector ranges and certificate metadata;
+  - XBE certificate fields (title ID/name, region, version, ratings, disk
+    number) and XEX certificate/virtual-title metadata;
+  - directory/file entries with extents and per-file hashes;
+  - `volumeDescriptor`/`layoutDescriptor` data and XGD layout metadata;
+  - CLI `xrd` / `--xrd <out.xrd>` and library `XisoXrd.Generate`; optional
+    validation of generated metadata; explicit lossy/unknown markers when the
+    source is a container/trimmed image rather than a Redump dump.
+- **Tests:** fixture-based golden XML where possible; schema validation; round
+  trip fields for XGD1/XGD2/XGD2 Hybrid/XGD3; deterministic output.
+- **Why it matters:** only remaining XboxKit roadmap feature; XISOStudio and
+  preservation tooling can consume it; strongly differentiates XISOSharp from
+  all three reference tools.
+
+### `FMT-02` — CHD adapter boundary
+
+CHD is deliberately not a core dependency (XISOStudio and SimpleXisoDrive link
+CHDSharp). Keep it optional, but document/provide a tiny adapter contract:
+`ChdBlockDevice` already fits `IBlockDevice`, and `IBlockDevice` overloads from
+`API-03`/`API-05` would let XISOSharp use CHD decompressed streams without a
+core CHD dependency. Do not add CHDSharp to `XISOSharp` core unless the owner
+chooses to accept the dependency/licensing tradeoff.
+
+### `FMT-03` — Archive bridge
+
+ZIP/7z/RAR extraction belongs to XISOStudio's SharpCompress/7-Zip pipeline.
+Possible shared helper: convert an extracted/virtual archive tree to an
+`ISourceFilesystem`/`XisoImageSource` so pack/checksum/verify workflows can run
+without materializing every file. Keep this optional; do not add archive
+libraries to core.
+
+### `FMT-04` / `FMT-05` — STFS and XEX/XBE non-goals
+
+Document again rather than silently expanding scope:
+
+- No STFS/CON/LIVE/PIRS writing, package rebuild, re-signing, save/profile/DLC
+  packages, or signature verification (owner decision; structural hash-tree
+  validation only).
+- No XEX decryption/decompression, XBE section rebuild/signing, or XBE editing.
+- Read-only GOD/SVOD, STFS file tables, XBE/XEX header/XDBF/XSRC metadata and
+  XBE/XEX image assets remain the supported surface.
+
+### `FMT-06` — CCI/CISO compression polish
+
+- CCI levels 10–12 use CCISharp's managed LZ4-HC; byte parity with
+  libCCI/Repackinator is best-effort. Investigate deterministic parity or expose
+  an explicit encoding profile/level capability table.
+- Add CCI stream APIs (`CompressStream`/`DecompressStream`) matching CISO, and
+  consider random-access read caching/performance benchmarks for CCI/CISO.
+- Validate split-set completeness and report missing/mixed parts consistently
+  in `XisoImageSource` and `XisoSplitter` (including multi-digit CCI parts).
+
+### `FMT-07` — Charset and create-time name policies
+
+- XDVDFS names are Latin-1/Windows-1252; extract-xiso issue #81 discusses
+  best-fit conversions and configurable charset behavior. XISOSharp currently
+  uses Latin-1 internally and has `--name-policy reject|sanitize|skip` on
+  extraction and `--strict-names` on create/patch/apply.
+- Add optional CP1252/Latin-1 mapping documentation/tests (especially bytes
+  `0x80–0x9F`), a create/pack/copy-in `--name-policy sanitize|auto-rename|warn`
+  mode (rather than only `--strict-names`), and consistent host/name collision
+  diagnostics.
+
+### `FMT-08` — ZArchive polish
+
+- Audit `removeUpdate` filtering in all ZAR operations (list/extract/hash/
+  convert) and add tests for nested `$SystemUpdate`; align with `FIX-01`.
+- Add `--jobs`/progress/cancellation to `ExtractZar` and CLI ZAR extraction
+  (currently CLI rejects `--jobs` for ZArchive extraction).
+- Support skip-existing/name policy consistently in list/extract/convert and
+  expose stream/`ISourceFilesystem` inputs/outputs (`API-01`/`API-04`).
+
+### `FMT-09` — GOD/SVOD writer
+
+Read-only GOD/SVOD is deliberate; converting from ISO to GOD would involve
+package metadata, hash-tree layout, fragment naming/parent resolution and
+signing/header semantics. Treat as research/P3, not part of current read-only
+support.
+
+### `FMT-10` — Standard ISO9660/ECMA-119/track parsing
+
+XISOSharp's `XisoDiscInfo` handles XGD PFI/SS/partition/security ranges and
+volume descriptors well, but full generic ISO9660/UDF/track-TOC parsing is not
+a goal. If desired, add a read-only ISO9660 descriptor inspector or clarify the
+boundary in docs; do not replace XDVDFS-specific behavior.
+
+---
+
+## 4. Archival, validation, repair and metadata workflows
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `ARC-01` | Rebuild from trimmed/wiped XISO without filler (playable/lossy mode) | Missing | P2 |
+| `ARC-02` | `sectors.txt` export/generation and security-range tooling | Enhancement | P2 |
+| `ARC-03` | DAT parser/verifier breadth (schemas, streams, compressed DATs, batch) | Enhancement | P2 |
+| `ARC-04` | Deep data/layout audit and richer conversion validation | Enhancement | P2 |
+| `ARC-05` | Broader safe repair/salvage and recovery reporting | Enhancement | P2 |
+| `ARC-06` | Skeleton/hash sidecar algorithms and streaming | Enhancement | P2 |
+
+### `ARC-01` — Lossy/trimmed rebuild
+
+XboxKit's `RebuildISO.cs` TODO asks to allow rebuilding from a trimmed XISO
+without filler, even if hashes do not match Redump. Add an explicit non-archival
+mode (`rebuild --allow-missing-filler` or `--rebuild-mode playable`) that
+zero-fills/approximates missing gaps with clear warnings and refuses to label
+output as Redump-matching; keep strict archival rebuild unchanged. Include
+options for missing security sectors, video partition requirements and
+recomputed sizes. Tests should prove lossless mode still requires sidecars,
+while playable mode produces a structured image with warnings.
+
+### `ARC-02` — Security-sector tooling
+
+`SecuritySectors.Parse` and `XisoDiscInfo` read security ranges; add generation/
+export of a `sectors.txt` sidecar from detected Redump layout or a
+DAT/disc descriptor, validation against `rebuild --security-sectors`, and JSON
+schema examples. This helps archival users repair missing/malformed sidecars.
+
+### `ARC-03` — DAT verification breadth
+
+- Support common Redump/No-Intro/Logiqx XML variations (namespaces, `disk`/
+  `file` elements, optional attributes, entity/CRLF handling), gzip/zip-compressed
+  DAT files, stream/DAT text overloads, and recursive/batch directory matching.
+- Add `verify-dat --batch`/`--recursive` and clearer unmatched/missing reports;
+  define deterministic ordering for mixed archive/container inputs.
+- Harden XML parsing with DTD/entity-expansion regression tests.
+
+### `ARC-04` — Deep audit and validation
+
+- Add optional **data-integrity audit** (verify file extents/readability and
+  per-file hash tree, optional sample/full hashing) beyond the current
+  structural `AuditXiso` checks; expose `--deep`/`--verify-data`.
+- Extend `XisoValidator.ValidateConversion` with policy checks for directory
+  attributes/empty directories, sector layout overlaps/gaps, volume timestamp
+  and deterministic attributes; keep checksum comparison as an opt-in mode.
+- Allow comparing CISO/CCI/split/GOD/STFS/ZAR inputs consistently (using
+  container-aware tree views) and return structured issue details for GUI/JSON
+  consumers.
+
+### `ARC-05` — Repair/salvage coverage
+
+- Expand `XisoRepairer` beyond class-C fixes where safe (e.g., name/path
+  separator normalization already covered; evaluate duplicate/case collisions,
+  malformed padding/zero-length directory edge cases, and non-destructive
+  attribute normalization).
+- Add progress/cancellation and detailed machine-readable reports; allow
+  salvaging readable entries while preserving partial metadata and emitting a
+  manifest of skipped/corrupt entries. Keep unrecoverable/truncated classes
+  explicitly reported, never silently invented.
+
+### `ARC-06` — Skeleton and hash sidecars
+
+- `XisoSkeleton.Petrify` currently writes a fixed SHA-1 `.hash` sidecar; add
+  algorithm selection (SHA-1/SHA-256/MD5), stream/async overloads, and
+  `Apply`/`VerifyHashes` cancellation/progress.
+- Expose a helper to verify per-file hash sidecars against containers/ZAR/STFS
+  consistently with `file-hashes`/`verify-hashes`.
+
+---
+
+## 5. CLI missing features and UX enhancements
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `CLI-01` | Multi-image extract/unpack batch naming and destination policy | Enhancement | P2 |
+| `CLI-02` | JSON summaries and progress events for mutating/batch verbs | Missing | P2 |
+| `CLI-03` | `--jobs` parity for ZAR/STFS extraction and other heavy paths | Partial | P2 |
+| `CLI-04` | Batch coverage for `verify-dat`, `verify-hashes`, `file-hashes`, `hash`, `checksum` | Enhancement | P2 |
+| `CLI-05` | Expose new patcher operations/options (`--copy-in` symlink/dry-run, delete/move/mkdir/grow) | Enhancement | P2 |
+| `CLI-06` | `--file-time`/`--deterministic` on directory `compress` and batch-equivalent controls | Partial | P2 |
+| `CLI-07` | Optional compatibility alias/policy flags (`-o[ffset]` style, charset, progress verbosity) | Enhancement | P3 |
+
+### `CLI-01` — Multi-image extract/unpack naming
+
+Currently an explicit single destination cannot safely extract multiple images
+without collision risk. Add `--output-name <template>` support for
+extract/`--unpack` (and possibly list/tree/hash outputs) with tokens such as
+`{name}`, `{stem}`, `{index}`, `{ext}`, `{format}`, plus a policy for creating
+per-image folders. Validate collisions before writing and preserve existing
+single-image behavior.
+
+### `CLI-02` — Machine-readable output for all operations
+
+`--json` currently applies only to read-only modes; mutating/batch verbs reject
+it. Add versioned JSON/NDJSON reporting (`--json`, `--progress-json`, or
+`--report-json`) for batch summaries, per-file skip/errors, cancellations,
+validation reports, checksums and container conversions, while keeping human
+logs on stderr. Document schema versioning and golden tests.
+
+### `CLI-03` — Parallelism gaps
+
+`--jobs` is rejected for ZArchive extraction and STFS extraction, and directory
+copy-in/other new paths have no parallel/progress story. Add safe parallel
+copy/extract support where independent (with deterministic output/log order),
+and expose `--jobs 1..64` consistently across extract, unpack, copy-in/copy-out,
+ZAR extraction, STFS extraction and hash/validate workflows.
+
+### `CLI-04` — Batch coverage
+
+Extend batch discovery/recursive processing and input filtering to
+`verify-dat`, `verify-hashes`, `file-hashes`, `hash`, `checksum`, and mixed
+container inputs; document exact extension/offset rules. Add `--output-name`
+and skip/continue-on-error semantics consistently to these verbs.
+
+### `CLI-05` / `CLI-06` / `CLI-07`
+
+- Expose `INP-02`/`INP-03` options (`--copy-in --dry-run`, symlink mode,
+  delete/move/mkdir, grow) and report clear errors.
+- Add `--file-time`/`--deterministic` to directory `compress`/`convert` paths and
+  ensure CISO/CCI/ZAR/rw operations preserve or set volume FILETIME consistently.
+- Consider compatibility aliases from extract-xiso (`-o[ffset]` style) and
+  configurable charset/name-policy flags if user demand exists; document
+  deliberate differences rather than silently changing established CLI flags.
+
+---
+
+## 6. GUI (XISOSharp.Gui)
+
+The bundled Avalonia GUI is intentionally a lightweight front-end to the CLI;
+XISOStudio already provides the full explorer/converter experience. Choose one
+of two directions explicitly:
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `GUI-01` | Expose existing CLI safety/policy options in tabs (resume, continue-on-error, name-policy, jobs, symlink-mode, strict-names, deterministic, layout/file-time) | Enhancement | P2 |
+| `GUI-02` | Add Explorer/browser tab with tree, metadata, per-file copy-out, hashes and previews (reuse `XisoExplorer`/`XisoImage`) | Missing | P2 |
+| `GUI-03` | Add missing verbs/panels (Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE info) | Missing | P2 |
+| `GUI-04` | In-process library backend instead of shelling out to CLI, with structured progress/cancel | Enhancement | P3 |
+
+- `GUI-01` is the lowest-effort win: current Extract tab lacks checkboxes for
+  `--skip-existing`, `--continue-on-error`, `--name-policy`, `--jobs`; Create
+  tab lacks `--strict-names`, `--deterministic`, `--symlink-mode`, `--layout`,
+  `--file-time`; Validate/Checksum tabs lack algorithms/report options already
+  available in CLI.
+- `GUI-02`/`GUI-03`: XISOStudio already owns the rich UI; if XISOSharp GUI
+  should remain standalone, implement a basic explorer using
+  `XisoImage`/`XisoExplorer`, or explicitly link to XISOStudio for advanced
+  workflows. Coordinate so features are not duplicated unnecessarily.
+- `GUI-04`: currently the GUI stages/invokes the CLI process; direct library
+  calls would remove process startup/CLI parsing overhead and give typed
+  progress/errors, but keep CLI fallback for compatibility and headless smoke
+  tests.
+
+---
+
+## 7. Library architecture, performance, safety and tests
+
+| ID | Item | Type | Priority |
+|---|---|---|---|
+| `FIX-02` | Per-operation immutable options and scoped logger settings (eliminate global-state serialization) | Fix/Enhancement | P1 |
+| `PERF-01` | Performance benchmarks/optimizations for new directory copy, ZAR/CHD streams, CCI HC, hashing/validation | Enhancement | P2 |
+| `SEC-01` | Fuzz/regression hardening for directory copy-in, ZAR/STFS name trees and new XML/container paths | Fix/Enhancement | P2 |
+| `TEST-01` | Add upstream regression fixtures (XboxKit #4/#5, real Redump/XRD/CCI samples) and cross-platform symlink/case tests | Enhancement | P2 |
+| `DOC-01` | Keep docs, API reference, known limitations, upstream scan and this backlog synchronized | Enhancement | P3 |
+
+### `FIX-02` — Per-operation options and scoped state
+
+Current static/global settings create cross-operation hazards and force
+XISOStudio's `XisoLibraryScope` semaphore:
+
+- `Logger.MediaEnable`, `Logger.RemoveSystemUpdate`, `Logger.Quiet`,
+  `Logger.RealQuiet`, `Logger.RouteInfoToError`, `Logger.Warned`,
+  `Logger.XboxDiscLseek`, `Logger.ForwardInfo/Error/Warning/Debug`.
+- `XisoLogScope` already uses `AsyncLocal` for sinks and counters; extend it (or
+  add `XisoOperationOptions`) with:
+  - media-enable patch policy;
+  - `$SystemUpdate` filter policy;
+  - quiet / route-to-error / warning-state isolation;
+  - explicit disc lseek/offset passed through operations (stop writing the
+    global `Logger.XboxDiscLseek` in `DecodeXisoCore`);
+  - structured progress and cancellation;
+  - consistent logging on patcher/redump/skeleton/splitter/ZAR/CISO/CCI APIs
+    that currently lack an `XisoLogOptions` parameter.
+- Provide a compatibility path that mirrors new per-call values to static
+  properties only when no scope is active, preserving existing callers/tests.
+- Add concurrent-operation tests proving two operations with opposite
+  media-enable/filter/quiet settings cannot affect each other.
+
+### `PERF-01` — Performance and memory
+
+- Benchmark and bound memory for recursive directory copy-in (currently reads
+  each changed file with `File.ReadAllBytes` during write; stream files in
+  bounded buffers and support large files up to the 4 GiB limit without
+  duplicating in memory).
+- Benchmark ZAR random access, CCI/CISO sector caches, HC compression and
+  hashing; parallelize independent hash/verification/extraction stages where
+  deterministic output is preserved. Add allocation/GC regression checks.
+
+### `SEC-01` / `TEST-01` — Hardening and fixtures
+
+- Add fuzz/property coverage for the new directory copy-in planner (malformed
+  names, symlink loops, table relocation, no-space, case collisions), ZAR/STFS
+  entry traversal, XML DAT parsing, and all stream/device adapters.
+- Obtain/construct regression fixtures for Deterous/XboxKit #4 (“Failed to read
+  UShort” in `CollectFileEntries` on Tony Hawk's Pro Skater 2x) and #5
+  (“Failed processing XISO” during ZAR compress on Xbox Live Arcade Compilation
+  Disc) if the images can be shared; otherwise encode equivalent synthetic
+  truncated/deep-TOC and extent-boundary fixtures and assert clean named errors.
+- Add cross-platform tests for directory copy symlink policy, case-insensitive
+  host collisions, long/Latin-1 names, and sector-0/standard header updates.
+
+### `DOC-01` — Documentation and planning hygiene
+
+- Link this backlog from `docs/README.md`/`README.md` if it becomes the active
+  planning document; keep `docs/known-limitations.md`, API docs, CLI help,
+  shell completions, man page and compatibility matrix synchronized with every
+  implemented item.
+- Record upstream dispositions (open xdvdfs/extract-xiso/XboxKit issues/PRs)
+  after each backlog pass; update `docs/project-history.md` with verification
+  counts and release history.
+
+---
+
+## 8. Ecosystem boundaries (do not duplicate in core)
+
+| Capability | Owner / status | XISOSharp action |
+|---|---|---|
+| Dokan/FUSE mounting | `SimpleXisoDrive` | Keep read-only `IBlockDevice`/stream/explorer APIs strong; add virtual image/typed errors |
+| CHD read/write | `XISOStudio` + `CHDSharp` | Provide optional `IBlockDevice` adapter contract; do not add core dependency |
+| ZIP/7z/RAR input | `XISOStudio` + SharpCompress/7-Zip | Optional `ISourceFilesystem` bridge only |
+| Rich desktop explorer/converter UI | `XISOStudio` | Keep XISOSharp GUI lean or add basic explorer; avoid duplicate work |
+| STFS write/sign/rebuild, signature verification | Explicit out of scope | Keep read-only/structural validation; document |
+| XEX decryption/decompression, XBE editing/signing | Explicit out of scope | Keep metadata/image extraction read-only |
+| Direct optical-drive reading | Out of scope (implement `IBlockDevice`) | Document adapter pattern |
+| Python bindings / native ABI | Out of scope | Keep CLI/dotnet tool as boundary |
+| FSD/NFS/FUSE daemon | Out of scope (companion apps) | Provide reusable read/virtual-image primitives |
+| XGD-shaped synthesis from folder / XGD header writer | Out of scope | Keep `rebuild`/`prepend-sectors` workflows |
+
+## 9. Upstream open issues/PR disposition (snapshot 2026-12-18)
+
+| Upstream | Item(s) | Disposition |
+|---|---|---|
+| xdvdfs | #165 copy files into image | Files and recursive directories implemented (`659ae8f`); remaining enhancement is growable patch/streams/deletes (`INP-01`–`INP-04`) |
+| xdvdfs | #185 CCI PR | Already implemented in XISOSharp/CCISharp (single/split, LZ4/HC, parallel); CCI stream/exact-HC polish in `FMT-06` |
+| xdvdfs | #155 / #37 timestamps | Already implemented on create/rewrite/pack/info/filetime; directory `compress` parity in `INP-06` |
+| xdvdfs | #49 explicit layout, #97 split, #101 deterministic pack, #93 batch/naming | Implemented |
+| xdvdfs | #190 resume/“view already saved files” | Library/CLI implemented (`--skip-existing`, `--continue-on-error`, name policy); GUI exposure in `GUI-01` |
+| xdvdfs | #166/#167 unpacking/copier, #36 overwrite guard, #46/#120/#102/#114 web UI | Implemented in library/CLI/native GUI or out-of-scope web-front-end work; further GUI/explorer work in `GUI-02`/`GUI-03` |
+| xdvdfs | #100/#106/#119/#131 FSD/NFS/FUSE mounting | Out of scope; companion `SimpleXisoDrive` |
+| xdvdfs | #88 Python bindings, #81/#192 Rust dependencies, #145/#144/#139/#138/#137/#107 test-only items | Out of scope / already covered by XISOSharp tests |
+| extract-xiso | #33 offset, #66 audit, #67 rewrite filename, #68 media patch, #69 diagnostics, #74/#81 names, #83 symlinks, #85 multiple images, #92 empty dirs, #95 large files, #21 version, #26 preallocate, #28 Xbox 360 | Implemented (XGD3/360 metadata, STFS/GOD read-only, explicit symlink modes, validation/diagnostics, etc.) |
+| extract-xiso | #112 GTK GUI, #108 universal macOS CI, #79/#80/#83/#44/#53/#73/#87/#89/#90 readme/build/refactor PRs | Superseded by Avalonia/native packaging or C-specific maintenance; no core feature gap. `FIX-01`/`FIX-02` cover consumer workarounds |
+| XboxKit | #4 UShort failure, #5 XISO compress failure | Bug reports; add fixtures/regression analogues (`TEST-01`) |
+| XboxKit | XRD metadata, trimmed-XISO rebuild without filler, ZAR rebuild | ZAR rebuild implemented; XRD in `FMT-01`; lossy rebuild in `ARC-01` |
+
+## 10. Recently completed — do not re-propose
+
+- Recursive directory `--copy-in` merge with pre-write validation, table
+  relocation, empty directories, `.xbe` patching and `--strict-names` support
+  (`659ae8f`; xdvdfs #165 directory portion).
+- CLI/GUI update notices now open the matching platform asset download URL with
+  release-page fallback (`670251f`).
+- 2.2.1 correctness hardening: validation tree comparison/media-enable
+  acceptance, skeleton Apply/media hashing, writer short-read/padding/progress,
+  reader TOC sentinels, sector-0 rewrite/audit, trim offsets, extent bounds,
+  container CISO/CCI/ZAR hardening, remap/AVL/UTF/UNC/CLI/GUI fixes.
+- 2.2.1 release, NuGet packages, six RID bundles + SPDX, security policy/security
+  settings, CI/InspectCode/test verification (see `docs/project-history.md`).
