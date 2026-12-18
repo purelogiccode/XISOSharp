@@ -93,7 +93,7 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `--copy-in <iso> <host> <path>` | Copy a host file or directory **into** an ISO, modifying it in place: replaces `<path>` when it exists, or adds it as a new file/directory otherwise. Host directories merge recursively (existing subdirectories merge, files replace, new entries are added; `/` merges into the root); name collisions/types/space are validated before anything is written. Writes an `<iso>.old` backup first unless `--no-backup`. See [CopyIn](api-xisoreader.md#copyin). |
 | `--no-backup` | With `--copy-in` or `--repair`, skip the `<iso>.old` backup (rejected without either). |
 | `-r` | **Rewrite** each ISO as an optimized ISO (see [Optimized-tag detection](#optimized-tag-detection)). Already-optimized images are skipped. Output is **byte-identical** to `extract-xiso -r` (SHA-256 verified on real dumps): dirent attributes are re-encoded with the DIR/ARC defaults; pass `--preserve-attrs` to keep the source bits instead. |
-| `validate <src> <out>` | Standalone **validation** command — must be the **first** token. Both sides accept ISO, CISO/CCI (single or split), split plain-ISO sets, GOD and `.zar`. See [Validation](validation.md). |
+| `validate <src> <out>` | Standalone **validation** command — must be the **first** token. Both sides accept ISO, CISO/CCI (single or split), split plain-ISO sets, GOD, STFS packages, `.zar`, and host directories. See [Validation](validation.md). |
 | `--video` | **Redump:** extract video partition (`L0` head + `L1` tail) via `XisoRedump.TryExtractVideo` + `XgdTables` wave tables; writes `*.video.iso`. Fails gracefully when `videoType==-1`. See [Archival](archival.md#video). |
 | `--random` | **Redump:** extract random filler/padding (`XisoOperations.ExtractFiller` via `GetXisoRanges`/`MergeRanges`); writes `*.filler`. See [Archival](archival.md#random). |
 | `--seed` | **Redump:** extract XGD1 RNG seed (brute-force `XboxPrng`, XGD1 only); writes `*.seed`. See [Archival](archival.md#seed). |
@@ -371,16 +371,19 @@ For `build-image`, the same engine (`WaxGlob`) additionally supports **capture g
 
 ## Validation flags
 
-These integrate with `-r` or the standalone `validate` command — see
-[Validation](validation.md) for the full picture. They require `-r` (rewrite)
-or `validate` mode (mismatch exits 2); the flavor flags imply `--validate`.
+These validate a conversion inline or via the standalone `validate` command — see
+[Validation](validation.md) for the full picture. They work with `validate`, `-r`
+(rewrite), `-c`/`--pack` (create, including directory sources), `convert`,
+`build-image`, `compress`, `decompress`, `rebuild`, and the redump modes that emit a
+complete file tree (`--wipe`, `--trim`, `--zar`, or an alias containing one). The
+flavor flags imply `--validate`; a mismatch exits `2`.
 
 | Flag | Description |
 |---|---|
-| `--validate` | After a rewrite, compare the source and output file trees (counts, paths, sizes). |
+| `--validate` | After a conversion, compare the source and output file trees (counts, paths, sizes). |
 | `--validate-checksums` | Also verify SHA-256 checksums per file (slower). Implies `--validate`. |
 | `--validate-strict` | Fail with exit code 2 on any mismatch (retained for parity; mismatches now exit 2 with or without it). Implies `--validate`. |
-| `--validate-report <file>` | Write the validation result as a JSON report. Implies `--validate`. |
+| `--validate-report <file>` | Write the validation result as a JSON report. Implies `--validate`. Rejected with `--batch` on `convert`/`compress`/`decompress`. |
 
 ## Mode combinations and restrictions
 
@@ -393,7 +396,7 @@ Enforced at parse time; violations print an error and exit 1:
 | `--layout` without `-c <dir>`, `--pack <dir>` or `build-image` (e.g. with `-r`, `-l`, `--pack <iso>`) | Error |
 | `--preserve-attrs` without `-r` | Error |
 | `--skip-sectors`/`--prepend-sectors` with `-i`, `--ls`, `--xex-info`, `--xbe-info`, hash, `--copy-out`, `--copy-in`, `-V`, `validate`/`--validate*`, redump verbs, `checksum`, `--sector-layout`, or `--ranges` | Error |
-| `--validate`/`--validate-checksums`/`--validate-strict`/`--validate-report` without `-r` or `validate` | Error |
+| `--validate`/`--validate-checksums`/`--validate-strict`/`--validate-report` outside `validate`, `-r`, `-c`/`--pack`, conversion verbs (`convert`, `build-image`, `compress`, `decompress`, `rebuild`), or `--wipe`/`--trim`/`--zar` (and aliases containing one) | Error |
 | `-X` without `-c` | Error |
 | `--skip-existing` without extract/`--unpack`/`--copy-out` (e.g. with `-l`, `-t`, `-r`, `-c`, redump verbs) or a batch container verb (`compress`, `decompress`, `convert`, `split`) | Error |
 | `--continue-on-error` without extract/`--unpack`/`--copy-out` or a batch container verb | Error |
@@ -463,7 +466,7 @@ XISOSharp -v --json
 |---|---|
 | `0` | Success (all modes); `-v`; `-h`; `validate` passed; auditing all images; extracting an image with no files (`ErrIsoNoFiles` is treated as success); create succeeded; checksum matched. |
 | `1` | Any error: usage, invalid flag values, mode conflicts, file open failures, per-ISO exceptions, invalid ISO, `validate` exceptions, CISO header errors. |
-| `2` | Validation failure: `validate` command when the conversion does not pass, or `-r --validate` on mismatch (`--validate-strict` retained for parity; mismatches exit 2 with or without it). |
+| `2` | Validation failure: `validate` command or an inline `--validate*` conversion when the output does not match (`--validate-strict` retained for parity; mismatches exit 2 with or without it; batch container verbs return 2 when all failures are validation mismatches). |
 
 > [!NOTE]
 > `err` is a single accumulator across a batch: a later ISO can overwrite an earlier

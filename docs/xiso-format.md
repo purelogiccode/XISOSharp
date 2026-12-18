@@ -164,9 +164,9 @@ During create/rewrite, `.xbe` files are scanned for the 8-byte pattern
 This "media-enable" patch lets homebrew executables run from writable media.
 
 - Implemented with a Boyer-Moore search over overlapping chunks.
-- Enabled by default for create/rewrite and `XisoSkeleton.Apply`, and accepted
-  by `XisoValidator.ValidateConversion` checksum comparison; disable with `-m`
-  (CLI) or `Logger.MediaEnable = false` (library).
+- Enabled by default for create/rewrite and `XisoSkeleton.Apply` (matching
+  extract-xiso), and accepted by `XisoValidator.ValidateConversion` checksum
+  comparison; disable with `-m` (CLI) or `Logger.MediaEnable = false` (library).
 
 ## Alignment and limits
 

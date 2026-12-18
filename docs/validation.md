@@ -1,11 +1,13 @@
 # Validation
 
-XISOSharp can verify that a conversion (Redump → XISO, or rewrite) produced a correct
-image by comparing the source and output **file trees**. This is exposed both as a
-standalone command and as a post-rewrite step.
+XISOSharp can verify that a conversion (Redump → XISO, rewrite, directory pack,
+container/ZAR/STFS/GOD conversion) produced a correct image by comparing the source
+and output **file trees**. This is exposed as a standalone command and inline on
+conversion commands.
 
 - [Standalone `validate` command](#standalone-validate-command)
-- [Post-rewrite validation](#post-rewrite-validation)
+- [Inline validation on conversions](#inline-validation-on-conversions)
+- [Directory and remapped inputs](#directory-and-remapped-inputs)
 - [What is compared](#what-is-compared)
 - [JSON report](#json-report)
 - [Exit codes](#exit-codes)
@@ -13,7 +15,7 @@ standalone command and as a post-rewrite step.
 
 ## Standalone `validate` command
 
-The `validate` command compares two existing images and must be the **first**
+The `validate` command compares two existing trees and must be the **first**
 token on the command line (it does not start with `-`):
 
 ```bash
@@ -27,39 +29,72 @@ XISOSharp validate <source> <output> [--validate-checksums] [--validate-strict] 
 | `--validate-report <file>` | Write the result as a JSON report. Implies `--validate`. |
 | `-q` / `-Q` | Apply as usual. |
 
-The source may be a Redump image (game partition auto-detected at its known offset) or
-an ordinary XISO; the output is the image produced by a conversion. Compressed
-containers (`.cso`/`.cci`, single or split) and split plain-ISO sets are read
-through their decompressed view, and a **ZArchive (`.zar`)** is accepted on
-either side, so an ISO↔ZAR conversion can be verified without extracting first.
+Either side may be:
 
-## Post-rewrite validation
+- a Redump image (game partition auto-detected at its known offset) or an ordinary XISO;
+- a CISO/CCI container (single or split) or split plain-ISO set, read through the
+  decompressed view;
+- a GOD/SVOD container (header or `.data` folder);
+- a single-file XBLA/XBLIG **STFS package**;
+- a **ZArchive (`.zar`)**, hashed directly from its name tree (no extraction);
+- a **host directory**, walked as a 1:1 tree (see
+  [Directory and remapped inputs](#directory-and-remapped-inputs)).
 
-Combine with `-r` to validate every rewritten image:
+## Inline validation on conversions
 
-```bash
-XISOSharp -r --validate [--validate-checksums] [--validate-strict] [--validate-report <file>] game.iso
-```
+Append `--validate`, `--validate-checksums`, `--validate-strict` or
+`--validate-report <file>` to a conversion command to validate its output
+immediately. The flavor flags imply `--validate`, a mismatch exits `2`, and an
+unreadable/unsupported validation exits `1`.
 
-| Flag | Effect |
+| Command | Source → output validated |
 |---|---|
-| `--validate` | Compare source (`.old`) and rewritten image after the rewrite. |
-| `--validate-checksums` | Also verify SHA-256 checksums. Implies `--validate`. |
-| `--validate-strict` | Retained for parity (mismatches exit 2 with or without it). Implies `--validate`. |
-| `--validate-report <file>` | Write a JSON report per ISO. Implies `--validate`. |
+| `-r` rewrite, `--pack <iso>` | source image (`.old`) → rewritten image |
+| `-c <dir>`, `--pack <dir>` | source directory → created image (`-X`, `-s` and `--symlink-mode` are mirrored) |
+| `build-image` | remapped source tree derived from the map rules → output image |
+| `convert` (single and `--batch`) | source ZAR/ISO/GOD/STFS → output ISO/ZAR/CCI/CSO |
+| `compress` (`cso`, `cci`), `decompress` (`uncso`, `decso`, `uncci`) (single and `--batch`) | source (directory/image/container) → output container/ISO |
+| `rebuild` | source XISO/ZAR → rebuilt Redump image |
+| `--wipe`, `--trim`, `--zar` (and aliases `--best`/`--all`/`--compress`) | each complete file-tree output those modes produce is validated against the source image |
 
-The flavor flags (`--validate-checksums`, `--validate-strict`, `--validate-report`)
-imply `--validate`, and all of them require `-r` (rewrite) or `validate` mode —
-used elsewhere they are rejected (exit 1). A mismatch exits 2.
+The redump extractor-only modes (`--video`, `--random`, `--seed`, `--update`,
+`--petrify`) do not produce an equivalent file-tree image and are not validated;
+using validation flags with only those modes is rejected (exit `1`). Combined
+modes validate their file-tree outputs (`--wipe`/`--trim`/`--zar`) and skip the
+extractor outputs.
+
+`--validate-report` reports one result per input; on `convert`/`compress`/
+`decompress` it is rejected together with `--batch` (multiple outputs would
+overwrite the same report). For batch runs a validation mismatch marks that item
+failed, removes its incomplete/invalid output, and keeps the source when
+`--delete-source` was requested.
 
 > [!NOTE]
 > `--skip-sectors` / `--prepend-sectors` cannot be combined with validation flags —
 > the validator reads both images at their standard detected offsets (Redump game
 > partitions at known offsets are auto-detected, so the common case needs no
-> flags). A single offset value could not serve both sides anyway — e.g. a Redump
-> source with a video partition validates against a plain-XISO output — so
-> per-side offsets would need new CLI surface. The CLI rejects the combination
-> explicitly (TODO #22).
+> flags). The CLI rejects the combination explicitly (TODO #22).
+
+## Directory and remapped inputs
+
+`XisoValidator.ValidateConversion` accepts a host directory on either side and
+walks it recursively:
+
+- files and directories are included, including empty directories;
+- paths are `/`-prefixed image paths and compare case-insensitively, matching the
+  XDVDFS tree;
+- sizes come from the packed file length (symlinks resolve to their target);
+- `--validate-checksums` computes SHA-256 directly from the host files;
+- directory reparse points (symlinks/junctions) are skipped like create mode;
+  file links follow their target by default, matching `--symlink-mode follow`.
+
+The library overload
+`ValidateConversion(sourcePath, outputPath, XisoValidationOptions)` exposes the
+same walking policies used by create (`ExcludePatterns`, `RemoveSystemUpdate`,
+`SymlinkMode`) and remap packing (`RemapRules`). Inline `-c` validation passes the
+command's excludes/`-s`/symlink mode automatically; inline `build-image` validation
+derives the expected tree from the map rules so renamed, filtered or reorganized
+trees compare cleanly.
 
 ## What is compared
 
@@ -68,11 +103,13 @@ used elsewhere they are rejected (exit 1). A mismatch exits 2.
    directories.
 3. **File sizes** — byte-accurate.
 4. **Checksums** — SHA-256 per file, only when `--validate-checksums` is given.
-   A `.zar` side hashes its name-tree entries directly (no extraction). While
-   `Logger.MediaEnable` is enabled (the default), an output `.xbe` that differs
-   from the source only by the deterministic media-enable patch is accepted;
-   disable media-enable patching (`-m` or `Logger.MediaEnable = false`) for
-   strict byte-identical comparison.
+   Each side is hashed directly in its native form where possible (host files,
+   `.zar` name-tree entries, STFS entries, container-decompressed image data).
+   While `Logger.MediaEnable` is enabled (the default, matching `extract-xiso`),
+   an output `.xbe` that differs from the source only by the deterministic
+   media-enable patch is accepted; disable media-enable patching (`-m` or
+   `Logger.MediaEnable = false`) on both creation and validation for strict
+   byte-identical comparison.
 
 Reported issue types: `MissingInOutput`, `ExtraInOutput`, `SizeMismatch`,
 `ChecksumMismatch`.
@@ -120,8 +157,8 @@ Each issue entry carries `type`, `path`, `sourceSize`, `outputSize`, `sourceHash
 | Code | Meaning |
 |---|---|
 | `0` | Validation passed. |
-| `2` | Validation failed (`validate` command, or `-r --validate` on mismatch — with or without `--validate-strict`). |
-| `1` | Error while reading/validating (invalid ISO, I/O error) or validation flags used without `-r`/`validate`. |
+| `2` | Validation failed (`validate` command, inline `--validate*` on a conversion, or a batch whose failures are validation mismatches). |
+| `1` | Error while reading/validating (invalid ISO, I/O error) or validation flags used with a mode that does not produce a validatable tree. |
 
 ## Examples
 
@@ -129,11 +166,21 @@ Each issue entry carries `type`, `path`, `sourceSize`, `outputSize`, `sourceHash
 # Compare a Redump source with a rebuilt XISO, including checksums
 XISOSharp validate --validate-checksums game.redump.iso rebuilt.xiso
 
+# Compare a packed directory with the resulting XISO
+XISOSharp validate --validate-checksums ./game_files game.iso
+
 # Verify an ISO → ZAR conversion (or ZAR → ISO) without extracting
 XISOSharp validate --validate-checksums game.zar game.iso
 
-# Rewrite and validate with a JSON report; fail the build on mismatch
-XISOSharp -r --validate --validate-strict --validate-report report.json game.iso
+# Validate during conversion (fail with exit 2 on any mismatch)
+XISOSharp -c --validate-checksums ./game_files game.iso
+XISOSharp build-image --validate-checksums -m "bin:/" -m "assets/**:/assets/{1}" ./src out.iso
+XISOSharp convert --validate-checksums game.zar game.iso
+XISOSharp compress --validate-checksums --ciso-split 0 game.iso
+XISOSharp -r --validate --validate-report report.json game.iso
+
+# Validate --trim / --zar outputs inline
+XISOSharp --trim --validate-checksums game.redump.iso
 ```
 
 See also: [CLI Reference](cli.md) · [Redump & Disc Layouts](redump-workflows.md) ·

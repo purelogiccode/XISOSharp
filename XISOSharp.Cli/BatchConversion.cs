@@ -434,6 +434,7 @@ internal static class BatchConversion
     /// <param name="targetsFor">Maps a source and its primary output to every file it writes (split parts included).</param>
     /// <param name="worker">Performs one conversion; returns 0 on success.</param>
     /// <param name="guard">Optional input/output guard returning an error line to refuse the plan.</param>
+    /// <param name="validate">Optional post-conversion validation returning 0 on pass, 2 on mismatch, or 1 on error.</param>
     internal static int Run(
         string verb,
         BatchOptions options,
@@ -441,7 +442,8 @@ internal static class BatchConversion
         Func<string, string> outputFor,
         Func<string, string, IReadOnlyList<string>> targetsFor,
         Func<string, string, int> worker,
-        Func<string, string, string?>? guard = null)
+        Func<string, string, string?>? guard = null,
+        Func<string, string, int>? validate = null)
     {
         if (options.DeleteSource && (options.AssumeNo || !options.AssumeYes))
         {
@@ -517,6 +519,7 @@ internal static class BatchConversion
         int converted = 0;
         int skipped = 0;
         int failed = 0;
+        int failedValidation = 0;
         int deleted = 0;
         List<BatchItem> ready = new(plan.Count);
 
@@ -583,13 +586,19 @@ internal static class BatchConversion
                     new ParallelOptions { MaxDegreeOfParallelism = options.Jobs, CancellationToken = cancellation.Token },
                     item =>
                     {
-                        if (Execute(item) == 0)
+                        int itemRc = Execute(item);
+                        if (itemRc == 0)
                         {
                             Interlocked.Increment(ref parallelConverted);
                         }
                         else
                         {
                             Interlocked.Increment(ref parallelFailed);
+                            if (itemRc == 2)
+                            {
+                                Interlocked.Increment(ref failedValidation);
+                            }
+
                             if (!options.ContinueOnError)
                                 // Parallel.ForEach returns only after every iteration
                                 // finishes, so the CTS is still alive here.
@@ -610,13 +619,19 @@ internal static class BatchConversion
         {
             foreach (BatchItem item in ready)
             {
-                if (Execute(item) == 0)
+                int itemRc = Execute(item);
+                if (itemRc == 0)
                 {
                     converted++;
                 }
                 else
                 {
                     failed++;
+                    if (itemRc == 2)
+                    {
+                        failedValidation++;
+                    }
+
                     if (!options.ContinueOnError)
                         break;
                 }
@@ -627,7 +642,7 @@ internal static class BatchConversion
         if (options.DeleteSource)
             summary += $", {deleted} deleted";
         Logger.Log(summary + "\n");
-        return failed == 0 ? 0 : 1;
+        return failed == 0 ? 0 : failedValidation == failed ? 2 : 1;
 
         int Execute(BatchItem item)
         {
@@ -643,6 +658,18 @@ internal static class BatchConversion
                     Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} [FAIL] exit code {rc}\n");
                     DeleteFailedOutputs(item);
                     return 1;
+                }
+
+                if (validate != null)
+                {
+                    int validationRc = validate(item.Source, item.Output);
+                    if (validationRc != 0)
+                    {
+                        Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} -> " +
+                                      $"{Path.GetFileName(item.Output)} [FAIL] validation failed\n");
+                        DeleteFailedOutputs(item);
+                        return validationRc == 2 ? 2 : 1;
+                    }
                 }
 
                 if (options.DeleteSource && !TryDeleteSource(item.Source, out string? deleteError))

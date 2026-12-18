@@ -166,7 +166,7 @@ printed and the tool exits 1.
 | `--repair <file>` | Fix audit issues in place (`.old` backup; `--dry-run` previews; `--no-backup` skips) |
 | `--salvage <file>` | Rebuild reachable entries from a corrupt image (`--repair-out` overrides output) |
 | `-r` | Rewrite as optimized ISO (byte-identical to `extract-xiso -r`) |
-| `validate <src> <out>` | Validate conversion between two images (+ `--validate*` flags; mismatch exits 2). Both sides accept ISO, CISO/CCI (single or split), split ISO sets and `.zar` |
+| `validate <src> <out>` | Validate conversion between two trees (+ `--validate*` flags; mismatch exits 2). Both sides accept ISO, CISO/CCI (single or split), split ISO sets, GOD, STFS packages, `.zar` and host directories |
 | `checksum [images...]` / `--checksum` | SHA3-256 deterministic image checksum (`--silent` → hex only); ISO/ZAR/STFS tree hashes compare equal |
 | `verify-dat <dat> <image>...` | Redump-style XML DAT verification (size + MD5/SHA-1/CRC32); reports verified/ambiguous/not-in-DAT/missing entries, `--json` |
 | `file-hashes <image>` | Generate a per-file sidecar for ISO/split/CISO/CCI/GOD/STFS/ZAR (`--algorithm sha1\|sha256\|md5`, `-o <file>`, `--json`) |
@@ -217,7 +217,7 @@ printed and the tool exits 1.
 | `--no-backup` | Skip the `<iso>.old` backup (copy-in/repair only) |
 | `--dry-run` | Preview `--repair` fixes without changing anything (repair only) |
 | `--repair-out <path>` | Salvage output override (salvage only) |
-| `--validate` / `--validate-checksums` / `--validate-strict` / `--validate-report <file>` | Post-rewrite/conversion validation (require `-r` or `validate`) |
+| `--validate` / `--validate-checksums` / `--validate-strict` / `--validate-report <file>` | Inline conversion validation (works with `validate`, `-r`, `-c`/`--pack`, `convert`, `build-image`, `compress`, `decompress`, `rebuild`, and `--wipe`/`--trim`/`--zar`); mismatch exits 2 |
 | `--ciso-level 0..9` / `--ciso-version 1\|2\|auto` / `--ciso-split <bytes>` | CISO codec options (compress only) |
 | `--format cso\|cci` / `--cci-level 0..12` / `--cci-split <bytes>` | CCI output and codec options (compress only): `0` stores raw, `1..9` use fast LZ4, `10..12` use managed LZ4-HC. |
 | `--jobs <n>` / `--policy <skip\|overwrite\|auto-rename>` | Parallel + overwrite handling for `--zar`; batch verbs accept `--jobs 1..64`; single-file CISO/CCI `compress` accepts `--jobs 1..64` for sector compression (byte-identical output); extract (`-x`) and `--unpack` accept `--jobs 1..64` to copy independent files in parallel (byte-identical, ordered `FileAdded` progress); multi-image `checksum`, `hash`, `-V`, `-l`, `-t` and `-r` process images in parallel with identical output |
@@ -233,7 +233,7 @@ printed and the tool exits 1.
 |---|---|
 | `0` | Success; `-h`; `-v`; `validate` passed; audit passed; empty image (`ErrIsoNoFiles` is success) |
 | `1` | Any error: usage, flag values, mode conflicts, open failures, invalid ISO |
-| `2` | Validation mismatch (`validate` command or `-r --validate`) |
+| `2` | Validation mismatch (`validate` command or an inline `--validate*` conversion) |
 
 ## Examples
 

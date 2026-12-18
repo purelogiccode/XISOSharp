@@ -69,6 +69,7 @@ C:XISOSharp.Models.XexTitleInfo(System.String,System.String,System.String,System
 C:XISOSharp.Models.XisoDiscLayout(System.String,XISOSharp.XisoImageFormat,System.Boolean,System.Int64,System.Int64,XISOSharp.Models.VolumeInfo,System.String,System.String,System.Nullable<System.Int32>,System.Boolean,System.String,System.Nullable<System.Int32>,System.String,System.String,XISOSharp.Models.DiscPartition,XISOSharp.Models.DiscPartition,XISOSharp.Models.DiscPartition,XISOSharp.Models.DiscPhysicalFormatInfo,System.String,System.Collections.Generic.IReadOnlyList<XISOSharp.Models.DiscSecuritySectorRange>,System.Collections.Generic.IReadOnlyList<System.String>)
 C:XISOSharp.Models.XisoExplorerOptions()
 C:XISOSharp.Models.XisoLayoutEntry(System.String,System.UInt32,System.Nullable<System.UInt32>,System.Nullable<System.UInt32>,System.Nullable<System.Boolean>)
+C:XISOSharp.Models.XisoValidationOptions()
 C:XISOSharp.Models.ZarEntry(System.String,System.Boolean,System.UInt64)
 C:XISOSharp.ProgressCallback(System.Object,System.IntPtr)
 C:XISOSharp.SectorAllocator(System.UInt32,System.Nullable<System.Int64>)
@@ -590,6 +591,11 @@ M:XISOSharp.Models.XisoLayoutSpec.Load(System.String)->XISOSharp.Models.XisoLayo
 M:XISOSharp.Models.XisoLayoutSpec.Parse(System.String)->XISOSharp.Models.XisoLayoutSpec
 M:XISOSharp.Models.XisoLayoutSpec.ParseJson(System.String)->XISOSharp.Models.XisoLayoutSpec
 M:XISOSharp.Models.XisoLayoutSpec.ParseText(System.String)->XISOSharp.Models.XisoLayoutSpec
+M:XISOSharp.Models.XisoValidationOptions.<Clone>$()->XISOSharp.Models.XisoValidationOptions
+M:XISOSharp.Models.XisoValidationOptions.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.XisoValidationOptions.Equals(XISOSharp.Models.XisoValidationOptions)->System.Boolean
+M:XISOSharp.Models.XisoValidationOptions.GetHashCode()->System.Int32
+M:XISOSharp.Models.XisoValidationOptions.ToString()->System.String
 M:XISOSharp.Models.ZarEntry.<Clone>$()->XISOSharp.Models.ZarEntry
 M:XISOSharp.Models.ZarEntry.Deconstruct(out System.String,out System.Boolean,out System.UInt64)->System.Void
 M:XISOSharp.Models.ZarEntry.Equals(System.Object)->System.Boolean
@@ -846,6 +852,7 @@ M:XISOSharp.XisoSplitter.Split(System.String,System.String,System.Int64,System.T
 M:XISOSharp.XisoSplitter.SplitHalves(System.String,System.String,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>)->System.Collections.Generic.IReadOnlyList<System.String>
 M:XISOSharp.XisoValidator.LogResult(XISOSharp.Models.ValidationResult,System.String,System.String,System.Boolean)->System.Void
 M:XISOSharp.XisoValidator.ValidateConversion(System.String,System.String,System.Boolean)->XISOSharp.Models.ValidationResult
+M:XISOSharp.XisoValidator.ValidateConversion(System.String,System.String,XISOSharp.Models.XisoValidationOptions)->XISOSharp.Models.ValidationResult
 M:XISOSharp.XisoValidator.WriteReport(XISOSharp.Models.ValidationResult,System.String,System.String,System.String)->System.Void
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec)->System.Int32
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode)->System.Int32
@@ -1153,6 +1160,11 @@ P:XISOSharp.Models.XisoLayoutEntry.StartSector:System.UInt32:get;set;
 P:XISOSharp.Models.XisoLayoutSpec.Entries:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.XisoLayoutEntry>:get;
 P:XISOSharp.Models.XisoLayoutSpec.StrictPaths:System.Boolean:get;
 P:XISOSharp.Models.XisoLayoutSpec.TotalSectors:System.Nullable<System.Int64>:get;
+P:XISOSharp.Models.XisoValidationOptions.ExcludePatterns:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
+P:XISOSharp.Models.XisoValidationOptions.RemapRules:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.RemapRule>:get;set;
+P:XISOSharp.Models.XisoValidationOptions.RemoveSystemUpdate:System.Boolean:get;set;
+P:XISOSharp.Models.XisoValidationOptions.SymlinkMode:XISOSharp.Models.SymlinkMode:get;set;
+P:XISOSharp.Models.XisoValidationOptions.VerifyChecksums:System.Boolean:get;set;
 P:XISOSharp.Models.ZarEntry.IsDirectory:System.Boolean:get;set;
 P:XISOSharp.Models.ZarEntry.Path:System.String:get;set;
 P:XISOSharp.Models.ZarEntry.Size:System.UInt64:get;set;
@@ -1271,6 +1283,7 @@ T:XISOSharp.Models.XisoDiscLayout
 T:XISOSharp.Models.XisoExplorerOptions
 T:XISOSharp.Models.XisoLayoutEntry
 T:XISOSharp.Models.XisoLayoutSpec
+T:XISOSharp.Models.XisoValidationOptions
 T:XISOSharp.Models.ZarEntry
 T:XISOSharp.ProcessRunner
 T:XISOSharp.ProgressCallback

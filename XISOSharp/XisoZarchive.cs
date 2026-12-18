@@ -258,7 +258,7 @@ public static class XisoZarchive
     /// Computes the hash of a single file inside a ZArchive (<c>.zar</c>),
     /// mirroring <see cref="XisoReader.ComputeFileHash(string,string,HashAlgorithmName)"/>
     /// so an archive can be compared with the ISO it was packed from (for
-    /// example through <see cref="XisoValidator.ValidateConversion"/>).
+    /// example through <see cref="XisoValidator.ValidateConversion(string,string,bool)"/>).
     /// </summary>
     /// <param name="zarPath">Path to the <c>.zar</c> archive.</param>
     /// <param name="internalPath">Archive path (e.g. <c>"/subdir/file.xbe"</c>; case-insensitive).</param>

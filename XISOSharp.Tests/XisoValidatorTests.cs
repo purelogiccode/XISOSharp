@@ -5,7 +5,7 @@ using XISOSharp.TestDataGenerator;
 namespace XISOSharp.Tests;
 
 /// <summary>
-/// Tests for <see cref="XisoValidator.ValidateConversion"/>, verifying post-conversion
+/// Tests for <see cref="XisoValidator.ValidateConversion(string,string,bool)"/>, verifying post-conversion
 /// validation comparing source and output XISO images.
 /// </summary>
 [Collection("Sequential")]
@@ -422,7 +422,7 @@ public class XisoValidatorTests : IDisposable
             Logger.Out = saved;
         }
 
-        Assert.Contains("Checksums: MATCH", capture.ToString(), StringComparison.Ordinal);
+        Assert.Contains("Checksums: MATCH (SHA-256 verified)", capture.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

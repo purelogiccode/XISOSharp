@@ -125,8 +125,8 @@ missing optimized tag, separators in names).
 Rebuild a readable image from a corrupt one, dropping unreadable entries.
 .TP
 .B validate \fIsource\fR \fIoutput\fR
-Compare the file trees of two images. Both sides accept ISO, CISO, CCI, split
-sets, GOD and ZAR.
+Compare the file trees of two sources. Both sides accept ISO, CISO, CCI, split
+sets, GOD, STFS packages, ZAR and host directories.
 .TP
 .B rebuild \fIsource\fR [\fIvideo.iso\fR] [\fIfiller\fR|\fIseed\fR] [\fIsu...\fR] \fB\-o\fR \fIredump.iso\fR
 Rebuild a Redump-style ISO from an extracted XISO and its parts.
@@ -420,7 +420,10 @@ Machine-readable output for read-only modes.
 Checksum: print only the hash.
 .TP
 .B \-\-validate, \-\-validate-strict, \-\-validate-checksums, \-\-validate-report
-Validation flavors; \fB\-V\fR is the audit form.
+Validation flags; work with the standalone \fBvalidate\fR verb and inline on
+\fB-r\fR, \fB-c\fR/\fB\-\-pack\fR, \fBconvert\fR, \fBbuild-image\fR, \fBcompress\fR,
+\fBdecompress\fR, \fBrebuild\fR and the file-tree redump outputs
+(\fB\-\-wipe\fR, \fB\-\-trim\fR, \fB\-\-zar\fR). Mismatches exit 2.
 .TP
 .B \-\-dry-run
 With \fB\-\-repair\fR, preview fixes without changing the file.

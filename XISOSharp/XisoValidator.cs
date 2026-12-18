@@ -6,8 +6,9 @@ using XISOSharp.Models;
 namespace XISOSharp;
 
 /// <summary>
-/// Provides post-conversion validation comparing source and output XISO images.
+/// Provides post-conversion validation comparing source and output trees.
 /// Supports file count, path, size, and optional SHA-256 checksum verification.
+/// Either side may be an image/container/archive or a host directory.
 /// </summary>
 public static class XisoValidator
 {
@@ -17,8 +18,8 @@ public static class XisoValidator
     /// ZArchive (<c>.zar</c>) on either side so an ISO↔ZAR conversion can be
     /// verified without extracting first.
     /// </summary>
-    /// <param name="sourcePath">Path to the source image (ISO, CISO/CCI, split set, or <c>.zar</c>).</param>
-    /// <param name="outputPath">Path to the output image (ISO, CISO/CCI, split set, or <c>.zar</c>).</param>
+    /// <param name="sourcePath">Path to the source (ISO, CISO/CCI, split set, <c>.zar</c>, STFS, or directory).</param>
+    /// <param name="outputPath">Path to the output (ISO, CISO/CCI, split set, <c>.zar</c>, STFS, or directory).</param>
     /// <param name="verifyChecksums">If <c>true</c>, also verify SHA-256 checksums for each file.</param>
     /// <returns>A <see cref="ValidationResult"/> describing the outcome.</returns>
     /// <remarks>
@@ -28,10 +29,29 @@ public static class XisoValidator
     public static ValidationResult ValidateConversion(
         string sourcePath,
         string outputPath,
-        bool verifyChecksums = false)
+        bool verifyChecksums = false) =>
+        ValidateConversion(sourcePath, outputPath, new XisoValidationOptions { VerifyChecksums = verifyChecksums });
+
+    /// <summary>
+    /// Validates a conversion with explicit source-walking options.
+    /// </summary>
+    /// <param name="sourcePath">Path to the source (ISO, CISO/CCI, split set, <c>.zar</c>, STFS, or directory).</param>
+    /// <param name="outputPath">Path to the output (ISO, CISO/CCI, split set, <c>.zar</c>, STFS, or directory).</param>
+    /// <param name="options">Validation options (checksums, directory excludes, symlink policy, remap rules).</param>
+    /// <returns>A <see cref="ValidationResult"/> describing the outcome.</returns>
+    public static ValidationResult ValidateConversion(
+        string sourcePath,
+        string outputPath,
+        XisoValidationOptions options)
     {
-        List<FileTreeEntry> sourceTree = CollectFileTree(sourcePath);
-        List<FileTreeEntry> outputTree = CollectFileTree(outputPath);
+        ArgumentException.ThrowIfNullOrEmpty(sourcePath);
+        ArgumentException.ThrowIfNullOrEmpty(outputPath);
+        ArgumentNullException.ThrowIfNull(options);
+
+        ValidationSide sourceSide = ValidationSide.Open(sourcePath, options, isSource: true);
+        ValidationSide outputSide = ValidationSide.Open(outputPath, options, isSource: false);
+        List<FileTreeEntry> sourceTree = sourceSide.Entries;
+        List<FileTreeEntry> outputTree = outputSide.Entries;
 
         List<FileTreeEntry> sourceFiles = sourceTree.Where(static e => !e.IsDirectory).ToList();
         List<FileTreeEntry> outputFiles = outputTree.Where(static e => !e.IsDirectory).ToList();
@@ -144,13 +164,13 @@ public static class XisoValidator
                     null,
                     null));
             }
-            else if (verifyChecksums && srcEntry.Size > 0)
+            else if (options.VerifyChecksums && srcEntry.Size > 0)
             {
-                byte[]? srcHash = ComputeFileHash(sourcePath, path);
-                byte[]? outHash = ComputeFileHash(outputPath, path);
+                byte[]? srcHash = sourceSide.ComputeHash(path);
+                byte[]? outHash = outputSide.ComputeHash(path);
 
                 if (srcHash != null && outHash != null && !srcHash.AsSpan().SequenceEqual(outHash) &&
-                    !IsExpectedMediaEnablePatch(sourcePath, path, outHash))
+                    !IsExpectedMediaEnablePatch(sourceSide, path, outHash))
                 {
                     issues.Add(new ValidationIssue(
                         ValidationIssueType.ChecksumMismatch,
@@ -176,49 +196,12 @@ public static class XisoValidator
     }
 
     /// <summary>
-    /// Collects a flat list of all file and directory entries from an image
-    /// (ISO, compressed container, split set, or ZArchive).
-    /// </summary>
-    /// <param name="isoPath">Path to the image.</param>
-    /// <returns>List of <see cref="FileTreeEntry"/> for all entries in the image.</returns>
-    private static List<FileTreeEntry> CollectFileTree(string isoPath)
-    {
-        if (IsZarPath(isoPath))
-        {
-            List<FileTreeEntry> zarEntries = new();
-            foreach (ZarEntry entry in XisoZarchive.ListZar(isoPath))
-            {
-                zarEntries.Add(new FileTreeEntry(entry.Path, (long)entry.Size, entry.IsDirectory));
-            }
-
-            return zarEntries;
-        }
-
-        List<FileTreeEntry> entries = new();
-        CollectEntries(isoPath, "/", entries);
-        return entries;
-    }
-
-    /// <summary>True for a <c>.zar</c> path (an archive, not a sector image).</summary>
-    private static bool IsZarPath(string path) =>
-        path.EndsWith(".zar", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>
-    /// SHA-256 of one file in an image, dispatching to the ZArchive reader for
-    /// <c>.zar</c> sources and to <see cref="XisoReader.ComputeFileHash(string,string,HashAlgorithmName)"/>
-    /// for sector images.
-    /// </summary>
-    private static byte[]? ComputeFileHash(string imagePath, string internalPath) =>
-        IsZarPath(imagePath)
-            ? XisoZarchive.ComputeFileHash(imagePath, internalPath, HashAlgorithmName.SHA256)
-            : XisoReader.ComputeFileHash(imagePath, internalPath, HashAlgorithmName.SHA256);
-
-    /// <summary>
     /// Returns true when the output hash matches the source file after applying the
     /// deterministic <c>.xbe</c> media-enable patch that writes use while
     /// <see cref="Logger.MediaEnable"/> is enabled.
     /// </summary>
-    private static bool IsExpectedMediaEnablePatch(string sourcePath, string internalPath, byte[] outputHash)
+    private static bool IsExpectedMediaEnablePatch(
+        ValidationSide sourceSide, string internalPath, byte[] outputHash)
     {
         if (!Logger.MediaEnable ||
             !internalPath.EndsWith(".xbe", StringComparison.OrdinalIgnoreCase))
@@ -226,13 +209,13 @@ public static class XisoValidator
             return false;
         }
 
-        byte[]? expectedHash = IsZarPath(sourcePath)
-            ? XisoZarchive.ComputeFileHashWithMediaEnablePatch(sourcePath, internalPath,
-                HashAlgorithmName.SHA256)
-            : XisoReader.ComputeFileHashWithMediaEnablePatch(sourcePath, internalPath,
-                HashAlgorithmName.SHA256);
+        byte[]? expectedHash = sourceSide.ComputePatchedHash(internalPath);
         return expectedHash != null && expectedHash.AsSpan().SequenceEqual(outputHash);
     }
+
+    /// <summary>True for a <c>.zar</c> path (an archive, not a sector image).</summary>
+    private static bool IsZarPath(string path) =>
+        path.EndsWith(".zar", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Recursively collects entries from a directory within an XISO image.
@@ -272,11 +255,11 @@ public static class XisoValidator
     /// Logs the validation result to the console using the [VALIDATE] prefix.
     /// </summary>
     /// <param name="result">The validation result to display.</param>
-    /// <param name="sourcePath">Path to the source ISO (for display).</param>
-    /// <param name="outputPath">Path to the output ISO (for display).</param>
+    /// <param name="sourcePath">Path to the source (for display).</param>
+    /// <param name="outputPath">Path to the output (for display).</param>
     /// <param name="checksumsVerified">
     /// Whether SHA-256 checksums were compared (the <c>verifyChecksums</c> argument
-    /// of <see cref="ValidateConversion"/>). Without it a clean result reports
+    /// of <see cref="ValidateConversion(string,string,bool)"/>). Without it a clean result reports
     /// <c>SKIPPED</c>, not <c>MATCH</c>.
     /// </param>
     public static void LogResult(
@@ -336,7 +319,7 @@ public static class XisoValidator
         }
         else
         {
-            Logger.Log("[VALIDATE] Checksums: MATCH\n");
+            Logger.Log("[VALIDATE] Checksums: MATCH (SHA-256 verified)\n");
         }
 
         // Detailed issues
@@ -378,8 +361,8 @@ public static class XisoValidator
     /// Writes a validation report to a file in JSON format.
     /// </summary>
     /// <param name="result">The validation result.</param>
-    /// <param name="sourcePath">Path to the source ISO.</param>
-    /// <param name="outputPath">Path to the output ISO.</param>
+    /// <param name="sourcePath">Path to the source.</param>
+    /// <param name="outputPath">Path to the output.</param>
     /// <param name="reportPath">Path to write the JSON report.</param>
     public static void WriteReport(
         ValidationResult result,
@@ -415,5 +398,384 @@ public static class XisoValidator
         {
             return hash != null ? Convert.ToHexString(hash).ToLowerInvariant() : null;
         }
+    }
+
+    /// <summary>
+    /// One comparable side of a validation: an image/container/archive/STFS tree or
+    /// a host directory tree, with lazy SHA-256 hashing.
+    /// </summary>
+    private sealed class ValidationSide
+    {
+        private readonly Func<string, byte[]?> _computeHash;
+        private readonly Func<string, byte[]?> _computePatchedHash;
+
+        private ValidationSide(List<FileTreeEntry> entries,
+            Func<string, byte[]?> computeHash,
+            Func<string, byte[]?> computePatchedHash)
+        {
+            Entries = entries;
+            _computeHash = computeHash;
+            _computePatchedHash = computePatchedHash;
+        }
+
+        internal List<FileTreeEntry> Entries { get; }
+
+        internal byte[]? ComputeHash(string internalPath) => _computeHash(internalPath);
+
+        internal byte[]? ComputePatchedHash(string internalPath) => _computePatchedHash(internalPath);
+
+        internal static ValidationSide Open(string path, XisoValidationOptions options, bool isSource)
+        {
+            if (Directory.Exists(path))
+            {
+                // A GOD .data directory is a container, not a host source folder.
+                if (XisoImageSource.TryDetect(path, out XisoImageSourceInfo? info) &&
+                    info is not null && info.Format == XisoImageFormat.God)
+                {
+                    return CreateImageSide(path);
+                }
+
+                return CreateDirectorySide(path, options, isSource);
+            }
+
+            if (StfsSharp.StfsPackage.IsStfsPackage(path))
+            {
+                return CreateStfsSide(path);
+            }
+
+            if (IsZarPath(path))
+            {
+                return CreateZarSide(path);
+            }
+
+            return CreateImageSide(path);
+        }
+
+        private static ValidationSide CreateImageSide(string isoPath)
+        {
+            List<FileTreeEntry> entries = [];
+            CollectEntries(isoPath, "/", entries);
+            return new ValidationSide(
+                entries,
+                path => XisoReader.ComputeFileHash(isoPath, path, HashAlgorithmName.SHA256),
+                path => XisoReader.ComputeFileHashWithMediaEnablePatch(isoPath, path, HashAlgorithmName.SHA256));
+        }
+
+        private static ValidationSide CreateZarSide(string zarPath)
+        {
+            List<FileTreeEntry> entries = [];
+            foreach (ZarEntry entry in XisoZarchive.ListZar(zarPath))
+            {
+                entries.Add(new FileTreeEntry(entry.Path, (long)entry.Size, entry.IsDirectory));
+            }
+
+            return new ValidationSide(
+                entries,
+                path => XisoZarchive.ComputeFileHash(zarPath, path, HashAlgorithmName.SHA256),
+                path => XisoZarchive.ComputeFileHashWithMediaEnablePatch(zarPath, path, HashAlgorithmName.SHA256));
+        }
+
+        private static ValidationSide CreateStfsSide(string packagePath)
+        {
+            List<FileTreeEntry> entries = [];
+            using (StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(packagePath))
+            {
+                foreach (StfsSharp.Models.StfsEntry entry in package.Entries)
+                {
+                    string path = "/" + entry.Path.TrimStart('/');
+                    entries.Add(new FileTreeEntry(path, entry.IsDirectory ? 0 : entry.Size, entry.IsDirectory));
+                }
+            }
+
+            return new ValidationSide(
+                entries,
+                path => ComputeStfsFileHash(packagePath, path, patched: false),
+                path => ComputeStfsFileHash(packagePath, path, patched: true));
+        }
+
+        private static ValidationSide CreateDirectorySide(
+            string rootDirectory, XisoValidationOptions options, bool isSource)
+        {
+            if (isSource && options.RemapRules is not null)
+            {
+                return CreateRemappedDirectorySide(rootDirectory, options);
+            }
+
+            (List<FileTreeEntry> entries, Dictionary<string, string> hostPaths) = CollectDirectoryTree(
+                rootDirectory, options.ExcludePatterns, options.RemoveSystemUpdate, options.SymlinkMode);
+
+            return new ValidationSide(
+                entries,
+                path => hostPaths.TryGetValue(path, out string? hostPath) ? HashHostFile(hostPath) : null,
+                path => hostPaths.TryGetValue(path, out string? hostPath)
+                    ? HashHostFileWithMediaEnablePatch(hostPath)
+                    : null);
+        }
+
+        private static ValidationSide CreateRemappedDirectorySide(
+            string sourceDirectory, XisoValidationOptions options)
+        {
+            IReadOnlyList<(string HostPath, string ImagePath)> mappings =
+                RemapFilesystem.DryRunRemap(sourceDirectory, options.RemapRules!, options.SymlinkMode);
+            Dictionary<string, FileTreeEntry> entries = new(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, string> hostPaths = new(StringComparer.OrdinalIgnoreCase);
+
+            foreach ((string hostVirtual, string imagePath) in mappings)
+            {
+                string imageFullPath = NormalizeValidatorPath(imagePath);
+                if (imageFullPath.Length == 0)
+                {
+                    continue; // root itself is not an entry
+                }
+
+                string hostRelative = hostVirtual.TrimStart('/').Replace('/', Path.DirectorySeparatorChar);
+                string hostFullPath = Path.Combine(sourceDirectory, hostRelative);
+                bool isDirectory = Directory.Exists(hostFullPath);
+                bool isFile = !isDirectory && File.Exists(hostFullPath);
+                if (!isDirectory && !isFile)
+                {
+                    continue;
+                }
+
+                EnsureParentDirectories(entries, imageFullPath);
+
+                FileTreeEntry entry;
+                if (isDirectory)
+                {
+                    entry = new FileTreeEntry(imageFullPath, 0, true);
+                }
+                else
+                {
+                    long size = XisoWriter.PackedFileLength(new FileInfo(hostFullPath));
+                    entry = new FileTreeEntry(imageFullPath, size, false);
+                }
+
+                if (entries.TryGetValue(imageFullPath, out FileTreeEntry? existing))
+                {
+                    if (existing.IsDirectory && entry.IsDirectory)
+                    {
+                        continue;
+                    }
+
+                    throw new InvalidDataException(
+                        $"Remapped image path '{imageFullPath}' conflicts with another entry.");
+                }
+
+                entries[imageFullPath] = entry;
+                if (isFile)
+                {
+                    hostPaths[imageFullPath] = hostFullPath;
+                }
+            }
+
+            List<FileTreeEntry> ordered = [.. entries.Values];
+            ordered.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
+            return new ValidationSide(
+                ordered,
+                path => hostPaths.TryGetValue(path, out string? hostPath) ? HashHostFile(hostPath) : null,
+                path => hostPaths.TryGetValue(path, out string? hostPath)
+                    ? HashHostFileWithMediaEnablePatch(hostPath)
+                    : null);
+        }
+    }
+
+    private static string NormalizeValidatorPath(string path)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            return string.Empty;
+        }
+
+        string trimmed = path.Replace('\\', '/').Trim('/');
+        return trimmed.Length == 0 ? string.Empty : "/" + trimmed;
+    }
+
+    private static void EnsureParentDirectories(Dictionary<string, FileTreeEntry> entries, string imageFullPath)
+    {
+        int slash = imageFullPath.LastIndexOf('/');
+        while (slash > 0)
+        {
+            string parent = imageFullPath[..slash];
+            if (entries.TryGetValue(parent, out FileTreeEntry? existing))
+            {
+                if (!existing.IsDirectory)
+                {
+                    throw new InvalidDataException(
+                        $"Remapped image path '{parent}' is both a file and a directory.");
+                }
+            }
+            else
+            {
+                entries[parent] = new FileTreeEntry(parent, 0, true);
+            }
+
+            slash = parent.LastIndexOf('/');
+        }
+    }
+
+    private static (List<FileTreeEntry> Entries, Dictionary<string, string> HostPaths) CollectDirectoryTree(
+        string rootDirectory,
+        IReadOnlyList<string>? excludePatterns,
+        bool removeSystemUpdate,
+        SymlinkMode symlinkMode)
+    {
+        List<string>? effectivePatterns = BuildEffectiveExcludePatterns(excludePatterns, removeSystemUpdate);
+        GlobMatcher? matcher = effectivePatterns is { Count: > 0 } ? new GlobMatcher(effectivePatterns) : null;
+        Dictionary<string, FileTreeEntry> entries = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string> hostPaths = new(StringComparer.OrdinalIgnoreCase);
+        Walk(rootDirectory, string.Empty, string.Empty, matcher, symlinkMode, entries, hostPaths);
+
+        List<FileTreeEntry> ordered = [.. entries.Values];
+        ordered.Sort(static (a, b) => StringComparer.Ordinal.Compare(a.Path, b.Path));
+        return (ordered, hostPaths);
+
+        static void Walk(
+            string directoryPath,
+            string relativeDirectory,
+            string imageDirectory,
+            GlobMatcher? matcher,
+            SymlinkMode symlinkMode,
+            Dictionary<string, FileTreeEntry> entries,
+            Dictionary<string, string> hostPaths)
+        {
+            string[] children = Directory.GetFileSystemEntries(directoryPath);
+            Array.Sort(children, StringComparer.Ordinal);
+
+            foreach (string entryPath in children)
+            {
+                string name = Path.GetFileName(entryPath);
+                if (name is "." or "..")
+                {
+                    continue;
+                }
+
+                string relativePath = relativeDirectory.Length == 0 ? name : relativeDirectory + "/" + name;
+                if (matcher?.IsMatch(relativePath) == true)
+                {
+                    continue;
+                }
+
+                FileAttributes attributes = File.GetAttributes(entryPath);
+                bool isDirectory = (attributes & FileAttributes.Directory) != FileAttributes.None;
+                bool isLink = (attributes & FileAttributes.ReparsePoint) != FileAttributes.None;
+                if (isDirectory && isLink)
+                {
+                    if (symlinkMode == SymlinkMode.Reject)
+                    {
+                        throw new InvalidDataException(
+                            $"Cannot validate directory link '{relativePath}': symlink mode is reject.");
+                    }
+
+                    continue;
+                }
+
+                string imagePath = imageDirectory.Length == 0 ? "/" + name : imageDirectory + "/" + name;
+                if (isDirectory)
+                {
+                    AddDirectoryEntry(entries, imagePath);
+                    Walk(entryPath, relativePath, imagePath, matcher, symlinkMode, entries, hostPaths);
+                    continue;
+                }
+
+                if (isLink)
+                {
+                    if (symlinkMode == SymlinkMode.Reject)
+                    {
+                        throw new InvalidDataException(
+                            $"Cannot validate file link '{relativePath}': symlink mode is reject.");
+                    }
+
+                    if (symlinkMode == SymlinkMode.Skip)
+                    {
+                        continue;
+                    }
+                }
+
+                long size = XisoWriter.PackedFileLength(new FileInfo(entryPath));
+                if (!entries.TryAdd(imagePath, new FileTreeEntry(imagePath, size, false)))
+                {
+                    throw new InvalidDataException(
+                        $"Cannot validate '{imagePath}': a case-insensitive duplicate entry already exists.");
+                }
+
+                hostPaths[imagePath] = entryPath;
+            }
+        }
+
+        static void AddDirectoryEntry(Dictionary<string, FileTreeEntry> entries, string imagePath)
+        {
+            if (entries.TryGetValue(imagePath, out FileTreeEntry? existing))
+            {
+                if (!existing.IsDirectory)
+                {
+                    throw new InvalidDataException(
+                        $"Cannot validate '{imagePath}': a file and directory share a case-insensitive name.");
+                }
+
+                return;
+            }
+
+            entries[imagePath] = new FileTreeEntry(imagePath, 0, true);
+        }
+    }
+
+    private static List<string>? BuildEffectiveExcludePatterns(
+        IReadOnlyList<string>? excludePatterns, bool removeSystemUpdate)
+    {
+        if (removeSystemUpdate)
+        {
+            List<string> patterns = ["**/$SystemUpdate/**"];
+            if (excludePatterns != null)
+            {
+                patterns.AddRange(excludePatterns);
+            }
+
+            return patterns;
+        }
+
+        return excludePatterns is { Count: > 0 } ? [.. excludePatterns] : null;
+    }
+
+    private static byte[] HashHostFile(string hostPath)
+    {
+        using FileStream stream = new(hostPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+        return SHA256.HashData(stream);
+    }
+
+    private static byte[] HashHostFileWithMediaEnablePatch(string hostPath)
+    {
+        long length = XisoWriter.PackedFileLength(new FileInfo(hostPath));
+        using FileStream stream = new(hostPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+        // ReSharper disable once AccessToDisposedClosure — read runs synchronously inside ComputeHash.
+        return MediaEnableHasher.ComputeHash(HashAlgorithmName.SHA256, length,
+            (buffer, offset, count) => stream.Read(buffer, offset, count));
+    }
+
+    private static byte[]? ComputeStfsFileHash(string packagePath, string internalPath, bool patched)
+    {
+        using StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(packagePath);
+        StfsSharp.Models.StfsEntry? entry = package.Find(internalPath);
+        if (entry is null)
+        {
+            return null;
+        }
+
+        if (entry.IsDirectory)
+        {
+            throw new InvalidDataException($"Cannot hash a directory: {internalPath}");
+        }
+
+        if (!patched)
+        {
+            using SHA256 hasher = SHA256.Create();
+            package.ReadFileChunks(entry, hasher,
+                static (state, buffer, offset, count) => state.TransformBlock(buffer, offset, count, null, 0));
+            hasher.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+            return hasher.Hash ?? Array.Empty<byte>();
+        }
+
+        using MediaEnableHashStream sink = new(HashAlgorithmName.SHA256);
+        package.CopyTo(entry, sink);
+        return sink.Finish();
     }
 }

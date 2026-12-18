@@ -344,10 +344,7 @@ internal static class Program
         int isos = 0;
         int err = 0;
 
-        bool validateFlag = false;
-        bool validateChecksums = false;
-        bool validateStrict = false;
-        string? validateReport = null;
+        CliValidationFlags validation = new();
 
         int? skipSectors = null;
         int? prependSectors = null;
@@ -722,23 +719,22 @@ internal static class Program
                         validateMode = true;
                         break;
                     case "--validate":
-                        validateFlag = true;
+                        validation.Enabled = true;
                         break;
                     case "--validate-checksums":
                         // CLI-003: the flavor flags imply --validate so they
                         // can never be set without effect (GUI-002 parity).
-                        validateFlag = true;
-                        validateChecksums = true;
+                        validation.Enabled = true;
+                        validation.Checksums = true;
                         break;
                     case "--validate-strict":
-                        validateFlag = true;
-                        validateStrict = true;
+                        validation.Enabled = true;
                         break;
                     case "--validate-report":
-                        validateFlag = true;
+                        validation.Enabled = true;
                         if (i + 1 < args.Length)
                         {
-                            validateReport = args[++i];
+                            validation.ReportPath = args[++i];
                         }
                         else
                         {
@@ -1384,7 +1380,7 @@ internal static class Program
 
         if ((skipSectors.HasValue || prependSectors.HasValue) &&
             (info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || hashMode || copyOut ||
-             copyIn || auditMode || validateMode || validateFlag || sectorLayoutMode || rangesMode ||
+             copyIn || auditMode || validateMode || validation.Requested || sectorLayoutMode || rangesMode ||
              // CLI-015: --skip-sectors is also ignored by the redump batch
              // (RunRedumpBatch takes no offset) and by --checksum
              // (ComputeImageChecksum takes no offset). --filetime/--set-filetime
@@ -1565,13 +1561,19 @@ internal static class Program
             return 1;
         }
 
-        // CLI-003: --validate* is only consumed by -r (rewrite) and the
-        // validate verb. Anywhere else it was silently ignored.
-        if ((validateFlag || validateChecksums || validateStrict || validateReport != null) &&
-            !validateMode && !rewrite)
+        // CLI-003: --validate* is only consumed by commands that produce a converted
+        // image/archive: validate, -r (rewrite), -c/--pack (create), the separate
+        // conversion verbs (convert, build-image, compress, decompress, rebuild),
+        // which parse the same flags in their own parsers, and redump modes that
+        // emit a complete file tree (--wipe, --trim, --zar, or an alias including one).
+        bool redumpValidationTarget = wipeMode || trimMode || zarMode;
+        if (validation.Requested && !validateMode && !rewrite && createList.Count == 0 &&
+            !redumpValidationTarget)
         {
             Logger.LogErr(
-                "Error: --validate/--validate-checksums/--validate-strict/--validate-report require -r (rewrite) or validate mode\n");
+                "Error: --validate/--validate-checksums/--validate-strict/--validate-report require validate mode, " +
+                "-r (rewrite), -c (create), --pack, --wipe/--trim/--zar, or a conversion verb " +
+                "(convert, build-image, compress, decompress, rebuild)\n");
             return 1;
         }
 
@@ -1952,7 +1954,8 @@ internal static class Program
             }
 
             return RunRedumpBatch(isoFiles, videoMode, randomMode, seedMode, wipeMode, trimMode, petrifyMode,
-                updateMode, zarMode, outputName, assumeYes, assumeNo, jobs, zarPolicy, zarLevel, strictNames);
+                updateMode, zarMode, outputName, assumeYes, assumeNo, jobs, zarPolicy, zarLevel, strictNames,
+                validation);
         }
 
         if (createList.Count > 0)
@@ -1979,6 +1982,7 @@ internal static class Program
                     (layout.TotalSectors is { } total ? $", {total} total sector(s)" : "") + ")\n");
             }
 
+            int createExit = 0;
             foreach ((string dir, string? name) in createList)
             {
                 string? outputDir = null;
@@ -2011,7 +2015,8 @@ internal static class Program
                         return 1;
                     }
 
-                    XisoWriter.CreateXiso(dir, outputDir, null, null, out _, isoName, null,
+                    int createResult = XisoWriter.CreateXiso(dir, outputDir, null, null, out string? createdIsoPath,
+                        isoName, null,
                         cancellationToken: default,
                         prependSectors: prependSectors,
                         excludePatterns: excludePatterns.Count > 0 ? excludePatterns : null,
@@ -2020,6 +2025,30 @@ internal static class Program
                         sourceDiscLseek: 0,
                         layout: layout,
                         symlinkMode: symlinkMode);
+                    if (createResult != 0 || createdIsoPath == null)
+                    {
+                        return 1;
+                    }
+
+                    if (validation.Requested)
+                    {
+                        Logger.Log("\n");
+                        XisoValidationOptions validationOptions = new()
+                        {
+                            ExcludePatterns = excludePatterns.Count > 0 ? excludePatterns : null,
+                            RemoveSystemUpdate = Logger.RemoveSystemUpdate,
+                            SymlinkMode = symlinkMode,
+                        };
+                        int validationResult = CliValidation.Run(validation, dir, createdIsoPath, validationOptions);
+                        if (validationResult == 2)
+                        {
+                            createExit = 2;
+                        }
+                        else if (validationResult != 0)
+                        {
+                            return validationResult;
+                        }
+                    }
                 }
                 catch (UnauthorizedAccessException ex)
                 {
@@ -2038,7 +2067,7 @@ internal static class Program
                 }
             }
 
-            return 0;
+            return createExit;
         }
 
         if (info)
@@ -2866,13 +2895,14 @@ internal static class Program
 
             try
             {
-                ValidationResult result = XisoValidator.ValidateConversion(sourcePath, outputPath, validateChecksums);
-                XisoValidator.LogResult(result, sourcePath, outputPath, validateChecksums);
+                ValidationResult result =
+                    XisoValidator.ValidateConversion(sourcePath, outputPath, validation.Checksums);
+                XisoValidator.LogResult(result, sourcePath, outputPath, validation.Checksums);
 
-                if (validateReport != null)
+                if (validation.ReportPath != null)
                 {
-                    XisoValidator.WriteReport(result, sourcePath, outputPath, validateReport);
-                    Logger.Log($"[VALIDATE] Report written to {validateReport}\n");
+                    XisoValidator.WriteReport(result, sourcePath, outputPath, validation.ReportPath);
+                    Logger.Log($"[VALIDATE] Report written to {validation.ReportPath}\n");
                 }
 
                 if (jsonMode)
@@ -2882,7 +2912,7 @@ internal static class Program
                         "validate",
                         sourcePath,
                         outputPath,
-                        validateChecksums,
+                        validation.Checksums,
                         result.Passed,
                         new JsonValidationSide(sourcePath, result.SourceFileCount, result.SourceDirCount,
                             result.SourceTotalBytes),
@@ -3216,26 +3246,13 @@ internal static class Program
                             $"\n{xisoPath} successfully rewritten{(path != null ? " as " : ".")}{(path != null ? newIsoPath : "")}\n");
                     }
 
-                    if (fileErr == 0 && validateFlag && newIsoPath != null)
+                    if (fileErr == 0 && validation.Requested && newIsoPath != null)
                     {
                         Logger.Log("\n");
-                        ValidationResult valResult =
-                            XisoValidator.ValidateConversion(oldPath, newIsoPath, validateChecksums);
-                        XisoValidator.LogResult(valResult, oldPath, newIsoPath, validateChecksums);
-
-                        if (validateReport != null)
-                        {
-                            XisoValidator.WriteReport(valResult, oldPath, newIsoPath, validateReport);
-                            Logger.Log($"[VALIDATE] Report written to {validateReport}\n");
-                        }
-
                         // CLI-020: a failed validation is exit 2, matching the
                         // standalone validate verb (non-strict used to log and
                         // return 0). --validate-strict is retained for CLI parity.
-                        if (!valResult.Passed)
-                        {
-                            fileErr = 2;
-                        }
+                        fileErr = CliValidation.Run(validation, oldPath, newIsoPath);
                     }
 
                     // Only unlink the backup after a fully successful rewrite
@@ -3631,6 +3648,7 @@ internal static class Program
         string? secPath = securitySectorsPath;
         bool assumeYes = false;
         bool assumeNo = false;
+        CliValidationFlags validation = new();
         List<string> positionals = new();
         for (int i = optind; i < args.Length; i++)
         {
@@ -3656,6 +3674,14 @@ internal static class Program
                 }
 
                 secPath = args[++i];
+            }
+            else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
+            {
+                if (validationError != null)
+                {
+                    Logger.LogErr(validationError);
+                    return 1;
+                }
             }
             else if (string.Equals(a, "-q", StringComparison.Ordinal))
             {
@@ -3772,7 +3798,13 @@ internal static class Program
             }
 
             Logger.Log($"Rebuilt {outRedump} ({new FileInfo(outRedump).Length} bytes)\n");
-            return 0;
+            if (!validation.Requested)
+            {
+                return 0;
+            }
+
+            Logger.Log("\n");
+            return CliValidation.Run(validation, xisoPath, outRedump);
         }
         catch (Exception ex)
         {
@@ -3791,6 +3823,7 @@ internal static class Program
         ulong? fileTime = null;
         string? layoutFile = null;
         SymlinkMode symlinkMode = SymlinkMode.Follow;
+        CliValidationFlags validation = new();
         List<string> positionals = new();
 
         for (int i = optind; i < args.Length; i++)
@@ -3875,6 +3908,14 @@ internal static class Program
                 }
 
                 layoutFile = args[++i];
+            }
+            else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
+            {
+                if (validationError != null)
+                {
+                    Logger.LogErr(validationError);
+                    return 1;
+                }
             }
             else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
@@ -4047,6 +4088,13 @@ internal static class Program
 
         if (dryRun)
         {
+            if (validation.Requested)
+            {
+                Logger.LogErr("Error: --validate/--validate-checksums/--validate-strict/--validate-report " +
+                              "cannot be combined with --dry-run\n");
+                return 1;
+            }
+
             try
             {
                 IReadOnlyList<(string HostPath, string ImagePath)> list =
@@ -4104,8 +4152,20 @@ internal static class Program
                 }
             }
 
-            return RemapFilesystem.BuildImage(sourceDir, outputIso, rules, progress: null,
+            int buildResult = RemapFilesystem.BuildImage(sourceDir, outputIso, rules, progress: null,
                 ct: default, fileTime: fileTime, layout: layout, symlinkMode: symlinkMode);
+            if (buildResult != 0 || !validation.Requested)
+            {
+                return buildResult;
+            }
+
+            Logger.Log("\n");
+            XisoValidationOptions validationOptions = new()
+            {
+                RemapRules = rules,
+                SymlinkMode = symlinkMode,
+            };
+            return CliValidation.Run(validation, sourceDir, outputIso, validationOptions);
         }
     }
 
@@ -4230,6 +4290,7 @@ internal static class Program
         bool cisoVersionSpecified = false;
         bool cisoSplitSpecified = false;
         bool cciSplitSpecified = false;
+        CliValidationFlags validation = new();
         BatchOptions batch = new();
         List<string> positionals = new();
 
@@ -4371,6 +4432,14 @@ internal static class Program
                 cciSplitBytes = sb == 0 ? null : sb;
                 i++;
             }
+            else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
+            {
+                if (validationError != null)
+                {
+                    Logger.LogErr(validationError);
+                    return 1;
+                }
+            }
             else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
             {
@@ -4467,9 +4536,15 @@ internal static class Program
                 return 1;
             }
 
+            if (validation.ReportPath != null)
+            {
+                Logger.LogErr("Error: --validate-report cannot be combined with --batch\n");
+                return 1;
+            }
+
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunCompressBatch(batch, cci, level, cisoSplitBytes, cciSplitBytes, version);
+            return RunCompressBatch(batch, cci, level, cisoSplitBytes, cciSplitBytes, version, validation);
         }
 
         if (positionals.Count < 1 || positionals.Count > 2)
@@ -4565,13 +4640,17 @@ internal static class Program
         try
         {
             Logger.Log(Constants.Banner);
-            if (cci)
+            int compressRc = cci
+                ? XisoCci.CompressToCci(source, outPath, level, cciSplitBytes ?? 0,
+                    overwrite: true, jobs: jobs)
+                : CisoWriter.CompressToCso(source, outPath, level, cisoSplitBytes, version, jobs);
+            if (compressRc != 0 || !validation.Requested)
             {
-                return XisoCci.CompressToCci(source, outPath, level, cciSplitBytes ?? 0,
-                    overwrite: true, jobs: jobs);
+                return compressRc;
             }
 
-            return CisoWriter.CompressToCso(source, outPath, level, cisoSplitBytes, version, jobs);
+            Logger.Log("\n");
+            return CliValidation.Run(validation, source, probePath);
         }
         catch (Exception ex)
         {
@@ -4661,7 +4740,8 @@ internal static class Program
         int level,
         long? cisoSplitBytes,
         long? cciSplitBytes,
-        byte version)
+        byte version,
+        CliValidationFlags validation)
     {
         string format = cci ? "cci" : "cso";
         bool split = cci ? cciSplitBytes.HasValue : cisoSplitBytes.HasValue;
@@ -4725,7 +4805,11 @@ internal static class Program
                 }
 
                 return null;
-            });
+            },
+            validation.Requested
+                ? (source, output) => CliValidation.Run(validation, source,
+                    split ? SplitPartPath(output, cci ? ".cci" : ".cso", 1) : output)
+                : null);
     }
 
     private static IReadOnlyList<string> ContainerSplitTargets(string output, string extension, long? splitBytes)
@@ -4800,6 +4884,7 @@ internal static class Program
         string? output = null;
         bool assumeYes = false;
         bool assumeNo = false;
+        CliValidationFlags validation = new();
         BatchOptions batch = new();
         List<string> positionals = new();
 
@@ -4824,6 +4909,14 @@ internal static class Program
                 }
 
                 output = args[++i];
+            }
+            else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
+            {
+                if (validationError != null)
+                {
+                    Logger.LogErr(validationError);
+                    return 1;
+                }
             }
             else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
@@ -4888,9 +4981,15 @@ internal static class Program
                 return 1;
             }
 
+            if (validation.ReportPath != null)
+            {
+                Logger.LogErr("Error: --validate-report cannot be combined with --batch\n");
+                return 1;
+            }
+
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunDecompressBatch(batch);
+            return RunDecompressBatch(batch, validation);
         }
 
         if (positionals.Count < 1 || positionals.Count > 2)
@@ -4958,7 +5057,13 @@ internal static class Program
                 : isCci
                     ? XisoCci.DecompressToIso(source, outIso, overwrite: true)
                     : CisoReader.DecompressToIso(source, outIso);
-            return rc;
+            if (rc != 0 || !validation.Requested)
+            {
+                return rc;
+            }
+
+            Logger.Log("\n");
+            return CliValidation.Run(validation, source, probeIso);
         }
         catch (Exception ex)
         {
@@ -5077,7 +5182,7 @@ internal static class Program
     /// Phase 5: <c>decompress --batch</c>. Converts every CISO/CCI (single or
     /// split first part) in the batch directory back to a plain ISO.
     /// </summary>
-    private static int RunDecompressBatch(BatchOptions batch)
+    private static int RunDecompressBatch(BatchOptions batch, CliValidationFlags validation)
     {
         List<string> sources;
         try
@@ -5116,7 +5221,10 @@ internal static class Program
                     ? XisoCci.DecompressToIso(source, output, overwrite: true)
                     : CisoReader.DecompressToIso(source, output);
             },
-            CliOutputGuard.CheckImageOutput);
+            CliOutputGuard.CheckImageOutput,
+            validation.Requested
+                ? (source, output) => CliValidation.Run(validation, source, output)
+                : null);
     }
 
     private static bool IsZarPath(string path) =>
@@ -6962,6 +7070,7 @@ internal static class Program
         bool assumeNo = false;
         string? format = null;
         int zarLevel = 6;
+        CliValidationFlags validation = new();
         BatchOptions batch = new();
         List<string> positionals = new();
 
@@ -7022,6 +7131,14 @@ internal static class Program
 
                 i++;
             }
+            else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
+            {
+                if (validationError != null)
+                {
+                    Logger.LogErr(validationError);
+                    return 1;
+                }
+            }
             else if (string.Equals(a, "-q", StringComparison.Ordinal))
             {
                 Logger.Quiet = true;
@@ -7069,9 +7186,15 @@ internal static class Program
                 return 1;
             }
 
+            if (validation.ReportPath != null)
+            {
+                Logger.LogErr("Error: --validate-report cannot be combined with --batch\n");
+                return 1;
+            }
+
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunConvertBatch(batch, format ?? "zar", zarLevel);
+            return RunConvertBatch(batch, format ?? "zar", zarLevel, validation);
         }
 
         if (format != null)
@@ -7100,6 +7223,16 @@ internal static class Program
 
         if (!OverwritePrompt.ConfirmOverwrite(output, assumeYes, assumeNo)) return 1;
 
+        int Finish(int conversionRc, string sourcePath, string outputPath)
+        {
+            if (conversionRc != 0)
+            {
+                return 1;
+            }
+
+            return validation.Requested ? CliValidation.Run(validation, sourcePath, outputPath) : 0;
+        }
+
         try
         {
             if (sourceStfs)
@@ -7107,7 +7240,9 @@ internal static class Program
                 int rewrite = XisoReader.Rewrite(source,
                     Path.GetDirectoryName(Path.GetFullPath(output)), out string? outIso,
                     outputName: Path.GetFileName(output));
-                return rewrite == 0 && File.Exists(outIso ?? output) ? 0 : 1;
+                string actualOutput = outIso ?? output;
+                if (rewrite != 0 || !File.Exists(actualOutput)) return 1;
+                return Finish(rewrite, source, actualOutput);
             }
 
             bool sourceGod = XisoImageSource.TryDetect(source, out XisoImageSourceInfo? godInfo) &&
@@ -7126,19 +7261,24 @@ internal static class Program
 
                 string outputExtension = Path.GetExtension(output);
                 if (outputExtension.Equals(".iso", StringComparison.OrdinalIgnoreCase))
-                    return DecompressGodToIso(source, output);
+                {
+                    return Finish(DecompressGodToIso(source, output), source, output);
+                }
 
                 if (outputExtension.Equals(".cci", StringComparison.OrdinalIgnoreCase))
                 {
                     // The explicit output path is the artifact: do not turn it
                     // into a .1.cci set just because the default split point is
                     // set.
-                    return XisoCci.CompressToCci(
-                        source, output, splitBytes: 0, overwrite: true) == 0 ? 0 : 1;
+                    int rc = XisoCci.CompressToCci(
+                        source, output, splitBytes: 0, overwrite: true);
+                    return Finish(rc, source, output);
                 }
 
                 if (outputExtension.Equals(".cso", StringComparison.OrdinalIgnoreCase))
-                    return CisoWriter.CompressToCso(source, output) == 0 ? 0 : 1;
+                {
+                    return Finish(CisoWriter.CompressToCso(source, output), source, output);
+                }
 
                 Logger.LogErr(
                     "Error: a GOD container can be converted to .iso, .cci or .cso; " +
@@ -7150,7 +7290,7 @@ internal static class Program
             bool outputZar = IsZarPath(output);
             if (sourceZar && !outputZar)
             {
-                return XisoZarchive.ConvertZarToIso(source, output, overwrite: true) == 0 ? 0 : 1;
+                return Finish(XisoZarchive.ConvertZarToIso(source, output, overwrite: true), source, output);
             }
 
             if (!sourceZar && outputZar)
@@ -7161,8 +7301,9 @@ internal static class Program
                     return 1;
                 }
 
-                return XisoZarchive.CreateZar(source, output,
-                    compressor: CreateZarCompressor(zarLevel)) ? 0 : 1;
+                bool created = XisoZarchive.CreateZar(source, output,
+                    compressor: CreateZarCompressor(zarLevel));
+                return Finish(created ? 0 : 1, source, output);
             }
 
             Logger.LogErr(
@@ -7181,7 +7322,8 @@ internal static class Program
     /// default) packs every plain ISO into a ZArchive; <c>iso</c> expands every
     /// ZArchive back to a plain ISO.
     /// </summary>
-    private static int RunConvertBatch(BatchOptions batch, string format, int zarLevel = 6)
+    private static int RunConvertBatch(BatchOptions batch, string format, int zarLevel,
+        CliValidationFlags validation)
     {
         bool toZar = string.Equals(format, "zar", StringComparison.OrdinalIgnoreCase);
 
@@ -7215,7 +7357,10 @@ internal static class Program
                 ? (XisoZarchive.CreateZar(source, output,
                     compressor: CreateZarCompressor(zarLevel)) ? 0 : 1)
                 : XisoZarchive.ConvertZarToIso(source, output, overwrite: true),
-            CliOutputGuard.CheckImageOutput);
+            CliOutputGuard.CheckImageOutput,
+            validation.Requested
+                ? (source, output) => CliValidation.Run(validation, source, output)
+                : null);
     }
 
     private static int RunSplitMode(string[] args, int optind)
@@ -7746,8 +7891,9 @@ internal static class Program
     private static int RunRedumpBatch(List<string> isoFiles, bool video, bool random, bool seed, bool wipe, bool trim,
         bool petrify, bool update, bool zar, string? outputName,
         bool assumeYes, bool assumeNo, int jobs = 1, ZarCollisionPolicy? policy = null, int zarLevel = 6,
-        bool strictNames = false)
+        bool strictNames = false, CliValidationFlags? validation = null)
     {
+        validation ??= new CliValidationFlags();
         // Single-output guard
         bool singleModeCount = new[] { video, random, seed, wipe, trim, petrify, update, zar }.Count(b => b) == 1;
         // CLI-014: -o with several redump modes used to skip the single-input
@@ -7811,10 +7957,17 @@ internal static class Program
             int failures = 0;
             Parallel.ForEach(isoFiles, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, jobs) }, iso =>
             {
-                if (DeriveAndPackZar(iso, policy.Value) != 0)
-                    Interlocked.Exchange(ref failures, 1);
+                int packRc = DeriveAndPackZar(iso, policy.Value);
+                if (packRc == 2)
+                {
+                    Interlocked.Exchange(ref failures, 2);
+                }
+                else if (packRc != 0)
+                {
+                    Interlocked.CompareExchange(ref failures, 1, 0);
+                }
             });
-            return failures != 0 ? 1 : exit;
+            return failures != 0 ? (exit == 0 ? failures : exit) : exit;
         }
 
         foreach (string iso in isoFiles)
@@ -8058,6 +8211,8 @@ internal static class Program
                 else if (wipeConfirmed)
                 {
                     Logger.Log($"Wiped XISO written to {outWiped}\n");
+                    int validationRc = ValidateRedumpOutput(iso, outWiped);
+                    if (validationRc != 0 && exit == 0) exit = validationRc;
                 }
 
                 // If trim also requested and wiping produced a file, trim that file instead of doing separate
@@ -8103,6 +8258,8 @@ internal static class Program
                             }
 
                             Logger.Log($"Wiped+trimmed XISO written to {outTrimWiped}\n");
+                            int validationRc = ValidateRedumpOutput(iso, outTrimWiped);
+                            if (validationRc != 0 && exit == 0) exit = validationRc;
                         }
                     }
                     else
@@ -8124,6 +8281,8 @@ internal static class Program
                         else if (trimConfirmed)
                         {
                             Logger.Log($"Wiped+trimmed XISO written to {outPath2}\n");
+                            int validationRc = ValidateRedumpOutput(iso, outPath2);
+                            if (validationRc != 0 && exit == 0) exit = validationRc;
                         }
                     }
                 }
@@ -8144,6 +8303,8 @@ internal static class Program
                     else if (trimConfirmed)
                     {
                         Logger.Log($"Trimmed XISO written to {outTrim}\n");
+                        int validationRc = ValidateRedumpOutput(iso, outTrim);
+                        if (validationRc != 0 && exit == 0) exit = validationRc;
                     }
                 }
             }
@@ -8198,16 +8359,30 @@ internal static class Program
                     else
                     {
                         Logger.Log($"ZAR written to {outZar}\n");
+                        int validationRc = ValidateRedumpOutput(iso, outZar);
+                        if (validationRc != 0 && exit == 0) exit = validationRc;
                     }
                 }
-                else if (PackZarResolved(iso, outZar, isRedump ? isoOffset : 0, policy.Value, parallel: false) != 0)
+                else
                 {
-                    exit = 1;
+                    int packRc = PackZarResolved(iso, outZar, isRedump ? isoOffset : 0, policy.Value, parallel: false);
+                    if (packRc != 0 && exit == 0) exit = packRc;
                 }
             }
         }
 
         return exit;
+
+        int ValidateRedumpOutput(string sourceIso, string outputPath)
+        {
+            if (!validation.Requested)
+            {
+                return 0;
+            }
+
+            Logger.Log("\n");
+            return CliValidation.Run(validation, sourceIso, outputPath);
+        }
 
         // Non-interactive --zar for one ISO: resolve the output under the
         // collision policy, then pack. Returns 0 on success or skip, 1 on
@@ -8331,6 +8506,27 @@ internal static class Program
             else
             {
                 Logger.Log($"ZAR written to {resolved}\n");
+            }
+
+            if (validation.Requested)
+            {
+                int validationRc;
+                if (parallel)
+                {
+                    lock (LogLock)
+                    {
+                        validationRc = ValidateRedumpOutput(isoPath, resolved);
+                    }
+                }
+                else
+                {
+                    validationRc = ValidateRedumpOutput(isoPath, resolved);
+                }
+
+                if (validationRc != 0)
+                {
+                    return validationRc;
+                }
             }
 
             return 0;
@@ -8870,7 +9066,11 @@ internal static class Program
                                                      --pack <input> [name]  Pack a directory into an ISO (name defaults
                                                                            to the directory name; may include a path),
                                                                            or repack an existing ISO in place (rewrite).
-                                                     validate <src> <out> Validate conversion by comparing source and output ISOs.
+                                                     validate <src> <out> Validate conversion by comparing source and output trees
+                                                                           (files, directories, sizes, optional SHA-256).
+                                                                           Both sides accept ISO, CISO/CCI (single or split),
+                                                                           split ISO sets, GOD, STFS packages, .zar and
+                                                                           host directories.
                                                      -x                  Extract xiso(s) (the default mode if none is given).
                                                      --unpack <file> [dest]  Unpack the whole image to <dest>, or to a
                                                                            directory named after the ISO when omitted.
@@ -8923,7 +9123,7 @@ internal static class Program
 
                                                       CISO / CCI / Compression modes:
 
-                                                      compress <sourceDir|image> [output] [--format cso|cci]
+                                                      compress|cso|cci [--validate*] <sourceDir|image> [output] [--format cso|cci]
                                                                [--ciso-level 0..9] [--ciso-version 1|2|auto] [--ciso-split bytes]
                                                                [--cci-level 0..12] [--cci-split bytes] [--batch <dir>]
                                                                [--jobs <n>]
@@ -8945,7 +9145,7 @@ internal static class Program
                                                                             CCI output is split at 0xffbf6000 into .1.cci/.2.cci …
                                                                             parts; --cci-split 0 writes a single .cci.
                                                                             Aliases: cso (CISO), cci (CCI).
-                                                      decompress <cso|cci|god> [output.iso] [--batch <dir>]    Decompress CISO/CSO, CCI or a GOD/SVOD
+                                                      decompress [--validate*] <cso|cci|god> [output.iso] [--batch <dir>]    Decompress CISO/CSO, CCI or a GOD/SVOD
                                                                             container to ISO (DEFLATE v1, LZ4 v2 and CCI LZ4;
                                                                             single files and split parts). GOD output is named
                                                                             after the header title when available.
@@ -8964,7 +9164,7 @@ internal static class Program
                                                        split <image> [images...] [--size <bytes|half>] [--output <base>] [--batch <dir>]  Split ISO into sector-aligned
                                                                              .1.iso/.2.iso… parts (default 0xFF000000 = 4 GiB − 16 MiB FATX cap; 'half' splits in two).
                                                        join <first.1.iso> [...] [--output <file>]  Reassemble split parts (output validated as XISO).
-                                                       convert <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso>  Convert ZArchive to ISO (extract + repack),
+                                                       convert [--validate*] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso>  Convert ZArchive to ISO (extract + repack),
                                                                              ISO to ZArchive, a GOD container to ISO/CCI/CISO, or an
                                                                              STFS package to ISO. Existing outputs follow -y/-n.
                                                                              --batch <dir> --format iso|zar converts a whole
@@ -9095,9 +9295,10 @@ internal static class Program
                                                                         {"schemaVersion":1,"command":"list","images":[...]};
                                                                         checksum output is a "checksums" array.
 
-                                                    Validation options (with -r or validate command):
+                                                    Validation options (validate, -c/--pack, -r, convert, build-image,
+                                                    compress, decompress, rebuild, --wipe, --trim, --zar):
 
-                                                    --validate          Enable post-conversion validation after rewrite.
+                                                    --validate          Run post-conversion validation after the conversion.
                                                     --validate-checksums  Also verify SHA-256 checksums (slower).
                                                     --validate-strict   Retained for parity: mismatches exit 2 with
                                                                         or without it. Implies --validate.

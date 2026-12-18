@@ -265,9 +265,15 @@ already-masked `ExplorerNode.Attributes` / `EntryInfo.Attributes`.
 
 | Method | Description |
 |---|---|
-| `ValidationResult ValidateConversion(string sourcePath, string outputPath, bool verifyChecksums = false)` | Compare two images' file trees (counts, paths, sizes, optional SHA-256). Either side may be ISO, CISO/CCI (single or split), a split plain-ISO set, or a `.zar` archive. When `Logger.MediaEnable` is enabled, the expected `.xbe` media-enable patch is accepted during checksum comparison |
-| `void LogResult(ValidationResult result, string sourcePath, string outputPath)` | Print the `[VALIDATE]` summary |
+| `ValidationResult ValidateConversion(string sourcePath, string outputPath, bool verifyChecksums = false)` | Compare two trees' file counts, paths, sizes, and optional SHA-256. Either side may be ISO, CISO/CCI (single or split), a split plain-ISO set, GOD, STFS package, `.zar` archive, or a host directory. When `Logger.MediaEnable` is enabled, the expected `.xbe` media-enable patch is accepted during checksum comparison |
+| `ValidationResult ValidateConversion(string sourcePath, string outputPath, XisoValidationOptions options)` | Same with explicit `VerifyChecksums`, directory `ExcludePatterns`/`RemoveSystemUpdate`/`SymlinkMode`, and `RemapRules` (build-image mapping) |
+| `void LogResult(ValidationResult result, string sourcePath, string outputPath, bool checksumsVerified = false)` | Print the `[VALIDATE]` summary (checksum line reports `MATCH (SHA-256 verified)` or `SKIPPED`) |
 | `void WriteReport(ValidationResult result, string sourcePath, string outputPath, string reportPath)` | Write a JSON report |
+
+`XisoValidationOptions` (in `XISOSharp.Models`) carries `VerifyChecksums`,
+`ExcludePatterns`, `RemoveSystemUpdate`, `SymlinkMode` and `RemapRules` for
+directory/remapped sources. `Logger.MediaEnable` defaults to `true` (matching
+`extract-xiso`); disable it to require strict byte-identical `.xbe` hashes.
 
 ## XisoDiscInfo
 
