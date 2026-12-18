@@ -84,7 +84,7 @@ neither app depends on the XISOSharp compatibility facades removed in 1.9.0.
 |---|---|
 | [XISOSharp.Core](XISOSharp/) | Core library (`NuGet: XISOSharp`) - full read/write engine, `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15, strong-named |
 | [XISOSharp.Cli](XISOSharp.Cli/) | CLI/dotnet tool (`NuGet: XISOSharp.Cli`, command `xisosharp`; release bundle binary `XISOSharp(.exe)`) - extract-xiso-compatible flags + 35+ extra modes |
-| [XISOSharp.Tests](XISOSharp.Tests/) | xUnit suite (2360 passed / 1 opt-in skip on net11.0; 2276 / 1 on net8/9/10) - snapshot `test_fixture.iso` + corruption resilience + in-place repair + salvage rebuild + XBE/XEX parsing + XDBF/XSRC 360 title metadata + XBE logo/title/save images + disc-format identity + `MemoryBlockDevice` + `xdvdfs-cli` split-CSO interop + CCI/libCCI interop + split-ISO input + ZAR input + GOD/SVOD read-only input + XBLA/XBLIG STFS package listing/extraction + STFS-to-ISO conversion + SHA-1 hash-tree validation + StfsSharp integration + pathological TOC chains (list/tree/extract/rewrite/audit/ranges/repair/salvage/ZAR) + batch container conversion + JSON output/preallocation + explicit sector-layout packing + parallel extraction (ISO/CISO/split, resume, continue-on-error, CLI `--jobs`) + concurrent creation and extraction (independent overlapping creates, CWD-free writer and reader) + safe-extract name policy (reject/sanitize/skip) + GOD and XBLA/XBLIG header title metadata + disc/DAT/hash-sidecar/skeleton-overlay/name-rule/symlink/host-I/O suites + reference extract-xiso legacy-layout interop + unpack-resume/output-guard/`-d`-edge-case/stream-API/filesystem-destination/explorer/split-join/robustness/remap-escape/symlink coverage + process-runner/update-checker/overwrite-prompt/bug-report/internals/GUI-command/folder-picker coverage |
+| [XISOSharp.Tests](XISOSharp.Tests/) | xUnit suite (2368 passed / 1 opt-in skip on net11.0; 2284 / 1 on net8/9/10) - snapshot `test_fixture.iso` + corruption resilience + in-place repair + salvage rebuild + XBE/XEX parsing + XDBF/XSRC 360 title metadata + XBE logo/title/save images + disc-format identity + `MemoryBlockDevice` + `xdvdfs-cli` split-CSO interop + CCI/libCCI interop + split-ISO input + ZAR input + GOD/SVOD read-only input + XBLA/XBLIG STFS package listing/extraction + STFS-to-ISO conversion + SHA-1 hash-tree validation + StfsSharp integration + pathological TOC chains (list/tree/extract/rewrite/audit/ranges/repair/salvage/ZAR) + batch container conversion + JSON output/preallocation + explicit sector-layout packing + parallel extraction (ISO/CISO/split, resume, continue-on-error, CLI `--jobs`) + concurrent creation and extraction (independent overlapping creates, CWD-free writer and reader) + safe-extract name policy (reject/sanitize/skip) + GOD and XBLA/XBLIG header title metadata + disc/DAT/hash-sidecar/skeleton-overlay/name-rule/symlink/host-I/O suites + reference extract-xiso legacy-layout interop + unpack-resume/output-guard/`-d`-edge-case/stream-API/filesystem-destination/explorer/split-join/robustness/remap-escape/symlink coverage + process-runner/update-checker/overwrite-prompt/bug-report/internals/GUI-command/folder-picker coverage |
 | [XISOSharp.Benchmarks](XISOSharp.Benchmarks/) | BenchmarkDotNet (AVL, Boyer-Moore, sector math) |
 | [XISOSharpTester](XISOSharpTester/) | WPF GUI — batch regression vs `extract-xiso.exe` |
 | [XISOSharp.BattleTests](XISOSharp.BattleTests/) | CLI-vs-reference battle harness over a random sample of real ISOs (default 1 of `H:\XBOXTest`, seeded): `extract-xiso.exe` (reference build `202609111233`; `list`/`extract`/`rewrite`), `xdvdfs.exe` 0.8.3 (`checksum`/`md5`/`unpack`/`pack`/`cso` round-trip), `xboxkit.exe` 0.7 (`petrify`/`video`/`random`/`seed`/`trim`/`wipe`/`zar`/`rebuild`) — outputs compared byte-for-byte, per-exe timings reported |
@@ -272,7 +272,8 @@ XISOSharp -c --deterministic --strict-names --symlink-mode reject ./game_files s
 
 # Copy-out / hash / XEX / XBE / batch
 XISOSharp --copy-out game.iso /media ./media_out
-XISOSharp --copy-in game.iso ./my-config.ini /config.ini  # patch one file in (keeps .old backup; host dirs rejected fast)
+XISOSharp --copy-in game.iso ./my-config.ini /config.ini  # patch one file in (keeps .old backup)
+XISOSharp --copy-in game.iso ./mods /mods                # merge a whole directory tree recursively
 XISOSharp --md5 game.iso                 # or --sha256
 XISOSharp --xex-info game360.iso /default.xex
 XISOSharp --xbe-info game.iso /default.xbe  # title ID/name, media, region
@@ -486,6 +487,7 @@ int n = XisoReader.ReadFileBytes("game.iso", "/default.xbe", header, fileOffset:
 // Copy-in: patch one host file into the image in place (replace or add;
 // keeps game.iso.old backup unless createBackup: false)
 XisoReader.CopyIn("game.iso", "./my-config.ini", "/config.ini");
+XisoReader.CopyIn("game.iso", "./mods", "/mods"); // recursive merge
 
 // Hash / audit / validate
 byte[]? md5 = XisoReader.ComputeFileHash("game.iso", "/default.xbe", System.Security.Cryptography.HashAlgorithmName.MD5);
@@ -718,7 +720,7 @@ File-by-file against [`References/`](References/) — `extract-xiso` build `2026
 | Per-file MD5 / SHA-256 | ✅ | ❌ | ❌ | 🟡 MD5 |
 | SHA3-256 image checksum (`checksum`) | ✅ | ❌ | ❌ | ✅ |
 | `copy-out` single file/dir | ✅ | ❌ | ❌ | ✅ |
-| `copy-in` single file (in-place patch + `.old` backup) | ✅ | ❌ | ❌ | ❌ (open #165) |
+| `copy-in` file or directory (in-place patch/merge + `.old` backup) | ✅ | ❌ | ❌ | ❌ (open #165) |
 | Resume interrupted unpack (`--skip-existing` / `UnpackOptions.SkipExisting`) | ✅ | ❌ | ❌ | ❌ (open #190) |
 | Safe-extract policy (`--name-policy reject\|sanitize\|skip`) | ✅ | ❌ | ❌ | ❌ |
 | Deep audit `-V` (header/cycles/bounds/0x48/0x0000 + tag status) | ✅ | ❌ | ❌ | ❌ |
@@ -817,7 +819,7 @@ git clone https://github.com/purelogiccode/XISOSharp.git
 cd XISOSharp
 dotnet build CSharp_XISOSharp.sln            # Debug
 dotnet build CSharp_XISOSharp.sln -c Release # Release (same outputs; no implicit pack)
-dotnet test -c Release                       # 2360 passed / 1 opt-in skip on net11.0; 2276 / 1 on net8/9/10 (`XISOSharp.Tests`)
+dotnet test -c Release                       # 2368 passed / 1 opt-in skip on net11.0; 2284 / 1 on net8/9/10 (`XISOSharp.Tests`)
 ```
 
 Layout: every project lives in its own top-level folder beside the solution — `XISOSharp` (library), `XISOSharp.Cli`, `XISOSharp.Gui`, `XISOSharpTester`, the verification harnesses (`XISOSharp.Tests`, `XISOSharp.BattleTests`, `XISOSharp.Benchmarks`, `XISOSharp.Fuzz`, `XISOSharp.AotSmoke`, `XISOSharp.TestDataGenerator`) and the `XISOSharp.Sample` walkthrough. There are no `src`/`apps`/`tests`/`samples` grouping folders.

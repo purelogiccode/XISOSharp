@@ -55,7 +55,7 @@ Highlights:
 | Review hardening (path escapes, table bounds, sentinels, split naming, partial/pre-existing output cleanup, offset-image tag repair) | `XisoCorruptionResilienceTests.cs`, `XisoRedumpAndSkeletonTests.cs`, `CisoTests.cs`, `XisoRepairTests.cs` |
 | Reader gap-closers (multi-sector tables, disc probes, device errors, sentinels) | `XisoCoverageTests.cs` |
 | Legacy interop (reference extract-xiso legacy-layout images via `llCompat` extract/list/rewrite) | `XisoLegacyInteropTests.cs` |
-| In-place patching (replace/add, table moves, errors, backup, `.xbe`, `--copy-in` CLI) | `XisoPatcherTests.cs` |
+| In-place patching (file replace/add, recursive directory merge, table moves, errors, backup, `.xbe`, `--copy-in` CLI) | `XisoPatcherTests.cs` |
 | Extraction robustness (truncation errors, file context, `--continue-on-error`, CLI) | `ExtractRobustnessTests.cs` |
 | XISO → ZAR conversion (extract round-trip, zstd ratio gate, reader hashes, `removeUpdate`, offsets, `zarchive.exe` interop) | `XisoZarConvertTests.cs` |
 | ZAR input (list/extract/checksum/convert, depth-bound rejection, pre-sized exact extraction) | `ZarInputTests.cs` |

@@ -360,6 +360,33 @@ public sealed class XisoRebuiltSector0Tests : IDisposable
     }
 
     [Fact]
+    public void CopyIn_Directory_KeepsSector0ImageValidAndMovesRootTable()
+    {
+        (_, string rebuilt) = CreateImages();
+        VolumeInfo before = XisoReader.GetVolumeInfo(rebuilt);
+        Assert.True(before.IsValid);
+
+        string host = NewTempDir();
+        Directory.CreateDirectory(Path.Combine(host, "sub"));
+        File.WriteAllText(Path.Combine(host, "sub", "readme.txt"), "via directory copy");
+        for (int i = 0; i < 110; i++)
+            File.WriteAllBytes(Path.Combine(host, $"e{i:D3}"), []);
+
+        XisoReader.CopyIn(rebuilt, host, "/", createBackup: false);
+
+        VolumeInfo after = XisoReader.GetVolumeInfo(rebuilt);
+        Assert.True(after.IsValid);
+        Assert.Equal(0, after.DescriptorSector);
+        Assert.Equal(0, after.DiscLseek);
+        Assert.NotEqual(before.RootDirSector, after.RootDirSector);
+
+        using XisoExplorer explorer = new(rebuilt,
+            new XisoExplorerOptions { KeepOpen = true, Share = FileShare.ReadWrite });
+        Assert.Equal("via directory copy"u8.ToArray(), ReadExplorerFile(explorer, "/sub/readme.txt"));
+        Assert.Equal(FileContent, ReadExplorerFile(explorer, "/default.xbe"));
+    }
+
+    [Fact]
     public void XisoRangesAndZar_WorkOnSector0Image()
     {
         (string standard, string rebuilt) = CreateImages();

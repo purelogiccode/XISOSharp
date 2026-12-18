@@ -605,6 +605,22 @@ public class XisoPatcherTests : IDisposable
     }
 
     [Fact]
+    public void Cli_CopyIn_Directory_EndToEnd()
+    {
+        string src = CreateTempDir("xiso_patch_src");
+        PopulateMixed(src);
+        string iso = CreateIso(src);
+
+        string host = CreateTempDir("xiso_patch_hostdir");
+        Directory.CreateDirectory(Path.Combine(host, "newdir"));
+        File.WriteAllText(Path.Combine(host, "newdir", "data.txt"), "via cli dir");
+
+        Assert.Equal(0, Program.Main(["--copy-in", iso, host, "/"]));
+        Assert.Equal("via cli dir", File.ReadAllText(CopyOutToTemp(iso, "/newdir/data.txt")));
+        Assert.True(File.Exists(iso + ".old"));
+    }
+
+    [Fact]
     public void Cli_CopyIn_MissingPositionals_ReturnsOne()
     {
         string src = CreateTempDir("xiso_patch_src");
@@ -628,23 +644,193 @@ public class XisoPatcherTests : IDisposable
     }
 
     [Fact]
-    public void CopyIn_HostDirectory_ThrowsInvalidData_AndLeavesImageUntouched()
+    public void CopyIn_HostDirectory_MergesTreeAndPreservesExisting()
     {
-        // Single-file limit (TODO #22): a host directory fails fast with the
-        // documented InvalidDataException — not a misleading FileNotFoundException.
+        string src = CreateTempDir("xiso_patch_src");
+        PopulateMixed(src);
+        string iso = CreateIso(src);
+        long originalLength = new FileInfo(iso).Length;
+
+        string host = CreateTempDir("xiso_patch_hostdir");
+        File.WriteAllText(Path.Combine(host, "FILE1.TXT"), "case-folded");
+        File.WriteAllText(Path.Combine(host, "new.txt"), "new root");
+        string sub = Path.Combine(host, "subdir");
+        Directory.CreateDirectory(sub);
+        File.WriteAllText(Path.Combine(sub, "nested.txt"), "changed nested");
+        File.WriteAllText(Path.Combine(sub, "added.txt"), "sub add");
+        string nested = Path.Combine(host, "newdir", "deep");
+        Directory.CreateDirectory(Path.Combine(host, "newdir", "empty"));
+        Directory.CreateDirectory(nested);
+        byte[] bin = new byte[3000];
+        new Random(123).NextBytes(bin);
+        File.WriteAllBytes(Path.Combine(nested, "added.bin"), bin);
+
+        byte[] pattern = [0xE8, 0xCA, 0xFD, 0xFF, 0xFF, 0x85, 0xC0, 0x7D];
+        byte[] xbeHost = new byte[300];
+        Buffer.BlockCopy(pattern, 0, xbeHost, 100, pattern.Length);
+        File.WriteAllBytes(Path.Combine(host, "newdir", "fresh.xbe"), xbeHost);
+
+        bool origMedia = Logger.MediaEnable;
+        try
+        {
+            Logger.MediaEnable = true;
+            XisoPatcher.CopyIntoImage(iso, host, "/");
+        }
+        finally
+        {
+            Logger.MediaEnable = origMedia;
+        }
+
+        Assert.Equal(originalLength, new FileInfo(iso).Length);
+        Assert.Equal("case-folded", File.ReadAllText(CopyOutToTemp(iso, "/file1.txt")));
+        Assert.Equal(File.ReadAllBytes(Path.Combine(src, "file2.txt")),
+            File.ReadAllBytes(CopyOutToTemp(iso, "/file2.txt")));
+        Assert.Equal("new root", File.ReadAllText(CopyOutToTemp(iso, "/new.txt")));
+        Assert.Equal("changed nested", File.ReadAllText(CopyOutToTemp(iso, "/subdir/nested.txt")));
+        Assert.Equal("sub add", File.ReadAllText(CopyOutToTemp(iso, "/subdir/added.txt")));
+        Assert.Equal(bin, File.ReadAllBytes(CopyOutToTemp(iso, "/newdir/deep/added.bin")));
+        EntryInfo? empty = XisoReader.GetEntryInfo(iso, "/newdir/empty");
+        Assert.NotNull(empty);
+        Assert.True(empty.IsDirectory);
+        Assert.Empty(XisoReader.ListDirectory(iso, "/newdir/empty"));
+        Assert.Single(XisoReader.ListDirectory(iso),
+            e => e.Name.Equals("file1.txt", StringComparison.OrdinalIgnoreCase));
+        byte[] xbeOut = File.ReadAllBytes(CopyOutToTemp(iso, "/newdir/fresh.xbe"));
+        Assert.Equal(0xEB, xbeOut[107]);
+        Assert.Equal(pattern[..7], xbeOut[100..107]);
+        Assert.True(XisoReader.AuditXiso(iso).IsValid);
+    }
+
+    [Fact]
+    public void CopyIn_HostDirectory_TargetNewDirectoryAndEmptyDirectory()
+    {
+        string src = CreateTempDir("xiso_patch_src");
+        PopulateMixed(src);
+        string iso = CreateIso(src);
+        long originalLength = new FileInfo(iso).Length;
+
+        string host = CreateTempDir("xiso_patch_hostdir");
+        Directory.CreateDirectory(Path.Combine(host, "inner"));
+        File.WriteAllText(Path.Combine(host, "inner", "data.txt"), "inside bundle");
+
+        XisoPatcher.CopyIntoImage(iso, host, "/bundle", createBackup: false);
+
+        Assert.Equal("inside bundle", File.ReadAllText(CopyOutToTemp(iso, "/bundle/inner/data.txt")));
+        Assert.Equal("hello", File.ReadAllText(CopyOutToTemp(iso, "/file1.txt")));
+
+        string emptyHost = CreateTempDir("xiso_patch_empty");
+        XisoPatcher.CopyIntoImage(iso, emptyHost, "/empty-created", createBackup: false);
+        EntryInfo? empty = XisoReader.GetEntryInfo(iso, "/empty-created");
+        Assert.NotNull(empty);
+        Assert.True(empty.IsDirectory);
+        Assert.Empty(XisoReader.ListDirectory(iso, "/empty-created"));
+
+        Assert.Equal(originalLength, new FileInfo(iso).Length);
+        Assert.True(XisoReader.AuditXiso(iso).IsValid);
+    }
+
+    [Fact]
+    public void CopyIn_HostDirectory_ReplacesExistingFileWithGrowth()
+    {
+        string src = CreateTempDir("xiso_patch_src");
+        PopulateMixed(src);
+        string iso = CreateIso(src);
+        long originalLength = new FileInfo(iso).Length;
+        VolumeInfo vol = XisoReader.GetVolumeInfo(iso);
+        EntryInfo oldEntry = XisoReader.GetEntryInfo(iso, "/subdir/nested.txt")!;
+
+        string host = CreateTempDir("xiso_patch_hostdir");
+        byte[] content = new byte[5000];
+        new Random(321).NextBytes(content);
+        File.WriteAllBytes(Path.Combine(host, "nested.txt"), content);
+
+        XisoPatcher.CopyIntoImage(iso, host, "/subdir", createBackup: false);
+
+        EntryInfo updated = XisoReader.GetEntryInfo(iso, "/subdir/nested.txt")!;
+        Assert.Equal((uint)content.Length, updated.FileSize);
+        Assert.NotEqual(oldEntry.StartSector, updated.StartSector);
+        Assert.Equal(content, File.ReadAllBytes(CopyOutToTemp(iso, "/subdir/nested.txt")));
+        Assert.Equal("hello", File.ReadAllText(CopyOutToTemp(iso, "/file1.txt")));
+        AssertAllFf(ReadSectors(iso, vol.DiscLseek, oldEntry.StartSector, 1));
+        Assert.Equal(originalLength, new FileInfo(iso).Length);
+        Assert.True(XisoReader.AuditXiso(iso).IsValid);
+    }
+
+    [Fact]
+    public void CopyIn_HostDirectory_TypeConflict_ThrowsAndLeavesImageUntouched()
+    {
         string src = CreateTempDir("xiso_patch_src");
         PopulateMixed(src);
         string iso = CreateIso(src);
         byte[] before = File.ReadAllBytes(iso);
 
-        string hostDir = CreateTempDir("xiso_patch_hostdir");
-        File.WriteAllText(Path.Combine(hostDir, "inner.txt"), "x");
+        string host = CreateTempDir("xiso_patch_hostdir");
+        File.WriteAllText(Path.Combine(host, "subdir"), "file named like directory");
 
         InvalidDataException ex = Assert.Throws<InvalidDataException>(() =>
-            XisoPatcher.CopyIntoImage(iso, hostDir, "/file1.txt", createBackup: false));
-        Assert.Contains("director", ex.Message, StringComparison.OrdinalIgnoreCase);
+            XisoPatcher.CopyIntoImage(iso, host, "/"));
+        Assert.Contains("over directory", ex.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(before, File.ReadAllBytes(iso));
         Assert.False(File.Exists(iso + ".old"));
+
+        string emptyHost = CreateTempDir("xiso_patch_empty");
+        InvalidDataException targetEx = Assert.Throws<InvalidDataException>(() =>
+            XisoPatcher.CopyIntoImage(iso, emptyHost, "/file1.txt"));
+        Assert.Contains("file in the image", targetEx.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before, File.ReadAllBytes(iso));
+        Assert.False(File.Exists(iso + ".old"));
+    }
+
+    [Fact]
+    public void CopyIn_HostDirectory_NoSpace_ThrowsAndLeavesImageUntouched()
+    {
+        string src = CreateTempDir("xiso_patch_src");
+        PopulateMixed(src);
+        string iso = CreateIso(src);
+        byte[] before = File.ReadAllBytes(iso);
+
+        SectorLayout layout = XisoReader.GetSectorLayout(iso);
+        ulong free = 0;
+        foreach (SectorRange range in layout.FreeRanges)
+            free += range.SectorCount;
+
+        string host = CreateTempDir("xiso_patch_hostdir");
+        File.WriteAllBytes(Path.Combine(host, "huge.bin"),
+            new byte[((free + 1) * Constants.SectorSize)]);
+
+        InvalidDataException ex = Assert.Throws<InvalidDataException>(() =>
+            XisoPatcher.CopyIntoImage(iso, host, "/"));
+        Assert.Contains("free", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(before, File.ReadAllBytes(iso));
+        Assert.False(File.Exists(iso + ".old"));
+    }
+
+    [Fact]
+    public void CopyIn_HostDirectory_ManyEntries_GrowsNestedDirectoryTable()
+    {
+        string src = CreateTempDir("xiso_patch_src");
+        PopulateMixed(src);
+        string iso = CreateIso(src);
+        long originalLength = new FileInfo(iso).Length;
+        SectorLayout before = XisoReader.GetSectorLayout(iso);
+        FileSectorExtent? subdirBefore = before.Entries.FirstOrDefault(static e =>
+            e.IsDirectory && e.Path.Equals("/subdir", StringComparison.Ordinal));
+        Assert.NotNull(subdirBefore);
+
+        string host = CreateTempDir("xiso_patch_hostdir");
+        for (int i = 0; i < 110; i++)
+            File.WriteAllBytes(Path.Combine(host, $"f{i:D3}"), []);
+
+        XisoPatcher.CopyIntoImage(iso, host, "/subdir", createBackup: false);
+
+        SectorLayout after = XisoReader.GetSectorLayout(iso);
+        FileSectorExtent? subdirAfter = after.Entries.FirstOrDefault(static e =>
+            e.IsDirectory && e.Path.Equals("/subdir", StringComparison.Ordinal));
+        Assert.NotNull(subdirAfter);
+        Assert.True(subdirAfter.SectorCount > subdirBefore.SectorCount);
+        Assert.Equal(110, XisoReader.ListDirectory(iso, "/subdir").Count(e => e.Name.StartsWith("f", StringComparison.Ordinal)));
+        Assert.Equal(originalLength, new FileInfo(iso).Length);
+        Assert.True(XisoReader.AuditXiso(iso).IsValid);
     }
 
     [Fact]

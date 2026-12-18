@@ -185,6 +185,24 @@ public sealed class XisoNameRulesTests : IDisposable
     }
 
     [Fact]
+    public void CopyInStrictNames_LongDirectoryComponent_FailsBeforeBackup()
+    {
+        string source = TempDir();
+        File.WriteAllText(Path.Combine(source, "readme.txt"), "hello");
+        string iso = Path.Combine(TempDir(), "game.iso");
+        Assert.Equal(0, XisoWriter.PackFromDirectory(source, iso, fileTime: 0));
+        string hostDirectory = TempDir();
+        Directory.CreateDirectory(Path.Combine(hostDirectory, "nested"));
+        File.WriteAllText(Path.Combine(hostDirectory, "nested", LongName(43)), "long");
+
+        (int exit, string error) = Run("--strict-names", "--copy-in", iso, hostDirectory, "/");
+
+        Assert.Equal(1, exit);
+        Assert.Contains("42", error, StringComparison.Ordinal);
+        Assert.False(File.Exists(iso + ".old"));
+    }
+
+    [Fact]
     public void PetrifyStrictNames_LongImageComponent_Fails()
     {
         string source = TempDir();

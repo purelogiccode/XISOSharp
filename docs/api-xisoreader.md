@@ -47,7 +47,7 @@ directory listing, auditing, hashing, copy-out, and copy-in.
 | `ReadFileBytes` | In-place read of a file's bytes at an offset (no extraction; bounded to the file size) |
 | `GetSectorLayout` | Explicit sector layout: files/tables → sector ranges + used/free ranges |
 | `CopyOut` | Copy one file or directory out of an image |
-| `CopyIn` | Copy one host file into an image (replace or add, in place) |
+| `CopyIn` | Copy one host file or directory into an image (replace/add/merge, in place) |
 | `ComputeFileHash` | Hash one file (MD5/SHA-256/… via `HashAlgorithmName`) |
 | `ComputeDirectoryHashes` | Hash every file under a path |
 | `GetXexInfo` | Parse the Xbox 360 XEX2 header of a `.xex` file |
@@ -441,32 +441,39 @@ public static void CopyIn(string isoPath, string hostFile, string internalPath,
 // same behavior via XisoPatcher.CopyIntoImage(isoPath, hostFile, internalPath, createBackup)
 ```
 
-Copies one host file **into** the image, modifying it in place — the reverse of
-`CopyOut` (xdvdfs #165, TODO #5). Replaces `internalPath` when it exists, or
-adds it as a new file when only its parent directory exists (paths work like the
-reader APIs: `/`-separated, case-insensitive). Copying directories in is not
-supported: a host *directory* fails fast with `InvalidDataException` (not the
-`FileNotFoundException` a missing host file raises), before anything is
-written.
+Copies one host file or directory **into** the image, modifying it in place -
+the reverse of `CopyOut` (xdvdfs #165, TODO #5). A host file replaces
+`internalPath` when it exists, or adds a new file when only its parent exists.
+A host directory merges recursively: existing subdirectories merge, existing
+files are replaced, missing entries (including empty directories) are added,
+and `/` merges into the image root. Paths work like the reader APIs
+(`/`-separated, case-insensitive).
 
-Two cases, chosen automatically (image size never changes):
+Validation happens before anything is written: malformed target paths, missing
+parents, file/directory type conflicts, case-insensitive host-name collisions,
+over-limit names and out-of-space allocations all fail cleanly. Copy-in works on
+rebuilt sector-0 images, preserves the volume timestamp, and applies the same
+`.xbe` media-enable patch to copied-in executables. A `<iso>.old` backup of the
+pre-patch image is written first (an existing backup is kept, not overwritten)
+unless `createBackup` is false.
 
-- **Fits the existing allocation** — data is overwritten in place (`0xFF` tail
+For a file, two cases are chosen automatically (image size never changes):
+
+- **Fits the existing allocation** - data is overwritten in place (`0xFF` tail
   fill) and only the parent table's 8-byte entry record (start sector + file
   size) is updated. Every other byte is untouched.
-- **Larger, or a new file** — a free run is allocated via `SectorAllocator`
+- **Larger, or a new file** - a free run is allocated via `SectorAllocator`
   seeded from `GetSectorLayout`, and the parent table is re-serialized with
-  `DirectoryEntryTableWriter`. If the grown table no longer fits, it moves and
-  only the grandparent link (or the volume-header root fields, when the root
-  table moves) is updated — the cascade is exactly one table deep.
+  `DirectoryEntryTableWriter`.
 
-A `<iso>.old` backup of the pre-patch image is written first (replacing any
-previous backup) unless `createBackup` is false. Copied-in `.xbe` files get the
-same media-enable patch as packed ones; the volume timestamp is preserved.
-`InvalidDataException` covers malformed paths, missing parents, directory
-targets, and out-of-space (`need N sectors but only M free`); corrupt images
-fail with `XisoFormatException` before anything is written. CLI: `--copy-in
-<iso> <host> <path>` (`--no-backup` skips the backup).
+For a directory tree, all new/changed file data and directory tables are planned
+through one shared allocator, then written together; grown directory tables may
+relocate and cascade through their ancestors, updating the volume-header root
+fields when the root table moves. `InvalidDataException` covers malformed paths,
+missing parents, type conflicts, invalid names/collisions, and out-of-space
+(`need N sectors but only M free`); corrupt images fail with
+`XisoFormatException` before anything is written. CLI: `--copy-in <iso> <host>
+<path>` (`--no-backup` skips the backup).
 
 ## ComputeFileHash / ComputeDirectoryHashes
 

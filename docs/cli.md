@@ -90,7 +90,7 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `--batch-recursive` | With `--batch`, search subdirectories recursively. Rejected without `--batch`. |
 | `--output-name <template>` | With a batch container verb, name outputs from `{name}` (source stem with a `.1` split marker and the container extension stripped), `{ext}` (source extension), and `{format}` (output format). Example: `--output-name "{name}.xiso.{format}"`. Relative templates resolve against each source's directory; a template without an extension gets the format's extension. Rejected without `--batch`. |
 | `--copy-out <iso> <path> <dest>` | Copy a single file **or an entire directory** out of an ISO to `<dest>`. Supports `--skip-existing` (resume) and `--continue-on-error`. |
-| `--copy-in <iso> <host> <path>` | Copy a host file **into** an ISO, modifying it in place: replaces `<path>` when it exists, adds it as a new file otherwise. A host directory is rejected fast (`InvalidDataException`, nothing written). Writes an `<iso>.old` backup first unless `--no-backup`. See [CopyIn](api-xisoreader.md#copyin). |
+| `--copy-in <iso> <host> <path>` | Copy a host file or directory **into** an ISO, modifying it in place: replaces `<path>` when it exists, or adds it as a new file/directory otherwise. Host directories merge recursively (existing subdirectories merge, files replace, new entries are added; `/` merges into the root); name collisions/types/space are validated before anything is written. Writes an `<iso>.old` backup first unless `--no-backup`. See [CopyIn](api-xisoreader.md#copyin). |
 | `--no-backup` | With `--copy-in` or `--repair`, skip the `<iso>.old` backup (rejected without either). |
 | `-r` | **Rewrite** each ISO as an optimized ISO (see [Optimized-tag detection](#optimized-tag-detection)). Already-optimized images are skipped. Output is **byte-identical** to `extract-xiso -r` (SHA-256 verified on real dumps): dirent attributes are re-encoded with the DIR/ARC defaults; pass `--preserve-attrs` to keep the source bits instead. |
 | `validate <src> <out>` | Standalone **validation** command — must be the **first** token. Both sides accept ISO, CISO/CCI (single or split), split plain-ISO sets, GOD and `.zar`. See [Validation](validation.md). |
@@ -596,6 +596,7 @@ XISOSharp --copy-out game.iso /media ./media_out
 
 # Patch one file into an image (replaces /config.ini; keeps game.iso.old backup)
 XISOSharp --copy-in game.iso ./my-config.ini /config.ini
+XISOSharp --copy-in game.iso ./mods /mods
 
 # --- Archival (Redump) ---
 

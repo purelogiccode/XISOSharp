@@ -111,16 +111,18 @@ through truncation or structural damage into a fresh image and reports
 
 **How do I replace a file inside an ISO without rebuilding it?**
 
-Use `--copy-in` (the reverse of `--copy-out`): it patches one host file into the
-image in place, replacing the entry when it exists or adding it otherwise:
+Use `--copy-in` (the reverse of `--copy-out`): it patches a host file, or
+recursively merges a host directory tree, into the image in place, replacing
+matching files when they exist and adding new files/directories otherwise:
 
 ```bash
 XISOSharp --copy-in game.iso ./my-config.ini /config.ini
+XISOSharp --copy-in game.iso ./mods /mods
 ```
 
-A `game.iso.old` backup is kept unless `--no-backup` is passed. A host directory
-is rejected fast (nothing is written). See
-[CLI Reference](cli.md) and [CopyIn](api-xisoreader.md#copyin).
+A `game.iso.old` backup is kept unless `--no-backup` is passed. Host
+name/type conflicts and out-of-space errors are validated before anything is
+written. See [CLI Reference](cli.md) and [CopyIn](api-xisoreader.md#copyin).
 
 **Why does rewrite/compress refuse with "is the same file as the input"?**
 

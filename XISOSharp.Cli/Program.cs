@@ -2695,9 +2695,9 @@ internal static class Program
             string xisoPath = args[optind];
             string hostPath = args[optind + 1];
             string internalPath = args[optind + 2];
-            if (!File.Exists(hostPath))
+            if (!File.Exists(hostPath) && !Directory.Exists(hostPath))
             {
-                Logger.LogErr($"Host file not found: {hostPath}\n");
+                Logger.LogErr($"Host file or directory not found: {hostPath}\n");
                 return 1;
             }
 
@@ -2713,9 +2713,19 @@ internal static class Program
                 Logger.LogErr($"warning: {nameError}\n");
             }
 
+            if (strictNames && Directory.Exists(hostPath))
+            {
+                string? treeError = ValidateStrictHostDirectory(hostPath);
+                if (treeError != null)
+                {
+                    Logger.LogErr($"Error: {treeError}\n");
+                    return 1;
+                }
+            }
+
             if (XisoPaths.AreSamePath(xisoPath, hostPath))
             {
-                Logger.LogErr($"Error: host file {hostPath} is the image itself; choose another file\n");
+                Logger.LogErr($"Error: host path {hostPath} is the image itself; choose another file or directory\n");
                 return 1;
             }
 
@@ -8743,6 +8753,43 @@ internal static class Program
     /// <summary>
     /// Prints the usage/help text to standard error.
     /// </summary>
+    private static string? ValidateStrictHostDirectory(string hostDirectory)
+    {
+        Stack<string> pending = new();
+        pending.Push(hostDirectory);
+        while (pending.Count > 0)
+        {
+            string directory = pending.Pop();
+            string[] entries;
+            try
+            {
+                entries = Directory.GetFileSystemEntries(directory);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return $"Cannot validate host directory '{directory}': {ex.Message}";
+            }
+
+            Array.Sort(entries, StringComparer.Ordinal);
+            foreach (string entry in entries)
+            {
+                string name = Path.GetFileName(entry);
+                string? error = XisoNameRules.GetComponentError(name);
+                if (error != null)
+                    return $"{error} ('{entry}')";
+
+                FileAttributes attributes = File.GetAttributes(entry);
+                if ((attributes & FileAttributes.Directory) != FileAttributes.None &&
+                    (attributes & FileAttributes.ReparsePoint) == FileAttributes.None)
+                {
+                    pending.Push(entry);
+                }
+            }
+        }
+
+        return null;
+    }
+
     private static void PrintUsage() =>
         Console.Error.Write(Constants.Banner + """
                                                  Usage:
@@ -8757,8 +8804,9 @@ internal static class Program
 
                                                      -c <dir> [name]     Create xiso from file(s) starting in <dir>.
                                                       --copy-out <iso> <path> <dest>  Copy a file or directory out of an xiso.
-                                                      --copy-in <iso> <host> <path>  Copy a host file into an xiso
-                                                                            (replace or add; writes <iso>.old backup
+                                                      --copy-in <iso> <host> <path>  Copy a host file or directory into
+                                                                            an xiso (replace/add; directories merge
+                                                                            recursively; writes <iso>.old backup
                                                                             unless --no-backup).
                                                      -i <file> [path]    Show volume info and directory entry metadata.
                                                      --ls <file> [path]   List the entries of a directory (default root)

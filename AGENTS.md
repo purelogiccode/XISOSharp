@@ -154,7 +154,7 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
      `202609111233`), not `v2.7.1`. Never change the on-disk optimized tag
      `in!xiso!2.7.1 (01.11.14)` or `Constants.ExisoVersion`.
 2. Run the full suite: `dotnet test XISOSharp.Tests/XISOSharp.Tests.csproj -c Release`
-   (currently 2360 passed / 1 skipped on net11.0; 2276 / 1 on each of
+   (currently 2368 passed / 1 skipped on net11.0; 2284 / 1 on each of
    net8.0/net9.0/net10.0).
 3. Commit + push `master` (only when the user asks), then tag and push:
    `git tag <version> && git push origin <version>`.

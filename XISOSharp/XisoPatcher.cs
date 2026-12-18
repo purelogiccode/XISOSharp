@@ -31,26 +31,29 @@ namespace XISOSharp;
 public static class XisoPatcher
 {
     /// <summary>
-    /// Copies a host file into an XISO image: replaces the entry at
-    /// <paramref name="internalPath"/> when it exists, or adds it as a new file
-    /// when only its parent directory exists.
+    /// Copies a host file or directory into an XISO image: replaces the entry
+    /// at <paramref name="internalPath"/> when it exists, or adds it as a new
+    /// file/directory when only its parent directory exists. Host directories
+    /// are merged recursively (existing subdirectories are merged, existing
+    /// files replaced, new entries added).
     /// </summary>
     /// <param name="isoPath">Path to the XISO image (modified in place).</param>
-    /// <param name="hostFile">Host file whose bytes become the new content.</param>
+    /// <param name="hostFile">Host file or directory whose contents become the new content.</param>
     /// <param name="internalPath">
-    /// Destination path inside the image (e.g. <c>/dir/file.bin</c>);
-    /// case-insensitive, <c>/</c>-separated, like the reader APIs.
+    /// Destination path inside the image (e.g. <c>/dir/file.bin</c> or
+    /// <c>/dir</c>); case-insensitive, <c>/</c>-separated, like the reader
+    /// APIs. A host directory may target <c>/</c> to merge into the root.
     /// </param>
     /// <param name="createBackup">
     /// Write a <c>.old</c> backup of the pre-patch image first (default true).
     /// </param>
-    /// <exception cref="FileNotFoundException">The host file does not exist.</exception>
+    /// <exception cref="FileNotFoundException">The host file/directory does not exist.</exception>
     /// <exception cref="XisoFormatException">The image is not a valid XISO.</exception>
     /// <exception cref="InvalidDataException">
-    /// The internal path is malformed, a parent is missing, the target is a
-    /// directory, the host path is a directory (only single files can be
-    /// copied in), the image is a compressed container, a GOD container or a
-    /// split set, or the data/table does not fit in free space.
+    /// The internal path is malformed, a parent is missing, the target type
+    /// conflicts (file versus directory), a host name collides or is invalid,
+    /// the image is a compressed container, a GOD container or a split set,
+    /// or the data/tables do not fit in free space.
     /// </exception>
     public static void CopyIntoImage(string isoPath, string hostFile, string internalPath,
         bool createBackup = true)
@@ -85,12 +88,8 @@ public static class XisoPatcher
 
         if (Directory.Exists(hostFile))
         {
-            // Directories cannot be copied in (single-file limit, TODO #22):
-            // fail with the documented InvalidDataException rather than the
-            // misleading FileNotFoundException that File.Exists would produce.
-            throw new InvalidDataException(
-                $"Cannot copy host directory '{hostFile}' into an image " +
-                "(copying directories into an image is not supported).");
+            CopyDirectoryIntoImage(isoPath, hostFile, internalPath, createBackup);
+            return;
         }
 
         if (!File.Exists(hostFile))
@@ -112,8 +111,7 @@ public static class XisoPatcher
         if (existing?.IsDirectory == true)
         {
             throw new InvalidDataException(
-                $"Cannot copy into '{internalPath}': it is a directory in the image " +
-                "(copying directories into an image is not supported).");
+                $"Cannot copy file into '{internalPath}': it is a directory in the image.");
         }
 
         // Sibling entries for the add-new path must be read before the
@@ -345,11 +343,14 @@ public static class XisoPatcher
         return current;
     }
 
-    private static string[] SplitInternalPath(string internalPath)
+    private static string[] SplitInternalPath(string internalPath, bool allowRoot = false)
     {
         string[] segments = internalPath.TrimStart('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length == 0)
         {
+            if (allowRoot)
+                return segments;
+
             throw new InvalidDataException(
                 $"Invalid internal path '{internalPath}': must name a file inside the image " +
                 "(e.g. /dir/file.bin).");
@@ -575,6 +576,514 @@ public static class XisoPatcher
             if (n <= 0)
                 throw new EndOfStreamException("Unexpected end of image while reading a directory table.");
             read += n;
+        }
+    }
+
+    private sealed class PatchNode
+    {
+        public required string Name { get; init; }
+        public bool IsDirectory { get; init; }
+        public bool IsExisting { get; init; }
+        public required string CanonicalPath { get; init; }
+        public PatchNode? Parent { get; init; }
+        public byte Attributes { get; init; }
+        public uint StartSector { get; set; }
+        public uint FileSize { get; set; }
+        public uint OriginalStartSector { get; init; }
+        public uint OriginalSectorCount { get; init; }
+        public Dictionary<string, PatchNode> Children { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool ChildrenLoaded { get; set; }
+        public bool TableDirty { get; set; }
+        public string? HostFile { get; set; }
+    }
+
+    private sealed record FileWritePlan(PatchNode Node, string HostFile, uint TargetSector, uint SpanSectors);
+
+    private sealed record TableWritePlan(byte[] Bytes, uint TargetSector, uint ReuseSpanSectors);
+
+    private sealed record SectorWipe(uint StartSector, uint SectorCount);
+
+    private static void CopyDirectoryIntoImage(string isoPath, string hostDirectory,
+        string internalPath, bool createBackup)
+    {
+        VolumeInfo volInfo = XisoReader.GetVolumeInfo(isoPath);
+        if (!volInfo.IsValid)
+            throw new XisoFormatException($"Not a valid XISO: {isoPath}");
+
+        string[] segments = SplitInternalPath(internalPath, allowRoot: true);
+        SectorLayout layout = XisoReader.GetSectorLayout(isoPath);
+        Dictionary<string, FileSectorExtent> dirExtents = layout.Entries
+            .Where(static e => e.IsDirectory)
+            .ToDictionary(static e => e.Path, StringComparer.Ordinal);
+
+        PatchNode root = LoadRootNode(layout);
+        PatchNode target;
+        if (segments.Length == 0)
+        {
+            LoadDirectoryChildren(isoPath, dirExtents, root);
+            target = root;
+        }
+        else
+        {
+            PatchNode current = root;
+            LoadDirectoryChildren(isoPath, dirExtents, current);
+            foreach (string segment in segments[..^1])
+            {
+                if (!current.Children.TryGetValue(segment, out PatchNode? next))
+                    throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+                if (!next.IsDirectory)
+                    throw new InvalidDataException(
+                        $"Path not found in XISO: {internalPath} ('{next.CanonicalPath}' is not a directory).");
+                LoadDirectoryChildren(isoPath, dirExtents, next);
+                current = next;
+            }
+
+            string leaf = segments[^1];
+            if (current.Children.TryGetValue(leaf, out PatchNode? existing))
+            {
+                if (!existing.IsDirectory)
+                    throw new InvalidDataException(
+                        $"Cannot copy directory into '{internalPath}': it is a file in the image.");
+                LoadDirectoryChildren(isoPath, dirExtents, existing);
+                target = existing;
+            }
+            else
+            {
+                PatchNode created = new()
+                {
+                    Name = leaf,
+                    IsDirectory = true,
+                    IsExisting = false,
+                    CanonicalPath = JoinPath(current.CanonicalPath, leaf),
+                    Parent = current,
+                    TableDirty = true,
+                    ChildrenLoaded = true,
+                };
+                _ = ProcessHostDirectory(created, hostDirectory, isoPath, dirExtents);
+                current.Children.Add(created.Name, created);
+                current.TableDirty = true;
+                MarkAncestorsDirty(current);
+                target = created;
+            }
+        }
+
+        // Existing targets may be unchanged (e.g. an empty host directory
+        // merged into an existing directory); new targets were processed above.
+        if (target.IsExisting && ProcessHostDirectory(target, hostDirectory, isoPath, dirExtents))
+        {
+            target.TableDirty = true;
+            MarkAncestorsDirty(target);
+        }
+
+        if (!root.TableDirty)
+            return;
+
+        SectorAllocator allocator = SectorAllocator.FromLayout(layout);
+        List<FileWritePlan> fileWrites = new();
+        List<TableWritePlan> tableWrites = new();
+        List<SectorWipe> wipes = new();
+        PlanFileWrites(root, isoPath, layout, allocator, fileWrites, wipes);
+        PlanDirectoryTables(root, isoPath, layout, allocator, tableWrites, wipes);
+
+        foreach (FileWritePlan write in fileWrites)
+        {
+            FileInfo info = new(write.HostFile);
+            if (!info.Exists)
+                throw new FileNotFoundException($"Host file not found: {write.HostFile}", write.HostFile);
+            if (info.Length != write.Node.FileSize)
+            {
+                throw new IOException(
+                    $"Host file '{write.HostFile}' changed size while copying into the image " +
+                    $"(expected {write.Node.FileSize} bytes, now {info.Length}).");
+            }
+        }
+
+        if (createBackup)
+        {
+            string backupPath = isoPath + ".old";
+            if (!File.Exists(backupPath))
+                File.Copy(isoPath, backupPath);
+        }
+
+        long discLseek = layout.Volume.DiscLseek;
+        using FileStream fs = new(
+            isoPath,
+            new FileStreamOptions
+            {
+                Mode = FileMode.Open,
+                Access = FileAccess.ReadWrite,
+                Share = FileShare.None,
+                BufferSize = 65536,
+            });
+
+        foreach (FileWritePlan write in fileWrites)
+        {
+            byte[] data = File.ReadAllBytes(write.HostFile);
+            if (data.Length != write.Node.FileSize)
+            {
+                throw new IOException(
+                    $"Host file '{write.HostFile}' changed size while copying into the image.");
+            }
+
+            ApplyXbeMediaPatch(write.Node.Name, data);
+            if (data.Length > 0 || write.SpanSectors > 0)
+                WriteSectors(fs, discLseek, write.TargetSector, data, write.SpanSectors);
+        }
+
+        foreach (TableWritePlan table in tableWrites)
+        {
+            long tableAbs = discLseek + ((long)table.TargetSector * Constants.SectorSize);
+            fs.Seek(tableAbs, SeekOrigin.Begin);
+            fs.Write(table.Bytes, 0, table.Bytes.Length);
+            if (table.ReuseSpanSectors > 0)
+            {
+                WipeRange(fs, tableAbs + table.Bytes.Length,
+                    ((long)table.ReuseSpanSectors * Constants.SectorSize) - table.Bytes.Length);
+            }
+        }
+
+        if (root.TableDirty)
+        {
+            long headerBase = discLseek +
+                              ((long)layout.Volume.DescriptorSector * Constants.SectorSize);
+            PatchVolumeHeaderRoot(fs, headerBase, root.StartSector, root.FileSize);
+        }
+
+        foreach (SectorWipe wipe in wipes)
+            WipeSectors(fs, discLseek, wipe.StartSector, wipe.SectorCount);
+    }
+
+    private static PatchNode LoadRootNode(SectorLayout layout)
+    {
+        FileSectorExtent? rootExtent = layout.Entries.FirstOrDefault(static e =>
+            e.IsDirectory && e.Path.Equals("/", StringComparison.Ordinal));
+        if (rootExtent is null)
+            throw new XisoFormatException("Image layout has no root directory extent.");
+
+        return new PatchNode
+        {
+            Name = string.Empty,
+            IsDirectory = true,
+            IsExisting = true,
+            CanonicalPath = "/",
+            StartSector = rootExtent.StartSector,
+            FileSize = rootExtent.FileSize,
+            OriginalStartSector = rootExtent.StartSector,
+            OriginalSectorCount = rootExtent.SectorCount,
+        };
+    }
+
+    private static void LoadDirectoryChildren(string isoPath,
+        IReadOnlyDictionary<string, FileSectorExtent> dirExtents, PatchNode node)
+    {
+        if (node.ChildrenLoaded)
+            return;
+
+        foreach (EntryInfo entry in XisoReader.ListDirectory(isoPath, node.CanonicalPath))
+        {
+            string childPath = JoinPath(node.CanonicalPath, entry.Name);
+            PatchNode child;
+            if (entry.IsDirectory)
+            {
+                if (!dirExtents.TryGetValue(childPath, out FileSectorExtent? extent))
+                {
+                    extent = dirExtents.Values.FirstOrDefault(e =>
+                        string.Equals(e.Path, childPath, StringComparison.OrdinalIgnoreCase));
+                    if (extent is null)
+                    {
+                        throw new XisoFormatException(
+                            $"Directory extent for '{childPath}' is missing from the image layout.");
+                    }
+                }
+
+                child = new PatchNode
+                {
+                    Name = entry.Name,
+                    IsDirectory = true,
+                    IsExisting = true,
+                    CanonicalPath = childPath,
+                    Parent = node,
+                    Attributes = entry.Attributes,
+                    StartSector = extent.StartSector,
+                    FileSize = extent.FileSize,
+                    OriginalStartSector = extent.StartSector,
+                    OriginalSectorCount = extent.SectorCount,
+                };
+            }
+            else
+            {
+                uint sectors = entry.FileSize == 0
+                    ? 0u
+                    : (uint)(((ulong)entry.FileSize + Constants.SectorSize - 1) / Constants.SectorSize);
+                child = new PatchNode
+                {
+                    Name = entry.Name,
+                    IsDirectory = false,
+                    IsExisting = true,
+                    CanonicalPath = childPath,
+                    Parent = node,
+                    Attributes = entry.Attributes,
+                    StartSector = entry.StartSector,
+                    FileSize = entry.FileSize,
+                    OriginalStartSector = entry.StartSector,
+                    OriginalSectorCount = sectors,
+                };
+            }
+
+            if (!node.Children.TryAdd(entry.Name, child))
+            {
+                throw new XisoFormatException(
+                    $"Duplicate case-insensitive directory entry '{entry.Name}' under '{node.CanonicalPath}'.");
+            }
+        }
+
+        node.ChildrenLoaded = true;
+    }
+
+    private static bool ProcessHostDirectory(PatchNode node, string hostDirectory, string isoPath,
+        IReadOnlyDictionary<string, FileSectorExtent> dirExtents)
+    {
+        string[] hostEntries = Directory.GetFileSystemEntries(hostDirectory);
+        Array.Sort(hostEntries, StringComparer.Ordinal);
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        bool changed = false;
+
+        foreach (string entryPath in hostEntries)
+        {
+            string name = Path.GetFileName(entryPath);
+            if (string.IsNullOrEmpty(name))
+                continue;
+
+            if (!seen.Add(name))
+            {
+                throw new InvalidDataException(
+                    $"Cannot copy directory '{hostDirectory}': entries collide case-insensitively on '{name}'.");
+            }
+
+            ValidateDirectoryEntryName(name, entryPath);
+            FileAttributes attributes = File.GetAttributes(entryPath);
+            bool isDirectory = (attributes & FileAttributes.Directory) != FileAttributes.None;
+            bool isLink = (attributes & FileAttributes.ReparsePoint) != FileAttributes.None;
+
+            if (isDirectory && isLink)
+            {
+                Logger.LogErr(
+                    $"warning: skipping directory link '{entryPath}' (links are not copied into images).\n");
+                continue;
+            }
+
+            if (isDirectory)
+            {
+                if (node.Children.TryGetValue(name, out PatchNode? existing))
+                {
+                    if (!existing.IsDirectory)
+                    {
+                        throw new InvalidDataException(
+                            $"Cannot copy directory '{entryPath}' over file '{existing.CanonicalPath}' in the image.");
+                    }
+
+                    LoadDirectoryChildren(isoPath, dirExtents, existing);
+                    if (ProcessHostDirectory(existing, entryPath, isoPath, dirExtents))
+                    {
+                        existing.TableDirty = true;
+                        changed = true;
+                    }
+                }
+                else
+                {
+                    PatchNode created = new()
+                    {
+                        Name = name,
+                        IsDirectory = true,
+                        IsExisting = false,
+                        CanonicalPath = JoinPath(node.CanonicalPath, name),
+                        Parent = node,
+                        TableDirty = true,
+                        ChildrenLoaded = true,
+                    };
+                    _ = ProcessHostDirectory(created, entryPath, isoPath, dirExtents);
+                    node.Children.Add(created.Name, created);
+                    changed = true;
+                }
+            }
+            else
+            {
+                long length;
+                using (FileStream probe = new(entryPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    length = probe.Length;
+                }
+
+                if (length > uint.MaxValue)
+                    throw new XisoFileTooLargeException(name, length);
+
+                if (node.Children.TryGetValue(name, out PatchNode? existing))
+                {
+                    if (existing.IsDirectory)
+                    {
+                        throw new InvalidDataException(
+                            $"Cannot copy file '{entryPath}' over directory '{existing.CanonicalPath}' in the image.");
+                    }
+
+                    existing.HostFile = entryPath;
+                    existing.FileSize = (uint)length;
+                    changed = true;
+                }
+                else
+                {
+                    PatchNode created = new()
+                    {
+                        Name = name,
+                        IsDirectory = false,
+                        IsExisting = false,
+                        CanonicalPath = JoinPath(node.CanonicalPath, name),
+                        Parent = node,
+                        FileSize = (uint)length,
+                        HostFile = entryPath,
+                    };
+                    node.Children.Add(created.Name, created);
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+            node.TableDirty = true;
+
+        return changed;
+    }
+
+    private static void PlanFileWrites(PatchNode node, string isoPath, SectorLayout layout,
+        SectorAllocator allocator, List<FileWritePlan> writes, List<SectorWipe> wipes)
+    {
+        if (node.IsDirectory)
+        {
+            if (!node.ChildrenLoaded)
+                return;
+
+            foreach (PatchNode child in node.Children.Values.OrderBy(static c => c.Name, StringComparer.Ordinal))
+                PlanFileWrites(child, isoPath, layout, allocator, writes, wipes);
+            return;
+        }
+
+        if (node.HostFile is null)
+            return;
+
+        uint need = SectorAllocator.RequiredSectors(node.FileSize);
+        if (!node.IsExisting)
+        {
+            uint target = AllocateOrThrow(allocator, layout, need, node.FileSize, isoPath);
+            node.StartSector = target;
+            writes.Add(new FileWritePlan(node, node.HostFile, target, need));
+            return;
+        }
+
+        uint oldSectors = node.OriginalSectorCount;
+        if (need > oldSectors)
+        {
+            uint target = AllocateOrThrow(allocator, layout, need, node.FileSize, isoPath);
+            node.StartSector = target;
+            writes.Add(new FileWritePlan(node, node.HostFile, target, need));
+            if (oldSectors > 0)
+                wipes.Add(new SectorWipe(node.OriginalStartSector, oldSectors));
+        }
+        else
+        {
+            node.StartSector = node.OriginalStartSector;
+            writes.Add(new FileWritePlan(node, node.HostFile, node.OriginalStartSector, oldSectors));
+        }
+    }
+
+    private static void PlanDirectoryTables(PatchNode node, string isoPath, SectorLayout layout,
+        SectorAllocator allocator, List<TableWritePlan> writes, List<SectorWipe> wipes)
+    {
+        if (!node.IsDirectory)
+            return;
+
+        if (node.ChildrenLoaded)
+        {
+            foreach (PatchNode child in node.Children.Values.OrderBy(static c => c.Name, StringComparer.Ordinal))
+            {
+                if (child.IsDirectory && (child.TableDirty || !child.IsExisting))
+                    PlanDirectoryTables(child, isoPath, layout, allocator, writes, wipes);
+            }
+        }
+
+        if (!node.TableDirty)
+            return;
+
+        List<DirectoryEntryTableWriter.DirectoryTableEntry> entries = new();
+        if (node.ChildrenLoaded)
+        {
+            foreach (PatchNode child in node.Children.Values)
+            {
+                entries.Add(new DirectoryEntryTableWriter.DirectoryTableEntry(
+                    child.Name, child.IsDirectory, child.StartSector, child.FileSize, child.Attributes));
+            }
+        }
+
+        AvlNode? table;
+        try
+        {
+            table = DirectoryEntryTableWriter.BuildTable(entries);
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new InvalidDataException(
+                $"Cannot copy into '{node.CanonicalPath}': {ex.Message}", ex);
+        }
+
+        uint tableSize = DirectoryEntryTableWriter.ComputeTableSize(table);
+        byte[] tableBytes = DirectoryEntryTableWriter.SerializeTable(table);
+        uint sectors = (uint)(tableBytes.Length / Constants.SectorSize);
+        uint target;
+        uint reuseSpan = 0;
+        if (node.IsExisting && sectors <= node.OriginalSectorCount)
+        {
+            target = node.OriginalStartSector;
+            reuseSpan = node.OriginalSectorCount;
+        }
+        else
+        {
+            target = AllocateOrThrow(allocator, layout, sectors, (ulong)tableBytes.Length, isoPath);
+            if (node.IsExisting && node.OriginalSectorCount > 0)
+                wipes.Add(new SectorWipe(node.OriginalStartSector, node.OriginalSectorCount));
+        }
+
+        node.StartSector = target;
+        node.FileSize = tableSize;
+        writes.Add(new TableWritePlan(tableBytes, target, reuseSpan));
+    }
+
+    private static void MarkAncestorsDirty(PatchNode node)
+    {
+        for (PatchNode? cursor = node; cursor is not null; cursor = cursor.Parent)
+            cursor.TableDirty = true;
+    }
+
+    private static void ValidateDirectoryEntryName(string name, string contextPath)
+    {
+        if (name.Length is 0 or > Constants.FilenameMaxChars)
+        {
+            throw new InvalidDataException(
+                $"Cannot copy '{contextPath}': directory entry name '{name}' must be " +
+                $"1-{Constants.FilenameMaxChars} characters.");
+        }
+
+        if (name.Contains('/') || name.Contains('\\'))
+        {
+            throw new InvalidDataException(
+                $"Cannot copy '{contextPath}': directory entry name '{name}' contains a path separator.");
+        }
+
+        foreach (char c in name)
+        {
+            if (c > 0xFF)
+            {
+                throw new InvalidDataException(
+                    $"Cannot copy '{contextPath}': directory entry name '{name}' contains " +
+                    $"U+{(int)c:X4}, which is outside the Latin-1/Windows-1252 range XDVDFS stores.");
+            }
         }
     }
 

@@ -161,7 +161,7 @@ printed and the tool exits 1.
 | `--xbe-info <file> <path>` | Original-Xbox XBEH header + certificate (title ID/name, media, region); `--json` adds `hasLogoBitmap` / `hasTitleImage` / `hasSaveImage` |
 | `--xbe-image <file> <path> --type logo\|title\|save -o <out.png\|out.dds>` | Extract an XBE logo, `$$XTIMAGE` title image or `$$XSIMAGE` save image as PNG or DDS |
 | `--copy-out <iso> <path> <dest>` | Copy a file or directory out of an image |
-| `--copy-in <iso> <host> <path>` | Patch a host file into an image (replace or add; writes `<iso>.old` unless `--no-backup`) |
+| `--copy-in <iso> <host> <path>` | Patch a host file or directory into an image (replace/add; directories merge recursively; writes `<iso>.old` unless `--no-backup`) |
 | `-V <file1.xiso> ...` | Deep integrity audit: header, tree, sector bounds, cycles, attributes; prints `Optimized: yes/no` (the tag is reported, not required) |
 | `--repair <file>` | Fix audit issues in place (`.old` backup; `--dry-run` previews; `--no-backup` skips) |
 | `--salvage <file>` | Rebuild reachable entries from a corrupt image (`--repair-out` overrides output) |
@@ -262,6 +262,7 @@ XISOSharp --skip-sectors 129824 -d ./out redump.iso
 # Copy out / patch in / hashes / headers
 XISOSharp --copy-out game.iso /media ./media_out
 XISOSharp --copy-in game.iso ./my-config.ini /config.ini
+XISOSharp --copy-in game.iso ./mods /mods
 XISOSharp --sha256 game.iso
 XISOSharp --xbe-info game.iso /default.xbe
 XISOSharp title-info game360.iso

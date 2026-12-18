@@ -586,15 +586,15 @@ public static void CopyOut(string isoPath, string internalPath, string destPath)
 
 #### `CopyIn`
 
-Copies a host file into an XISO image, modifying it in place: replaces the entry at `internalPath` when it exists, or adds it as a new file when only its parent directory exists. A `.old` backup of the pre-patch image is written first unless `createBackup` is false.
+Copies a host file or directory into an XISO image, modifying it in place: a file replaces the entry at `internalPath` when it exists, or adds a new file when only its parent directory exists; a directory merges recursively (existing subdirectories merge, existing files are replaced, new files and empty directories are added). A `.old` backup of the pre-patch image is written first (an existing backup is kept) unless `createBackup` is false.
 
 ```csharp
 public static void CopyIn(string isoPath, string hostFile, string internalPath, bool createBackup = true)
 ```
 
 **Exceptions**:
-- `FileNotFoundException` — host file does not exist
-- `InvalidDataException` — path malformed, parent missing, target is a directory, or data does not fit in free space
+- `FileNotFoundException` - host path does not exist
+- `InvalidDataException` - path malformed, parent missing, type conflicts, invalid/colliding names, or data does not fit in free space
 - `XisoFormatException` — not a valid XISO image
 - `IOException` — read or write errors
 
