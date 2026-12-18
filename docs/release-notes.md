@@ -75,6 +75,9 @@ CLI and GUI. No public API or CLI flag additions.**
 - Restored the `net8.0`/`net9.0` `Microsoft.SourceLink.GitHub` 10.0.403 pin
   after a later dependency bump reintroduced the `System.IO.Hashing` warning;
   `net10.0`/`net11.0` use 11.0.101. Release builds are warning-free again.
+- `XISOSharp.AotSmoke` now pins `KnownILCompilerPack` to 11.0.1 and drops the
+  explicit `Microsoft.DotNet.ILCompiler` reference, fixing NativeAOT publish
+  on SDK 11.0.101.
 - Package validation baseline moves from 2.1.1 to 2.2.0.
 
 ### Tests

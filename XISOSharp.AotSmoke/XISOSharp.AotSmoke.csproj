@@ -18,11 +18,11 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Keep the AOT compiler pinned to the .NET 11 servicing release used by
-         the rest of the solution. Updating the implicit pack avoids the
-         "explicit PackageReference" versioning warning from the ILCompiler
-         targets. -->
-    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="11.0.0" />
+    <!-- Keep the implicit AOT compiler pack pinned to the .NET 11 servicing
+         release used by the rest of the solution. Do not add an explicit
+         Microsoft.DotNet.ILCompiler PackageReference: that triggers the
+         "Delete explicit PackageReference" versioning warning. -->
+    <KnownILCompilerPack Update="Microsoft.DotNet.ILCompiler" ILCompilerPackVersion="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>
@@ -30,7 +30,6 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.DotNet.ILCompiler" Version="11.0.1" />
     <PackageReference Include="Microsoft.NET.ILLink.Tasks" Version="11.0.1" />
     <PackageReference Include="Roslynator.Analyzers" Version="5.1.0">
       <PrivateAssets>all</PrivateAssets>

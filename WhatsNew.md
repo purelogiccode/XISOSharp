@@ -25,8 +25,9 @@ CLI flag additions.
   inherited pipes; Xbox 360 XEX thumbnails and single-file screenshot paths
   work.
 - **Build:** `net8.0`/`net9.0` keep the warning-free SourceLink 10.0.403 pin;
-  `net10.0`/`net11.0` use 11.0.101. Package validation baseline moves to
-  2.2.0.
+  `net10.0`/`net11.0` use 11.0.101. The NativeAOT smoke project pins
+  `KnownILCompilerPack` 11.0.1 correctly for SDK 11.0.101. Package validation
+  baseline moves to 2.2.0.
 
 See [docs/release-notes.md](docs/release-notes.md) for the full list.
 
