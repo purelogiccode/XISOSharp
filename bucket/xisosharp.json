@@ -1,18 +1,18 @@
 {
   "$schema": "https://raw.githubusercontent.com/ScoopInstaller/Scoop/master/schema.json",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "description": "Create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc images.",
   "homepage": "https://github.com/purelogiccode/XISOSharp",
   "license": "MIT",
   "depends": "dotnet-sdk",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/purelogiccode/XISOSharp/releases/download/2.2.0/release_2.2.0_win-x64.zip",
-      "hash": "9f6b1c408c5af5208df4427921745f76947f0aea3233de787137f43bfcccdd85"
+      "url": "https://github.com/purelogiccode/XISOSharp/releases/download/2.2.1/release_2.2.1_win-x64.zip",
+      "hash": "c42e9c9038166f36ab165495a3f851b713c52b13d481069a0577cfdd9109f0ed"
     },
     "arm64": {
-      "url": "https://github.com/purelogiccode/XISOSharp/releases/download/2.2.0/release_2.2.0_win-arm64.zip",
-      "hash": "f7a26c42da465acb4dbcf871e4afb8fa369bd121b7af3df2876dce27d18423ee"
+      "url": "https://github.com/purelogiccode/XISOSharp/releases/download/2.2.1/release_2.2.1_win-arm64.zip",
+      "hash": "2721b35ec5435e7a2aee3fc572791ae2f3db6f7c4dd20690f71fad063be52b6c"
     }
   },
   "bin": [
