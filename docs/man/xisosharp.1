@@ -45,13 +45,29 @@ xisosharp \- create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc im
 \fBfile-hashes\fR \fIimage\fR [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR] [\fB\-\-json\fR]
 .br
 .B XISOSharp
-\fBdisc-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-sectors\fR \fIsectors.txt\fR] [\fB\-\-skip-sectors\fR \fIN\fR]
+\fBdisc-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-sectors\fR \fIsectors.txt\fR] [\fB\-\-dmi\fR \fIDMI.bin\fR] [\fB\-\-ss\fR \fISS.bin\fR] [\fB\-\-skip-sectors\fR \fIN\fR]
+.br
+\fBdmi-info\fR \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
+.br
+\fBss-info\fR \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR] [\fB\-\-sectors-out\fR \fIout.txt\fR]
+.br
+\fBclean-ss\fR \fIfile\fR [\fB\-o\fR \fIout\fR] [\fB\-\-ssv2\fR] [\fB\-\-fix\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
+.br
+\fBrepair-ss\fR \fIfile\fR [\fB\-o\fR \fIout\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
+.br
+\fBrebuild-ss\fR \fIraw2064\fR [\fB\-o\fR \fIout\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
 .br
 .B XISOSharp
 \fBapply-skeleton\fR \fIskeleton.xiso\fR \fIsource-dir\fR \fB\-o\fR \fIout.iso\fR [\fB\-\-hash\fR \fIfile\fR]
 .br
 .B XISOSharp
 \fBxex-image\fR \fIimage\fR \fIpath\fR \fB\-\-type\fR \fIthumbnail\fR \fB\-o\fR \fIout.png\fR
+.br
+.B XISOSharp
+\fBxrd\fR \fIimage\fR [\fB\-o\fR \fIout.xrd\fR] [\fB\-\-json\fR] [\fB\-\-validate\fR]
+.br
+.B XISOSharp
+\fB\-\-xrd\fR \fIout.xrd\fR \fIimage\fR
 .br
 .B XISOSharp
 \fBtitle-info\fR \fIimage\fR [\fB\-\-json\fR]
@@ -109,9 +125,10 @@ Show volume descriptor metadata and per-entry details.
 .B \-\-ls \fIfile\fR [\fIpath\fR]
 List the names in one directory without recursion.
 .TP
-.B \-V \fIfile\fR ...
+.B \-V \fIfile\fR ... [\fB\-\-deep\fR|\fB\-\-verify\-data\fR]
 Audit one or more images (header, tree, sector bounds, cycles) or STFS
-packages (SHA-1 hash tree).
+packages (SHA-1 hash tree). With \fB\-\-deep\fR, read every file extent,
+report truncation/overlaps and print per-file SHA-256 hashes.
 .TP
 .B \-r
 Rewrite each ISO as an optimized ISO. The output is byte-identical to
@@ -129,7 +146,10 @@ Compare the file trees of two sources. Both sides accept ISO, CISO, CCI, split
 sets, GOD, STFS packages, ZAR and host directories.
 .TP
 .B rebuild \fIsource\fR [\fIvideo.iso\fR] [\fIfiller\fR|\fIseed\fR] [\fIsu...\fR] \fB\-o\fR \fIredump.iso\fR
-Rebuild a Redump-style ISO from an extracted XISO and its parts.
+Rebuild a Redump-style ISO from an extracted XISO and its parts. Use
+\fB\-\-rebuild-mode playable\fR (or \fB\-\-allow-missing-filler\fR) for an
+explicitly lossy zero-filled rebuild; \fB\-\-allow-missing-video\fR writes only
+the game-partition XISO.
 .TP
 .B build-image [\fIsourceDir\fR] [\fIoutput.iso\fR] \fB\-m\fR \fIhost:image\fR
 Build an image from ordered \fBwax\fR remap rules; reads a
@@ -154,19 +174,52 @@ Compute CRC32, MD5, SHA-1, SHA-256 and SHA3-256 in one pass.
 .B verify-hashes \fIimage\fR \fIhash-file\fR
 Verify a \fI*.hash\fR sidecar produced by \fB\-\-petrify\fR.
 .TP
-.B verify-dat \fIdat\fR \fIimage\fR ...
-Match whole images against a Redump-style XML DAT by size and MD5/SHA-1/CRC32;
-report verified, ambiguous, not-in-DAT and missing entries.
+.B verify-dat \fIdat\fR \fIimage\fR|\fIdir\fR ... [\fB\-\-recursive\fR|\fB\-\-batch\fR]
+Match whole images against a plain, gzip or zip Redump/No-Intro/Logiqx XML DAT
+(\fIrom\fR/\fIdisk\fR/\fIfile\fR entries) by size and MD5/SHA-1/CRC32; report
+verified, ambiguous, not-in-DAT and missing entries. Directories scan supported
+images deterministically with \fB\-\-recursive\fR.
 .TP
 .B file-hashes \fIimage\fR [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR]
 Generate a per-file sidecar for ISO, split ISO, CISO, CCI, GOD, STFS or ZAR.
 .TP
 .B disc-info \fIimage\fR
 Report XGD type/wave, video and game partition ranges, PFI layer break,
-security-sector ranges and Redump-size consistency warnings.
+security-sector ranges and Redump-size consistency warnings. Parses explicit
+\fB\-\-dmi\fR/\fB\-\-ss\fR sidecars or sibling \fIDMI.bin\fR/\fISS.bin\fR.
+.TP
+.B dmi-info \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
+Parse Xbox DMI metadata (XGD1/XGD2/3, Media ID, PFI CRC, signature, checksum).
+.TP
+.B ss-info \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
+Parse full Xbox security-sector metadata (layout, ranges, challenges, hashes).
+.TP
+.B clean-ss \fIfile\fR [\fB\-o\fR \fIout\fR] [\fB\-\-ssv2\fR] [\fB\-\-fix\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
+Fixed-angle clean an XGD1/XGD2/XGD3 security sector (atomic write; in-place
+backup unless \fB\-\-no-backup\fR/\fB\-o\fR).
+.TP
+.B repair-ss \fIfile\fR [\fB\-o\fR \fIout\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
+Repair an XGD2/XGD3 security sector from its decrypted challenge table.
+.TP
+.B rebuild-ss \fIraw2064\fR [\fB\-o\fR \fIout\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
+Rebuild a 2048-byte Redump-style security sector from a raw 2064-byte lead-out
+sector.
 .TP
 .B apply-skeleton \fIskeleton.xiso\fR \fIsource-dir\fR \fB\-o\fR \fIout.iso\fR [\fB\-\-hash\fR \fIfile\fR]
 Restore file data into a \fB\-\-petrify\fR skeleton and verify the optional hash.
+.TP
+.B stfs-info \fIpackage\fR [\fB\-\-validate\fR] [\fB\-\-json\fR]
+Report STFS package layout, XContent title fields and an optional structured
+validation report.
+.TP
+.B god-info \fIheader\fR|\fIdata\fR [\fB\-\-json\fR]
+Report GOD/SVOD volume layout, fragments and optional title metadata.
+.TP
+.B xrd \fIimage\fR [\fB\-o\fR \fIout.xrd\fR] [\fB\-\-json\fR] [\fB\-\-validate\fR]
+Generate SabreTools-compatible XRD archival metadata (XGD type/wave, ringcode,
+XBE/XEX certificate, Redump/raw/cooked/video/filler hashes, file/directory
+tables); non-Redump/container inputs carry explicit unknown markers. Flag form:
+\fB\-\-xrd\fR \fIout.xrd\fR \fIimage\fR.
 .TP
 .B title-info \fIimage\fR
 Show title metadata from XBE/XEX, XDBF/XSRC or GOD/STFS XContent headers.
@@ -253,10 +306,40 @@ How to handle host-unsafe entry names during extraction.
 Copy a file or directory out of an image.
 .TP
 .B \-\-copy-in \fIiso\fR \fIhost\fR \fIpath\fR
-Copy a host file into an image in place.
+Copy a host file or directory into an image in place.
+.TP
+.B \-\-remove \fIiso\fR \fIpath\fR [\fB\-\-recursive\fR]
+Remove a file or empty directory in place; \fB\-\-recursive\fR removes a
+non-empty directory subtree. Freed extents are wiped and reusable.
+.TP
+.B \-\-move \fIiso\fR \fIsrc\fR \fIdst\fR, \-\-rename \fIiso\fR \fIsrc\fR \fIdst\fR
+Move or rename a file or directory inside an image; collisions and self-subtree
+moves are rejected.
+.TP
+.B \-\-mkdir \fIiso\fR \fIpath\fR
+Create an empty directory (standard 0xFF sector table) in an image.
+.TP
+.B \-\-set-attrs \fIiso\fR \fIpath\fR \fIattrs\fR [\fB\-\-recursive\fR]
+Set attributes from comma-separated names (\fIro\fR, \fIhid\fR, \fIsys\fR,
+\fIarc\fR, \fInor\fR, \fIdirectory\fR) or a hex/decimal byte; reserved bits are
+masked and the directory bit follows the entry type. \fB\-\-recursive\fR applies
+to all descendants of a directory.
 .TP
 .B \-\-no-backup
-Skip the \fI.old\fR backup for \fB\-\-copy-in\fR and \fB\-\-repair\fR.
+Skip the \fI.old\fR backup for \fB\-\-copy-in\fR, mutation verbs and
+\fB\-\-repair\fR.
+.TP
+.B \-\-allow-grow, \-\-grow
+With \fB\-\-copy-in\fR or mutation verbs, append sectors when data or rebuilt
+tables do not fit the existing free ranges and update volume descriptors.
+.TP
+.B \-\-dry-run
+With \fB\-\-repair\fR, preview fixes; with \fB\-\-copy-in\fR or mutation verbs,
+validate without writing or creating a backup.
+.TP
+.B \-\-recursive
+With \fB\-\-remove\fR remove a non-empty directory subtree; with
+\fB\-\-set-attrs\fR apply attributes to all descendants.
 .TP
 .B \-\-md5 \fIiso\fR [\fIpath\fR]
 Compute MD5 hashes of files inside the image.
@@ -306,11 +389,12 @@ Rewrite mode: keep the source dirent attribute bits instead of the
 extract-xiso parity defaults.
 .TP
 .B \-\-file-time \fIvalue\fR
-Fixed FILETIME for create, pack and build-image (ISO-8601, raw, hex,
-\fInow\fR or \fI0\fR).
+Fixed FILETIME for create, pack, build-image and directory compress
+(ISO-8601, raw, hex, \fInow\fR or \fI0\fR).
 .TP
 .B \-\-deterministic
-Alias for \fB\-\-file-time 0\fR; also accepted for rewrite.
+Alias for \fB\-\-file-time 0\fR; also accepted for rewrite and directory
+compress.
 .TP
 .B \-\-strict-names
 Fail before writing when a path component exceeds the Xbox 42-character limit
@@ -322,7 +406,7 @@ conversion, ZAR creation and multi-image checksum/hash/audit/list/tree/rewrite.
 Output is byte-identical to \fB\-\-jobs 1\fR.
 .TP
 .B \-\-symlink-mode \fIfollow|skip|reject\fR
-Create-time link policy for \fB\-c\fR, \fB\-\-pack\fR, \fBbuild-image\fR and
+Link policy for \fB\-c\fR, \fB\-\-pack\fR, \fB\-\-copy-in\fR, \fBbuild-image\fR and
 \fBapply-skeleton\fR. \fIfollow\fR packs file links as target content and skips
 directory reparse points; \fIskip\fR omits both; \fIreject\fR fails with the
 link path.
@@ -389,7 +473,8 @@ Zero filler gaps.
 Truncate after the last file extent.
 .TP
 .B \-\-petrify
-Write a skeleton image plus a SHA-1 \fI.hash\fR sidecar.
+Write a skeleton image plus a per-file hash sidecar (default SHA-1; use
+\fB\-\-petrify\-hash\fR \fIsha1\fR|\fIsha256\fR|\fImd5\fR to select the algorithm).
 .TP
 .B \-\-update
 Extract the system update \fIsu20076000_00000000\fR.
@@ -463,7 +548,8 @@ CCI/CCIM container, optionally split.
 ZArchive (zstd) archive.
 .TP
 .I *.hash
-SHA-1 sidecar written by \fB\-\-petrify\fR or verified by \fBverify-hashes\fR.
+Per-file digest sidecar written by \fB\-\-petrify\fR (SHA-1, SHA-256 or MD5,
+detected by digest length) or verified by \fBverify-hashes\fR.
 .SH EXAMPLES
 Extract an image into a directory:
 .PP

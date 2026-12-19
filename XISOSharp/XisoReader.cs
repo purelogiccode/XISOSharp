@@ -382,13 +382,27 @@ public static class XisoReader
     /// <param name="requireOptimizedTag">
     /// Whether a missing optimized tag is an audit issue (default <c>true</c>).
     /// </param>
-    public static AuditResult AuditXiso(IBlockDevice dev, string isoName, bool requireOptimizedTag)
+    public static AuditResult AuditXiso(IBlockDevice dev, string isoName, bool requireOptimizedTag) =>
+        AuditXiso(dev, isoName, new XisoAuditOptions { RequireOptimizedTag = requireOptimizedTag });
+
+    /// <summary>
+    /// Block-device overload of <see cref="AuditXiso(string, XisoAuditOptions)"/>.
+    /// </summary>
+    public static AuditResult AuditXiso(IBlockDevice dev, string isoName, XisoAuditOptions options)
     {
+        ArgumentNullException.ThrowIfNull(dev);
+        ArgumentNullException.ThrowIfNull(options);
+        ValidateAuditOptions(options);
+        options.CancellationToken.ThrowIfCancellationRequested();
         try
         {
             (uint rootDirSector, uint rootDirSize, long discLseek) = VerifyXiso(dev, isoName);
             using BlockDeviceStream stream = new(dev, leaveOpen: true);
-            return AuditStream(stream, stream.Length, rootDirSector, rootDirSize, discLseek, requireOptimizedTag);
+            return AuditStream(stream, stream.Length, rootDirSector, rootDirSize, discLseek, options);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (XisoEmptyException)
         {
@@ -398,7 +412,7 @@ public static class XisoReader
             // the header to report IsOptimized at the right offset.
             using BlockDeviceStream stream = new(dev, leaveOpen: true);
             long discLseek = FindDeviceHeader(dev)?.DiscLseek ?? 0;
-            return AuditEmptyVolume(stream, discLseek, requireOptimizedTag);
+            return AuditEmptyVolume(stream, discLseek, options);
         }
         catch (Exception ex)
         {
@@ -662,6 +676,14 @@ public static class XisoReader
 
         /// <summary>True for the structural "." / ".." records.</summary>
         internal bool Structural;
+
+        /// <summary>
+        /// True when the entry is excluded from a rewrite by the
+        /// <see cref="Logger.RemoveSystemUpdate"/> filter. The walk still visits
+        /// the surrounding AVL links, but the entry is not inserted into the
+        /// rewrite tree and its subtree is not descended.
+        /// </summary>
+        internal bool Filtered;
     }
 
     /// <summary>
@@ -799,8 +821,15 @@ public static class XisoReader
             // are still traversed by the caller.
             bool structuralEntry = filename is "." or "..";
 
+            // FIX-01: prune $SystemUpdate entries before they are inserted into
+            // the rewrite AVL tree. Filtering only in ProcessTocEntry left the
+            // directory node behind in the parent table (serialized as an empty
+            // directory) and never filtered regular files.
+            bool filtered = mode == ExtractMode.GenerateAvl && Logger.RemoveSystemUpdate &&
+                            string.Equals(filename, "$SystemUpdate", StringComparison.OrdinalIgnoreCase);
+
             AvlNode? avl = null;
-            if (!structuralEntry && mode == ExtractMode.GenerateAvl)
+            if (!structuralEntry && !filtered && mode == ExtractMode.GenerateAvl)
             {
                 // Attribute policy (BUG-LIB-034 revisited): extract-xiso discards the
                 // source attribute byte and re-encodes DIR/ARC defaults unconditionally
@@ -837,6 +866,7 @@ public static class XisoReader
                 Filename = filename,
                 Avl = avl,
                 Structural = structuralEntry,
+                Filtered = filtered,
             };
         }
     }
@@ -865,7 +895,7 @@ public static class XisoReader
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (entry.Structural)
+        if (entry.Structural || entry.Filtered)
         {
             return;
         }
@@ -2594,8 +2624,6 @@ public static class XisoReader
 
         (uint rootDirSect, uint rootDirSize, long discLseek) = VerifyXiso(fs, name, skipSectors);
 
-        Logger.XboxDiscLseek = discLseek;
-
         string isoName = shortName ?? name;
 
         // Extraction always runs against a destination filesystem: a custom store,
@@ -3333,8 +3361,21 @@ public static class XisoReader
     /// <returns>An <see cref="AuditResult"/> describing the outcome.</returns>
     /// <exception cref="FileNotFoundException">Thrown when the file does not exist.</exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
-    public static AuditResult AuditXiso(string isoPath, bool requireOptimizedTag)
+    public static AuditResult AuditXiso(string isoPath, bool requireOptimizedTag) =>
+        AuditXiso(isoPath, new XisoAuditOptions { RequireOptimizedTag = requireOptimizedTag });
+
+    /// <summary>
+    /// Performs a deep audit of an XISO image with explicit
+    /// <see cref="XisoAuditOptions"/>. In addition to the structural walk,
+    /// setting <see cref="XisoAuditOptions.VerifyData"/> reads every file extent,
+    /// reports short/unreadable data, detects sector-extent overlaps and
+    /// computes per-file hashes.
+    /// </summary>
+    public static AuditResult AuditXiso(string isoPath, XisoAuditOptions options)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        ValidateAuditOptions(options);
+        options.CancellationToken.ThrowIfCancellationRequested();
         VolumeInfo volInfo = GetVolumeInfo(isoPath);
         if (!volInfo.IsValid)
         {
@@ -3355,17 +3396,31 @@ public static class XisoReader
 
         if (volInfo is { RootDirSector: 0, RootDirSize: 0 })
         {
-            return AuditEmptyVolume(fs, volInfo.DiscLseek, requireOptimizedTag);
+            return AuditEmptyVolume(fs, volInfo.DiscLseek, options);
         }
 
         return AuditStream(fs, fs.Length, volInfo.RootDirSector, volInfo.RootDirSize, volInfo.DiscLseek,
-            requireOptimizedTag);
+            options);
     }
 
-    private static AuditResult AuditEmptyVolume(Stream stream, long discLseek, bool requireOptimizedTag)
+    private static void ValidateAuditOptions(XisoAuditOptions options)
+    {
+        if (!options.VerifyData)
+            return;
+        HashAlgorithmName algorithm = options.HashAlgorithm;
+        if (algorithm != HashAlgorithmName.SHA1 &&
+            algorithm != HashAlgorithmName.SHA256 &&
+            algorithm != HashAlgorithmName.MD5)
+        {
+            throw new ArgumentException($"Unsupported audit hash algorithm: {algorithm.Name}",
+                nameof(options));
+        }
+    }
+
+    private static AuditResult AuditEmptyVolume(Stream stream, long discLseek, XisoAuditOptions options)
     {
         bool isOptimized = ProbeOptimizedTag(stream, discLseek, out bool tagReadFailed);
-        if (!isOptimized && requireOptimizedTag)
+        if (!isOptimized && options.RequireOptimizedTag)
         {
             string issue = tagReadFailed
                 ? "Could not read optimized tag (file too short)."
@@ -3373,7 +3428,14 @@ public static class XisoReader
             return new AuditResult(false, 0, 0, [issue]) { IsOptimized = false };
         }
 
-        return new AuditResult(true, 0, 0, []) { IsOptimized = isOptimized };
+        return new AuditResult(true, 0, 0, [])
+        {
+            IsOptimized = isOptimized,
+            DataVerified = options.VerifyData,
+            FileHashes = options.VerifyData
+                ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                : null,
+        };
     }
 
     /// <summary>
@@ -3432,13 +3494,13 @@ public static class XisoReader
     /// read stream (file or <see cref="BlockDeviceStream"/>).
     /// </summary>
     private static AuditResult AuditStream(
-        Stream stream, long length, uint rootDirSector, uint rootDirSize, long discLseek, bool requireOptimizedTag)
+        Stream stream, long length, uint rootDirSector, uint rootDirSize, long discLseek, XisoAuditOptions options)
     {
         List<string> issues = new();
         int filesChecked = 0;
         int dirsChecked = 0;
         bool isOptimized = ProbeOptimizedTag(stream, discLseek, out bool tagReadFailed);
-        if (!isOptimized && requireOptimizedTag)
+        if (!isOptimized && options.RequireOptimizedTag)
         {
             issues.Add(tagReadFailed
                 ? "Could not read optimized tag (file too short)."
@@ -3465,11 +3527,134 @@ public static class XisoReader
         }
 
         HashSet<long> visited = new();
+        List<AuditFileExtent> fileExtents = [];
+        List<AuditExtent> occupied = [];
+        if (rootDirSize > 0)
+        {
+            occupied.Add(new AuditExtent("/", rootDirSector,
+                ((long)rootDirSize + Constants.SectorSize - 1) / Constants.SectorSize));
+        }
 
         AuditWalk(stream, rootDirStart, rootDirStart, rootDirSize, "/", length, discLseek, issues, visited,
-            ref filesChecked, ref dirsChecked);
+            ref filesChecked, ref dirsChecked, options, fileExtents, occupied);
 
-        return new AuditResult(issues.Count == 0, filesChecked, dirsChecked, issues) { IsOptimized = isOptimized };
+        long bytesChecked = 0;
+        Dictionary<string, string>? fileHashes = null;
+        if (options.VerifyData)
+        {
+            fileHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            AuditExtentOverlaps(occupied, issues);
+            bytesChecked = AuditVerifyData(stream, fileExtents, options, issues, fileHashes);
+        }
+
+        return new AuditResult(issues.Count == 0, filesChecked, dirsChecked, issues)
+        {
+            IsOptimized = isOptimized,
+            DataVerified = options.VerifyData,
+            BytesChecked = bytesChecked,
+            FileHashes = fileHashes,
+        };
+    }
+
+    private static void AuditExtentOverlaps(List<AuditExtent> occupied, List<string> issues)
+    {
+        if (occupied.Count < 2)
+        {
+            return;
+        }
+
+        List<AuditExtent> sorted = occupied
+            .OrderBy(static extent => extent.StartSector)
+            .ThenBy(static extent => extent.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        AuditExtent previous = sorted[0];
+        for (int i = 1; i < sorted.Count; i++)
+        {
+            AuditExtent current = sorted[i];
+            long previousEnd = previous.StartSector + previous.SectorCount;
+            if (current.StartSector < previousEnd)
+            {
+                issues.Add(
+                    $"Sector extent overlap: '{previous.Path}' ({previous.StartSector}..{previousEnd - 1}) " +
+                    $"overlaps '{current.Path}' ({current.StartSector}..{current.StartSector + current.SectorCount - 1}).");
+            }
+
+            if (current.StartSector + current.SectorCount > previousEnd)
+            {
+                previous = current;
+            }
+        }
+    }
+
+    private static long AuditVerifyData(Stream stream, List<AuditFileExtent> fileExtents, XisoAuditOptions options,
+        List<string> issues, Dictionary<string, string> fileHashes)
+    {
+        options.CancellationToken.ThrowIfCancellationRequested();
+        options.Progress?.Report(new ProgressInfo(ProgressInfoType.FileCount, Count: fileExtents.Count));
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(1 << 20);
+        long bytesChecked = 0;
+        int filesDone = 0;
+        try
+        {
+            foreach (AuditFileExtent extent in fileExtents)
+            {
+                options.CancellationToken.ThrowIfCancellationRequested();
+                using IncrementalHash hasher = IncrementalHash.CreateHash(options.HashAlgorithm);
+                long remaining = extent.Size;
+                long reported = 0;
+                bool complete = true;
+                if (remaining > 0)
+                {
+                    try
+                    {
+                        stream.Seek(extent.ByteOffset, SeekOrigin.Begin);
+                        while (remaining > 0)
+                        {
+                            options.CancellationToken.ThrowIfCancellationRequested();
+                            int toRead = (int)Math.Min(buffer.Length, remaining);
+                            int read = stream.Read(buffer, 0, toRead);
+                            if (read <= 0)
+                            {
+                                complete = false;
+                                issues.Add(
+                                    $"File '{extent.Path}' is truncated: expected {extent.Size} bytes, " +
+                                    $"read {reported} bytes.");
+                                break;
+                            }
+
+                            hasher.AppendData(buffer, 0, read);
+                            remaining -= read;
+                            reported += read;
+                            bytesChecked += read;
+                            options.Progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                                Count: extent.Size, Path: extent.Path, Size: reported));
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        complete = false;
+                        issues.Add($"File '{extent.Path}' could not be read: {ex.Message}");
+                    }
+                }
+
+                if (complete)
+                {
+                    byte[] digest = hasher.GetHashAndReset();
+                    fileHashes[extent.Path] = Convert.ToHexString(digest).ToLowerInvariant();
+                }
+
+                filesDone++;
+                options.Progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                    Count: filesDone, Path: extent.Path, Size: extent.Size));
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        options.Progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+        return bytesChecked;
     }
 
     private static void AuditWalk(
@@ -3484,6 +3669,9 @@ public static class XisoReader
         HashSet<long> visited,
         ref int filesChecked,
         ref int dirsChecked,
+        XisoAuditOptions options,
+        List<AuditFileExtent> fileExtents,
+        List<AuditExtent> occupied,
         // Recursion-depth bound (#16 hardening); kept explicit by design.
         // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
         int depth = 0)
@@ -3624,7 +3812,7 @@ public static class XisoReader
                 }
 
                 AuditParsedEntry(fs, entry, path, fileLength, discLseek, issues, ref filesChecked, ref dirsChecked,
-                    depth);
+                    depth, options, fileExtents, occupied);
 
                 if (rOffset != 0 && rOffset != Constants.PadShort)
                 {
@@ -3649,7 +3837,7 @@ public static class XisoReader
                 AuditEntry entry = pending[^1];
                 pending.RemoveAt(pending.Count - 1);
                 AuditParsedEntry(fs, entry, path, fileLength, discLseek, issues, ref filesChecked, ref dirsChecked,
-                    depth);
+                    depth, options, fileExtents, occupied);
                 if (entry.Right != 0 && entry.Right != Constants.PadShort)
                 {
                     long rightSeek = tableStart + ((long)entry.Right * Constants.DwordSize);
@@ -3684,7 +3872,10 @@ public static class XisoReader
         List<string> issues,
         ref int filesChecked,
         ref int dirsChecked,
-        int depth)
+        int depth,
+        XisoAuditOptions options,
+        List<AuditFileExtent> fileExtents,
+        List<AuditExtent> occupied)
     {
         // Structural "." / ".." records are skipped by every walker (their
         // children are still traversed); real entries with host-unsafe
@@ -3732,8 +3923,11 @@ public static class XisoReader
                         $"Directory '{path}{entry.Filename}' size {entry.FileSize} (ends at {endOffset}) exceeds file length {fileLength}.");
                 }
 
+                occupied.Add(new AuditExtent(path + entry.Filename + "/", entry.StartSector,
+                    ((long)entry.FileSize + Constants.SectorSize - 1) / Constants.SectorSize));
                 AuditWalk(fs, sectorOffset, sectorOffset, entry.FileSize, path + entry.Filename + "/", fileLength,
-                    discLseek, issues, new HashSet<long>(), ref filesChecked, ref dirsChecked, depth + 1);
+                    discLseek, issues, new HashSet<long>(), ref filesChecked, ref dirsChecked,
+                    options, fileExtents, occupied, depth + 1);
             }
         }
         else
@@ -3747,6 +3941,11 @@ public static class XisoReader
                     issues.Add(
                         $"File '{path}{entry.Filename}' size {entry.FileSize} (ends at {endOffset}) exceeds file length {fileLength}.");
                 }
+
+                string filePath = path + entry.Filename;
+                fileExtents.Add(new AuditFileExtent(filePath, sectorOffset, entry.FileSize));
+                occupied.Add(new AuditExtent(filePath, entry.StartSector,
+                    ((long)entry.FileSize + Constants.SectorSize - 1) / Constants.SectorSize));
             }
         }
     }
@@ -3759,6 +3958,12 @@ public static class XisoReader
         byte RawAttributes,
         string Filename,
         bool Structural);
+
+    /// <summary>A file extent collected during the audit walk.</summary>
+    private sealed record AuditFileExtent(string Path, long ByteOffset, uint Size);
+
+    /// <summary>A sector span used for overlap detection in deep audits.</summary>
+    private sealed record AuditExtent(string Path, long StartSector, long SectorCount);
 
     /// <summary>
     /// Returns the names of all entries in the specified directory within an XISO image,
@@ -3896,6 +4101,26 @@ public static class XisoReader
     {
         using Stream fs = OpenImageStream(isoPath);
         return GetEntryInfo(fs, isoPath, internalPath);
+    }
+
+    /// <summary>
+    /// Non-throwing path lookup variant of <see cref="GetEntryInfo(string, string)"/>:
+    /// returns <c>true</c> when the internal path exists and places its metadata in
+    /// <paramref name="entry"/>; a missing path returns <c>false</c> with
+    /// <paramref name="entry"/> <c>null</c>.
+    /// </summary>
+    public static bool TryGetEntryInfo(string isoPath, string internalPath, out EntryInfo? entry)
+    {
+        entry = GetEntryInfo(isoPath, internalPath);
+        return entry is not null;
+    }
+
+    /// <summary>Stream overload of <see cref="TryGetEntryInfo(string, string, out EntryInfo?)"/>.</summary>
+    public static bool TryGetEntryInfo(Stream imageStream, string imageName, string internalPath,
+        out EntryInfo? entry)
+    {
+        entry = GetEntryInfo(imageStream, imageName, internalPath);
+        return entry is not null;
     }
 
     /// <summary>
@@ -4430,6 +4655,16 @@ public static class XisoReader
         XisoPatcher.CopyIntoImage(isoPath, hostFile, internalPath, createBackup);
 
     /// <summary>
+    /// Copies a host file or directory into an XISO image with explicit patch
+    /// options (backup, grow, dry-run, symlink policy, cancellation, progress,
+    /// per-operation logging). See
+    /// <see cref="XisoPatcher.CopyIntoImage(string,string,string,XisoPatchOptions)"/>.
+    /// </summary>
+    public static void CopyIn(string isoPath, string hostFile, string internalPath,
+        XisoPatchOptions options) =>
+        XisoPatcher.CopyIntoImage(isoPath, hostFile, internalPath, options);
+
+    /// <summary>
     /// Repairs the class-C issues of an XISO image in place (TODO #26, Phase 1;
     /// facade over <see cref="XisoRepairer.RepairInPlace"/>): reserved attribute
     /// bits, a missing optimized tag, and path separators in filenames.
@@ -4727,8 +4962,8 @@ public static class XisoReader
     /// <summary>
     /// Computes a per-file hash sidecar for any supported image or container:
     /// plain/split ISO, CISO, CCI, GOD/SVOD, STFS and ZAR. The default SHA-1
-    /// format matches <see cref="XisoSkeleton.Petrify"/>'s <c>.hash</c> and is
-    /// consumed by <see cref="XisoSkeleton.VerifyHashes"/>.
+    /// format matches <c>XisoSkeleton.Petrify</c>'s <c>.hash</c> and is
+    /// consumed by <c>XisoSkeleton.VerifyHashes</c>.
     /// </summary>
     /// <param name="imagePath">Image or archive path.</param>
     /// <param name="algorithm">
@@ -4743,7 +4978,16 @@ public static class XisoReader
     /// <exception cref="IOException">The image cannot be read.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     public static IReadOnlyList<FileHashEntry> ComputeFileHashSidecar(string imagePath,
-        HashAlgorithmName? algorithm = null, CancellationToken cancellationToken = default)
+        HashAlgorithmName? algorithm = null, CancellationToken cancellationToken = default) =>
+        ComputeFileHashSidecar(imagePath, algorithm, cancellationToken, progress: null);
+
+    /// <summary>
+    /// <see cref="ComputeFileHashSidecar(string, HashAlgorithmName?, CancellationToken)"/>
+    /// with a structured progress channel emitting <see cref="ProgressInfoType.FileAdded"/>
+    /// after each file's digest is computed.
+    /// </summary>
+    public static IReadOnlyList<FileHashEntry> ComputeFileHashSidecar(string imagePath,
+        HashAlgorithmName? algorithm, CancellationToken cancellationToken, IProgress<ProgressInfo>? progress)
     {
         ArgumentException.ThrowIfNullOrEmpty(imagePath);
         HashAlgorithmName hashAlgorithm = algorithm ?? HashAlgorithmName.SHA1;
@@ -4768,6 +5012,8 @@ public static class XisoReader
                 hasher.TransformFinalBlock([], 0, 0);
                 entries.Add(new FileHashEntry(entry.Path, entry.Size, algorithmName,
                     Convert.ToHexString(hasher.Hash!).ToLowerInvariant()));
+                progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                    Count: entries.Count, Path: entry.Path, Size: entry.Size));
             }
 
             return entries;
@@ -4791,6 +5037,8 @@ public static class XisoReader
 
                 entries.Add(new FileHashEntry(entry.Path, checked((long)entry.Size), algorithmName,
                     Convert.ToHexString(digest).ToLowerInvariant()));
+                progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                    Count: entries.Count, Path: entry.Path, Size: checked((long)entry.Size)));
             }
 
             return entries;
@@ -4807,6 +5055,8 @@ public static class XisoReader
             }
 
             entries.Add(new FileHashEntry(path, size, algorithmName, digest.ToLowerInvariant()));
+            progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                Count: entries.Count, Path: path, Size: size));
         }
 
         return entries;
@@ -5358,10 +5608,13 @@ public static class XisoReader
         uint loadAddress = 0;
         uint region = 0;
         uint allowedMediaTypes = 0;
+        string? certificateMediaId = null;
         if ((long)securityOffset + 0x180 <= header.Length)
         {
             imageSize = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)securityOffset + 4));
             loadAddress = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)securityOffset + 0x110));
+            certificateMediaId = XisoDmi.FormatMediaId(
+                header.AsSpan((int)securityOffset + 0x140, 16));
             region = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)securityOffset + 0x178));
             allowedMediaTypes = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)securityOffset + 0x17C));
         }
@@ -5371,6 +5624,8 @@ public static class XisoReader
         uint mediaId = 0;
         uint titleId = 0;
         uint version = 0;
+        uint baseVersion = 0;
+        uint savegameId = 0;
         byte platform = 0;
         byte discNumber = 0;
         byte discCount = 0;
@@ -5378,10 +5633,12 @@ public static class XisoReader
         {
             mediaId = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)executionOffset));
             version = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)executionOffset + 4));
+            baseVersion = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)executionOffset + 8));
             titleId = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)executionOffset + 0x0C));
             platform = header[(int)executionOffset + 0x10];
             discNumber = header[(int)executionOffset + 0x12];
             discCount = header[(int)executionOffset + 0x13];
+            savegameId = BinaryPrimitives.ReadUInt32BigEndian(header.AsSpan((int)executionOffset + 0x14));
         }
 
         // File format info: info size @0, encryption type (u16) @+4, compression type (u16) @+6.
@@ -5409,7 +5666,12 @@ public static class XisoReader
             discNumber,
             discCount,
             encryptionType,
-            compressionType);
+            compressionType)
+        {
+            BaseVersion = baseVersion,
+            SavegameId = savegameId,
+            CertificateMediaId = certificateMediaId,
+        };
     }
 
     /// <summary>Certificate size in bytes (retail XBE certificates are always 464).</summary>
@@ -5540,6 +5802,8 @@ public static class XisoReader
         }
 
         uint baseAddress = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x104));
+        uint headerSize = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x110));
+        uint xbeTimestamp = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x114));
         uint certAddress = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x118));
         uint sectionCount = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x11C));
         uint sectionHeadersAddress = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(0x120));
@@ -5606,6 +5870,10 @@ public static class XisoReader
             HasLogoBitmap = hasLogoBitmap,
             HasTitleImage = hasTitleImage,
             HasSaveImage = hasSaveImage,
+            XbeTimestamp = xbeTimestamp,
+            HeaderSize = headerSize,
+            CertificateOffset = (uint)certOffset,
+            CertificateOffsetMatchesHeaderSize = (ulong)certOffset == headerSize,
         };
     }
 

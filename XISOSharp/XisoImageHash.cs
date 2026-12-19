@@ -33,24 +33,17 @@ public static class XisoImageHash
     /// <summary>
     /// Computes CRC32, MD5, SHA-1, SHA-256 and SHA3-256 in one streaming pass.
     /// </summary>
-    /// <param name="imagePath">Plain ISO, split ISO, CISO or CCI image.</param>
+    /// <param name="imagePath">Plain ISO, split ISO, CISO, CCI or ZArchive image. A ZAR is hashed through its deterministic synthesized virtual XISO view; the tree checksum remains <c>XisoChecksum.ComputeZarChecksum</c>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The five digests and the number of bytes hashed.</returns>
     /// <exception cref="ArgumentException">The path is empty.</exception>
     /// <exception cref="FileNotFoundException">The image does not exist.</exception>
-    /// <exception cref="NotSupportedException">The path is a ZAR archive or an STFS package (not a sector image).</exception>
+    /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
     /// <exception cref="IOException">The image cannot be read.</exception>
     public static XisoImageHashResult Compute(string imagePath, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(imagePath);
         cancellationToken.ThrowIfCancellationRequested();
-
-        if (XisoImageSource.TryDetect(imagePath, out XisoImageSourceInfo? source) && source is not null &&
-            source.Format == XisoImageFormat.Zar)
-        {
-            throw new NotSupportedException(
-                "ZArchive (.zar) files are not sector images; use XisoZarchive.ComputeZarChecksum for a tree hash.");
-        }
 
         using Stream stream = XisoImageSource.OpenRead(imagePath);
         return Compute(stream, cancellationToken);

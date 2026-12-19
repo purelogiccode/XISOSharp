@@ -138,7 +138,13 @@ public static class XisoChecksum
     /// <exception cref="ArgumentException"><paramref name="zarPath"/> is null or empty.</exception>
     /// <exception cref="FileNotFoundException">The archive does not exist.</exception>
     /// <exception cref="InvalidDataException">The archive is malformed.</exception>
-    public static byte[] ComputeZarChecksum(string zarPath, CancellationToken ct = default)
+    public static byte[] ComputeZarChecksum(string zarPath, CancellationToken ct = default) =>
+        ComputeZarChecksum(zarPath, false, ct);
+
+    /// <summary>
+    /// ZArchive tree checksum with optional <c>$SystemUpdate</c> filtering.
+    /// </summary>
+    public static byte[] ComputeZarChecksum(string zarPath, bool removeUpdate, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ct.ThrowIfCancellationRequested();
@@ -155,7 +161,7 @@ public static class XisoChecksum
                                       };
 
         SortedDictionary<string, (bool IsDir, uint Node, ulong Size)> map = new(StringComparer.Ordinal);
-        CollectZarTree(reader, ZArchiveReader.RootNode, string.Empty, map, ct);
+        CollectZarTree(reader, ZArchiveReader.RootNode, string.Empty, map, ct, removeUpdate: removeUpdate);
 
         using IncrementalHash? nativeHasher = SHA3_256.IsSupported
             ? IncrementalHash.CreateHash(HashAlgorithmName.SHA3_256)
@@ -196,11 +202,15 @@ public static class XisoChecksum
         return nativeHasher != null ? nativeHasher.GetHashAndReset() : managedHasher!.GetHashAndReset();
     }
 
-    /// <summary>Returns the lowercase hex representation of <see cref="ComputeZarChecksum"/>.</summary>
+    /// <summary>Returns the lowercase hex representation of <c>ComputeZarChecksum</c>.</summary>
     /// <param name="zarPath">Path to the <c>.zar</c> archive.</param>
     /// <param name="ct">Cancellation token.</param>
     public static string ComputeZarChecksumHex(string zarPath, CancellationToken ct = default) =>
         Convert.ToHexString(ComputeZarChecksum(zarPath, ct)).ToLowerInvariant();
+
+    /// <summary>Hex ZArchive tree checksum with optional <c>$SystemUpdate</c> filtering.</summary>
+    public static string ComputeZarChecksumHex(string zarPath, bool removeUpdate, CancellationToken ct = default) =>
+        Convert.ToHexString(ComputeZarChecksum(zarPath, removeUpdate, ct)).ToLowerInvariant();
 
     /// <summary>
     /// Computes the same deterministic SHA3-256 tree checksum for an XBLA/XBLIG
@@ -257,7 +267,8 @@ public static class XisoChecksum
     // -----------------------------------------------------------------------
 
     private static void CollectZarTree(ZArchiveReader reader, uint node, string parent,
-        SortedDictionary<string, (bool IsDir, uint Node, ulong Size)> map, CancellationToken ct, int depth = 0)
+        SortedDictionary<string, (bool IsDir, uint Node, ulong Size)> map, CancellationToken ct,
+        bool removeUpdate = false, int depth = 0)
     {
         ct.ThrowIfCancellationRequested();
         if (depth > Constants.MaxTocDepth)
@@ -274,11 +285,14 @@ public static class XisoChecksum
                 throw new InvalidDataException($"Invalid ZArchive directory entry in '{parent}'.");
             }
 
+            if (removeUpdate && XisoZarchive.IsSystemUpdateEntry(entry))
+                continue;
+
             string path = parent + "/" + entry.Name;
             map[path] = (entry.IsDirectory, child, entry.Size);
             if (entry.IsDirectory)
             {
-                CollectZarTree(reader, child, path, map, ct, depth + 1);
+                CollectZarTree(reader, child, path, map, ct, removeUpdate, depth + 1);
             }
         }
     }

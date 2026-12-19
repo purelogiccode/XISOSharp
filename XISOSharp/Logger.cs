@@ -40,8 +40,23 @@ public static class Logger
     [AllowNull]
     public static TextWriter Out
     {
-        get => _out;
-        set => _out = value ?? TextWriter.Null;
+        get
+        {
+            for (XisoLogScope.ScopeState? scope = XisoLogScope.Current; scope is not null; scope = scope.Parent)
+            {
+                if (scope.Out is { } writer) return writer;
+            }
+
+            return _out;
+        }
+        set
+        {
+            TextWriter writer = value ?? TextWriter.Null;
+            if (XisoLogScope.Current is { } scope)
+                scope.Out = writer;
+            else
+                _out = writer;
+        }
     }
 
     /// <summary>
@@ -53,15 +68,40 @@ public static class Logger
     [AllowNull]
     public static TextWriter Error
     {
-        get => _error;
-        set => _error = value ?? TextWriter.Null;
+        get
+        {
+            for (XisoLogScope.ScopeState? scope = XisoLogScope.Current; scope is not null; scope = scope.Parent)
+            {
+                if (scope.Error is { } writer) return writer;
+            }
+
+            return _error;
+        }
+        set
+        {
+            TextWriter writer = value ?? TextWriter.Null;
+            if (XisoLogScope.Current is { } scope)
+                scope.Error = writer;
+            else
+                _error = writer;
+        }
     }
 
     private static TextWriter _out = Console.Out;
     private static TextWriter _error = Console.Error;
 
     /// <summary>When <c>true</c>, suppresses all non-error output.</summary>
-    public static bool Quiet { get; set; }
+    public static bool Quiet
+    {
+        get => ResolveBool(static s => s.Quiet, _quiet);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.Quiet = value;
+            else _quiet = value;
+        }
+    }
+
+    private static bool _quiet;
 
     /// <summary>
     /// When <c>true</c>, informational output (<see cref="Log"/>/<see cref="LogLine"/>)
@@ -69,16 +109,46 @@ public static class Logger
     /// this in <c>--json</c> mode so machine-readable JSON can own stdout while
     /// human progress/status stays on stderr.
     /// </summary>
-    public static bool RouteInfoToError { get; set; }
+    public static bool RouteInfoToError
+    {
+        get => ResolveBool(static s => s.RouteInfoToError, _routeInfoToError);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.RouteInfoToError = value;
+            else _routeInfoToError = value;
+        }
+    }
+
+    private static bool _routeInfoToError;
 
     /// <summary>The sink informational writes currently use.</summary>
     private static TextWriter InfoWriter => RouteInfoToError ? Error : Out;
 
     /// <summary>When <c>true</c>, suppresses all output including errors.</summary>
-    public static bool RealQuiet { get; set; }
+    public static bool RealQuiet
+    {
+        get => ResolveBool(static s => s.RealQuiet, _realQuiet);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.RealQuiet = value;
+            else _realQuiet = value;
+        }
+    }
+
+    private static bool _realQuiet;
 
     /// <summary>Set to <c>true</c> when a warning is issued during processing.</summary>
-    public static bool Warned { get; set; }
+    public static bool Warned
+    {
+        get => ResolveBool(static s => s.Warned, _warned);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.Warned = value;
+            else _warned = value;
+        }
+    }
+
+    private static bool _warned;
 
     /// <summary>Cumulative bytes written across the current operation (thread-safe).</summary>
     private static long _totalBytes;
@@ -170,22 +240,61 @@ public static class Logger
     }
 
     /// <summary>When <c>true</c>, files in a <c>$SystemUpdate</c> folder are skipped.</summary>
-    public static bool RemoveSystemUpdate { get; set; }
+    public static bool RemoveSystemUpdate
+    {
+        get => ResolveBool(static s => s.RemoveSystemUpdate, _removeSystemUpdate);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.RemoveSystemUpdate = value;
+            else _removeSystemUpdate = value;
+        }
+    }
+
+    private static bool _removeSystemUpdate;
 
     /// <summary>
     /// When <c>true</c> (the default), <c>.xbe</c> files are automatically patched
     /// for media-enable during creation/rewrite.
     /// </summary>
-    public static bool MediaEnable { get; set; } = true;
+    public static bool MediaEnable
+    {
+        get => ResolveBool(static s => s.MediaEnable, _mediaEnable);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.MediaEnable = value;
+            else _mediaEnable = value;
+        }
+    }
+
+    private static bool _mediaEnable = true;
 
     /// <summary>
     /// Legacy mirror of the disc lseek offset detected during verification.
     /// Kept for compatibility and diagnostics; operational code passes the
     /// offset as an explicit parameter (see <c>XisoWriter.CreateXiso</c>) and
     /// never reads this back, so concurrent rewrites cannot race on it
-    /// (BUG-LIB-013). Not synchronized: set before starting work.
+    /// (BUG-LIB-013). A <see cref="XisoLogScope"/> can isolate this value per
+    /// operation; without a scope it is process-wide.
     /// </summary>
-    public static long XboxDiscLseek { get; set; }
+    public static long XboxDiscLseek
+    {
+        get
+        {
+            for (XisoLogScope.ScopeState? scope = XisoLogScope.Current; scope is not null; scope = scope.Parent)
+            {
+                if (scope.XboxDiscLseek is { } offset) return offset;
+            }
+
+            return _xboxDiscLseek;
+        }
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.XboxDiscLseek = value;
+            else _xboxDiscLseek = value;
+        }
+    }
+
+    private static long _xboxDiscLseek;
 
     /// <summary>
     /// Optional Serilog bridge. Host apps (CLI/GUI/Tester) set these in their
@@ -193,24 +302,85 @@ public static class Logger
     /// also routed through Serilog (file sinks + Warning+ bug-report forwarding).
     /// Invocation is best-effort and never throws.
     /// </summary>
-    public static Action<string>? ForwardInfo { get; set; }
+    public static Action<string>? ForwardInfo
+    {
+        get => ResolveForward(static s => s.ForwardInfo, _forwardInfo);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.ForwardInfo = value;
+            else _forwardInfo = value;
+        }
+    }
+
+    private static Action<string>? _forwardInfo;
 
     /// <summary>
     /// Optional Serilog bridge for error output. See <see cref="ForwardInfo"/>.
     /// </summary>
-    public static Action<string>? ForwardError { get; set; }
+    public static Action<string>? ForwardError
+    {
+        get => ResolveForward(static s => s.ForwardError, _forwardError);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.ForwardError = value;
+            else _forwardError = value;
+        }
+    }
+
+    private static Action<string>? _forwardError;
 
     /// <summary>
     /// Optional Serilog bridge for internal diagnostics (Debug level). Library
     /// catch/fallback paths report here so swallowed errors stay observable in
     /// the host log. Invocation is best-effort and never throws.
     /// </summary>
-    public static Action<string>? ForwardDebug { get; set; }
+    public static Action<string>? ForwardDebug
+    {
+        get => ResolveForward(static s => s.ForwardDebug, _forwardDebug);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.ForwardDebug = value;
+            else _forwardDebug = value;
+        }
+    }
+
+    private static Action<string>? _forwardDebug;
 
     /// <summary>
     /// Optional Serilog bridge for library warnings. See <see cref="ForwardInfo"/>.
     /// </summary>
-    public static Action<string>? ForwardWarning { get; set; }
+    public static Action<string>? ForwardWarning
+    {
+        get => ResolveForward(static s => s.ForwardWarning, _forwardWarning);
+        set
+        {
+            if (XisoLogScope.Current is { } scope) scope.ForwardWarning = value;
+            else _forwardWarning = value;
+        }
+    }
+
+    private static Action<string>? _forwardWarning;
+
+    private static bool ResolveBool(Func<XisoLogScope.ScopeState, bool?> selector, bool fallback)
+    {
+        for (XisoLogScope.ScopeState? scope = XisoLogScope.Current; scope is not null; scope = scope.Parent)
+        {
+            if (selector(scope) is { } value) return value;
+        }
+
+        return fallback;
+    }
+
+    private static Action<string>? ResolveForward(
+        Func<XisoLogScope.ScopeState, Action<string>?> selector, Action<string>? fallback)
+    {
+        for (XisoLogScope.ScopeState? scope = XisoLogScope.Current; scope is not null; scope = scope.Parent)
+        {
+            if (selector(scope) is { } value) return value;
+        }
+
+        return fallback;
+    }
 
     /// <summary>
     /// Writes a formatted message to <see cref="Out"/> unless <see cref="Quiet"/>
@@ -223,7 +393,11 @@ public static class Logger
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            WriteScoped(scope.Sink.Log, message, args);
+            if (scope.Sink is { } sink)
+            {
+                WriteScoped(sink.Log, message, args);
+            }
+
             if (scope.SuppressStaticOutput)
             {
                 return;
@@ -254,7 +428,11 @@ public static class Logger
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            WriteScoped(scope.Sink.Log, message, Array.Empty<object?>());
+            if (scope.Sink is { } sink)
+            {
+                WriteScoped(sink.Log, message, Array.Empty<object?>());
+            }
+
             if (scope.SuppressStaticOutput)
             {
                 return;
@@ -276,7 +454,11 @@ public static class Logger
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            WriteScoped(scope.Sink.LogDebug, message, Array.Empty<object?>());
+            if (scope.Sink is { } sink)
+            {
+                WriteScoped(sink.LogDebug, message, Array.Empty<object?>());
+            }
+
             if (scope.SuppressStaticOutput) return;
         }
 
@@ -293,7 +475,11 @@ public static class Logger
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            WriteScoped(scope.Sink.LogWarning, message, Array.Empty<object?>());
+            if (scope.Sink is { } sink)
+            {
+                WriteScoped(sink.LogWarning, message, Array.Empty<object?>());
+            }
+
             if (scope.SuppressStaticOutput) return;
         }
 
@@ -309,13 +495,16 @@ public static class Logger
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            try
+            if (scope.Sink is { } sink)
             {
-                scope.Sink.Flush();
-            }
-            catch
-            {
-                // Per-call sinks must not break library output.
+                try
+                {
+                    sink.Flush();
+                }
+                catch
+                {
+                    // Per-call sinks must not break library output.
+                }
             }
 
             if (scope.SuppressStaticOutput) return;
@@ -335,7 +524,11 @@ public static class Logger
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            WriteScoped(scope.Sink.LogError, message, args);
+            if (scope.Sink is { } sink)
+            {
+                WriteScoped(sink.LogError, message, args);
+            }
+
             if (scope.SuppressStaticOutput) return;
         }
 

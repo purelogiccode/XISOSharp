@@ -62,7 +62,20 @@ public static class XisoDiscInfo
     /// <exception cref="InvalidDataException">The path is not a supported Xbox image.</exception>
     /// <exception cref="NotSupportedException">The path is a ZArchive or an STFS package (not a sector image).</exception>
     public static XisoDiscLayout Read(string path, string? securitySectorsPath = null, int? skipSectors = null,
-        bool quiet = false)
+        bool quiet = false) =>
+        ReadCore(path, securitySectorsPath, skipSectors, quiet, dmiPath: null, ssPath: null);
+
+    /// <summary>
+    /// Reads the disc layout with explicit DMI and security-sector sidecar paths.
+    /// When a sidecar path is <c>null</c>, a sibling <c>DMI.bin</c> / <c>SS.bin</c>
+    /// (or <c>SS_*.bin</c>) is discovered when present.
+    /// </summary>
+    public static XisoDiscLayout Read(string path, string? securitySectorsPath, int? skipSectors, bool quiet,
+        string? dmiPath, string? ssPath) =>
+        ReadCore(path, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath);
+
+    private static XisoDiscLayout ReadCore(string path, string? securitySectorsPath, int? skipSectors,
+        bool quiet, string? dmiPath, string? ssPath)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (!File.Exists(path) && !Directory.Exists(path))
@@ -257,6 +270,10 @@ public static class XisoDiscInfo
                 $"[INFO] {path}: {source.Format}, {xgdTypeName}, {totalSectors} sectors\n");
         }
 
+        DiscManufacturingInfo? dmi = ReadDmiSidecar(path, dmiPath, warnings);
+        SecuritySectorInfo? ss = ReadSecuritySectorSidecar(path, ssPath, warnings);
+        CrossValidateDiscMetadata(dmi, ss, securityRanges, warnings);
+
         return new XisoDiscLayout(
             path,
             source.Format,
@@ -278,7 +295,146 @@ public static class XisoDiscInfo
             pfi,
             securitySource,
             securityRanges,
-            warnings);
+            warnings)
+        {
+            Dmi = dmi,
+            SecuritySector = ss,
+        };
+    }
+
+    private static DiscManufacturingInfo? ReadDmiSidecar(string imagePath, string? explicitPath,
+        List<string> warnings)
+    {
+        string? path = explicitPath;
+        if (path is null)
+        {
+            string directory = Directory.Exists(imagePath)
+                ? imagePath
+                : Path.GetDirectoryName(Path.GetFullPath(imagePath)) ?? string.Empty;
+            string candidate = Path.Combine(directory, "DMI.bin");
+            if (File.Exists(candidate))
+                path = candidate;
+        }
+
+        if (path is null)
+            return null;
+
+        if (!File.Exists(path))
+        {
+            warnings.Add($"DMI sidecar not found: {path}");
+            return null;
+        }
+
+        try
+        {
+            DiscManufacturingInfo info = XisoDmi.ParseFile(path);
+            foreach (string warning in info.Warnings)
+                warnings.Add($"DMI {Path.GetFileName(path)}: {warning}");
+            return info;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            warnings.Add($"Could not read DMI sidecar {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static SecuritySectorInfo? ReadSecuritySectorSidecar(string imagePath, string? explicitPath,
+        List<string> warnings)
+    {
+        string? path = explicitPath;
+        if (path is null)
+        {
+            string directory = Directory.Exists(imagePath)
+                ? imagePath
+                : Path.GetDirectoryName(Path.GetFullPath(imagePath)) ?? string.Empty;
+            string candidate = Path.Combine(directory, "SS.bin");
+            if (File.Exists(candidate))
+            {
+                path = candidate;
+            }
+            else
+            {
+                try
+                {
+                    path = Directory.EnumerateFiles(directory)
+                        .Where(static f => Path.GetFileName(f).StartsWith("SS_", StringComparison.OrdinalIgnoreCase) &&
+                                           Path.GetExtension(f).Equals(".bin", StringComparison.OrdinalIgnoreCase))
+                        .Order(StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Sidecar discovery is best-effort; the image scan reports real errors.
+                }
+            }
+        }
+
+        if (path is null)
+            return null;
+
+        if (!File.Exists(path))
+        {
+            warnings.Add($"Security-sector sidecar not found: {path}");
+            return null;
+        }
+
+        try
+        {
+            SecuritySectorInfo info = XisoSecuritySector.ParseFile(path);
+            foreach (string warning in info.Warnings)
+                warnings.Add($"SS {Path.GetFileName(path)}: {warning}");
+            return info;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            warnings.Add($"Could not read security-sector sidecar {path}: {ex.Message}");
+            return null;
+        }
+    }
+
+    private static void CrossValidateDiscMetadata(DiscManufacturingInfo? dmi, SecuritySectorInfo? ss,
+        IReadOnlyList<DiscSecuritySectorRange> imageRanges, List<string> warnings)
+    {
+        if (dmi is not null && ss is not null)
+        {
+            if ((dmi.XgdGeneration == 1) != (ss.XgdType == 1))
+            {
+                warnings.Add(
+                    $"DMI system ({dmi.SystemName}) disagrees with security-sector system ({ss.System}).");
+            }
+
+            if (!string.IsNullOrEmpty(dmi.MediaId) && !string.IsNullOrEmpty(ss.MediaId) &&
+                !string.Equals(dmi.MediaId, ss.MediaId, StringComparison.OrdinalIgnoreCase))
+            {
+                warnings.Add(
+                    $"DMI Media ID {dmi.MediaId} does not match security-sector Media ID {ss.MediaId}.");
+            }
+        }
+
+        if (ss is not null && imageRanges.Count > 0 && ss.SecuritySectorRanges.Count > 0)
+        {
+            if (ss.SecuritySectorRanges.Count != imageRanges.Count)
+            {
+                warnings.Add(
+                    $"Security-sector range count from SS sidecar ({ss.SecuritySectorRanges.Count}) " +
+                    $"does not match image ranges ({imageRanges.Count}).");
+            }
+            else
+            {
+                for (int i = 0; i < imageRanges.Count; i++)
+                {
+                    if (imageRanges[i] != ss.SecuritySectorRanges[i])
+                    {
+                        warnings.Add(
+                            $"Security-sector range #{i + 1} from SS sidecar " +
+                            $"({ss.SecuritySectorRanges[i].StartSector}-{ss.SecuritySectorRanges[i].EndSector}) " +
+                            $"does not match image range ({imageRanges[i].StartSector}-{imageRanges[i].EndSector}).");
+                        break;
+                    }
+                }
+            }
+        }
     }
 
     /// <summary>

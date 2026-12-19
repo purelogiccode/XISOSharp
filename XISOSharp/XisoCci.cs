@@ -14,7 +14,11 @@ namespace XISOSharp;
 /// corresponds to the reference encoder's HC preset). Output is fully
 /// interoperable with libCCI/Repackinator, but HC byte parity is best-effort,
 /// not a guarantee. Parallel compression with <c>jobs</c> &gt; 1 is
-/// byte-identical to sequential output.
+/// byte-identical to sequential output. <see cref="EncodingProfiles"/> exposes
+/// the level/encoder/parity capability table; the <c>CompressStream</c> and
+/// <see cref="DecompressStream(Stream, Stream, IProgress{ProgressInfo}?, CancellationToken)"/>
+/// methods mirror the CISO stream APIs for in-memory or caller-managed streams
+/// (single container).
 /// </remarks>
 public static class XisoCci
 {
@@ -25,6 +29,217 @@ public static class XisoCci
     /// <see cref="Constants.FatxMaxFileSize"/>.
     /// </summary>
     public const long DefaultSplitBytes = CciFormat.DefaultSplitBytes;
+
+    /// <summary>
+    /// Capability table for CCI levels <c>0..12</c> (indexed by level). Levels
+    /// <c>1..9</c> use the fast LZ4 encoder and levels <c>10..12</c> use the
+    /// managed LZ4-HC encoder; all outputs are spec-valid and decodable by
+    /// libCCI/Repackinator, while byte parity is best-effort except for stored
+    /// level <c>0</c>.
+    /// </summary>
+    public static IReadOnlyList<XisoCciEncodingProfile> EncodingProfiles { get; } = BuildEncodingProfiles();
+
+    /// <summary>Returns the encoding profile for a compression level <c>0..12</c>.</summary>
+    /// <param name="level">Compression level <c>0..12</c>.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is outside <c>0..12</c>.</exception>
+    public static XisoCciEncodingProfile GetEncodingProfile(int level)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(level, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(level, 12);
+        return EncodingProfiles[level];
+    }
+
+    private static IReadOnlyList<XisoCciEncodingProfile> BuildEncodingProfiles()
+    {
+        XisoCciEncodingProfile[] profiles = new XisoCciEncodingProfile[13];
+        profiles[0] = new XisoCciEncodingProfile(
+            0, XisoCciEncoder.Store, 0, XisoCciParity.Exact,
+            "Store: every 2048-byte sector is written raw.");
+        for (int level = 1; level <= 9; level++)
+        {
+            profiles[level] = new XisoCciEncodingProfile(
+                level,
+                XisoCciEncoder.FastLz4,
+                Math.Clamp(10 - level, 1, 10),
+                XisoCciParity.BestEffort,
+                $"Fast LZ4 block encoder (acceleration {Math.Clamp(10 - level, 1, 10)}); level 9 is the smallest fast preset.");
+        }
+
+        for (int level = 10; level <= 12; level++)
+        {
+            profiles[level] = new XisoCciEncodingProfile(
+                level,
+                XisoCciEncoder.HighCompressionLz4,
+                0,
+                XisoCciParity.BestEffort,
+                level == 12
+                    ? "Managed LZ4-HC encoder at the highest effort (reference HC preset); best-effort byte parity with libCCI/Repackinator."
+                    : "Managed LZ4-HC encoder; best-effort byte parity with libCCI/Repackinator.");
+        }
+
+        return profiles;
+    }
+
+    /// <summary>
+    /// Compresses an uncompressed image stream into a single CCI container on a
+    /// seekable destination stream. Both streams are rewound to position 0;
+    /// split output is path-only (<see cref="CompressToCci(string,string?,int,long,bool,int,IProgress{ProgressInfo}?,CancellationToken)"/>).
+    /// </summary>
+    /// <param name="source">Readable, seekable uncompressed image stream (for example an ISO <see cref="FileStream"/> or <see cref="MemoryStream"/>).</param>
+    /// <param name="dest">Writable, seekable destination stream for the CCI container.</param>
+    /// <param name="level">Compression level <c>0..12</c> (default <c>9</c>; <c>10..12</c> select LZ4-HC).</param>
+    /// <param name="progress">Optional progress channel.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="dest"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is outside <c>0..12</c>.</exception>
+    /// <exception cref="ArgumentException">A stream is not readable/writable, seekable, or the source is empty.</exception>
+    /// <exception cref="InvalidDataException">The source image length exceeds the CCI sector/index range.</exception>
+    /// <exception cref="OutOfMemoryException">The CCI index is too large to represent.</exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    public static void CompressStream(Stream source, Stream dest, int level = 9,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        CompressStream(source, dest, level, jobs: 1, progress, ct);
+
+    /// <summary>
+    /// Bounded-parallel variant of
+    /// <see cref="CompressStream(Stream, Stream, int, IProgress{ProgressInfo}?, CancellationToken)"/>:
+    /// up to <paramref name="jobs"/> workers encode sectors in batches and the
+    /// blocks are written in sector order, so the output is byte-identical to
+    /// <c>jobs: 1</c>.
+    /// </summary>
+    /// <param name="source">Readable, seekable uncompressed image stream.</param>
+    /// <param name="dest">Writable, seekable destination stream.</param>
+    /// <param name="level">Compression level <c>0..12</c>.</param>
+    /// <param name="jobs">Sector-compression workers, <c>1..64</c>; <c>1</c> is sequential.</param>
+    /// <param name="progress">Optional progress channel.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="dest"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is outside <c>0..12</c> or <paramref name="jobs"/> is outside <c>1..64</c>.</exception>
+    /// <exception cref="ArgumentException">A stream is not readable/writable or seekable, or the source is empty.</exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    public static void CompressStream(Stream source, Stream dest, int level, int jobs,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(dest);
+        ArgumentOutOfRangeException.ThrowIfLessThan(level, 0);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(level, 12);
+        ArgumentOutOfRangeException.ThrowIfLessThan(jobs, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(jobs, CciWriteOptions.MaxJobs);
+        ct.ThrowIfCancellationRequested();
+        if (!source.CanRead)
+            throw new ArgumentException("Source must be readable.", nameof(source));
+        if (!source.CanSeek)
+            throw new ArgumentException("Source must be seekable.", nameof(source));
+        if (!dest.CanWrite)
+            throw new ArgumentException("Destination must be writable.", nameof(dest));
+        if (!dest.CanSeek)
+            throw new ArgumentException("Destination must be seekable.", nameof(dest));
+
+        long inputLength = source.Length;
+        if (inputLength <= 0)
+            throw new ArgumentException("Source stream must not be empty.", nameof(source));
+
+        source.Seek(0, SeekOrigin.Begin);
+        CciWriteOptions options = new()
+        {
+            Level = level,
+            Jobs = jobs,
+            SplitBytes = 0,
+            Overwrite = true,
+            CancellationToken = ct,
+            Progress = progress is null ? null : new ProgressAdapter(progress),
+        };
+
+        CciError error = CciWriter.Compress(source, inputLength, dest, options);
+        ThrowForError(error, "CCI stream", ct);
+        progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+    }
+
+    /// <summary>
+    /// Decompresses a single CCI container from a seekable source stream into a
+    /// seekable destination stream (decoded image written from offset 0).
+    /// </summary>
+    /// <param name="source">Readable, seekable CCI container stream.</param>
+    /// <param name="dest">Writable, seekable destination stream for the raw ISO image.</param>
+    /// <param name="progress">Optional progress channel.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="source"/> or <paramref name="dest"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">A stream cannot be read/written or seeked.</exception>
+    /// <exception cref="InvalidDataException">The CCI header, index or sector data is invalid.</exception>
+    /// <exception cref="IOException">Another I/O error occurred.</exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    public static void DecompressStream(Stream source, Stream dest,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(dest);
+        ct.ThrowIfCancellationRequested();
+        if (!source.CanRead)
+            throw new ArgumentException("Source must be readable.", nameof(source));
+        if (!source.CanSeek)
+            throw new ArgumentException("Source must be seekable.", nameof(source));
+        if (!dest.CanWrite)
+            throw new ArgumentException("Destination must be writable.", nameof(dest));
+        if (!dest.CanSeek)
+            throw new ArgumentException("Destination must be seekable.", nameof(dest));
+
+        CciError error = CciFile.Open(
+            source,
+            ownsStream: false,
+            new CciReaderOptions { Share = FileShare.Read },
+            out CciFile? file);
+        if (error != CciError.None || file is null)
+            ThrowForError(error, "CCI stream", ct);
+
+        using (file)
+        {
+            long total = file!.Length;
+            dest.Seek(0, SeekOrigin.Begin);
+            using Stream decoded = file.OpenStream();
+            byte[] buffer = new byte[1 << 20];
+            long copied = 0;
+            long reportInterval = Math.Max(1, total / 100);
+            long nextReport = 0;
+            while (copied < total)
+            {
+                ct.ThrowIfCancellationRequested();
+                int toRead = (int)Math.Min(buffer.Length, total - copied);
+                int read = decoded.Read(buffer, 0, toRead);
+                if (read <= 0)
+                {
+                    throw new InvalidDataException(
+                        $"CCI payload truncated: decoded {copied} of {total} claimed bytes.");
+                }
+
+                dest.Write(buffer, 0, read);
+                copied += read;
+                if (copied >= nextReport || copied == total)
+                {
+                    progress?.Report(new ProgressInfo(
+                        ProgressInfoType.FileProgress,
+                        Count: total,
+                        Path: null,
+                        Sector: copied / CciFormat.SectorSize,
+                        Size: copied));
+                    nextReport = copied + reportInterval;
+                }
+            }
+
+            try
+            {
+                dest.SetLength(total);
+            }
+            catch (NotSupportedException)
+            {
+                // Non-resizable seekable destinations keep their natural length.
+            }
+
+            dest.Flush();
+        }
+
+        progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+    }
 
     /// <summary>
     /// Compresses an image into one or more CCI parts.
@@ -56,7 +271,8 @@ public static class XisoCci
     public static int CompressToCci(string sourcePath, string? outputCciPath = null, int level = 9,
         long splitBytes = DefaultSplitBytes, bool overwrite = false, IProgress<ProgressInfo>? progress = null,
         CancellationToken ct = default) =>
-        CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs: 1, progress, ct);
+        CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs: 1, progress, ct,
+            fileTime: null);
 
     /// <summary>
     /// Compresses an image into one or more CCI parts with a bounded number of
@@ -78,10 +294,23 @@ public static class XisoCci
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is outside <c>0..12</c> or <paramref name="jobs"/> is outside <c>1..64</c>.</exception>
     public static int CompressToCci(string sourcePath, string? outputCciPath, int level, long splitBytes,
         bool overwrite, int jobs, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs, progress, ct);
+        CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs, progress, ct,
+            fileTime: null);
+
+    /// <summary>
+    /// <see cref="CompressToCci(string, string?, int, long, bool, int, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// with an explicit volume descriptor FILETIME used when
+    /// <paramref name="sourcePath"/> is a directory that must be packed before
+    /// compression. Ignored for image inputs.
+    /// </summary>
+    public static int CompressToCci(string sourcePath, string? outputCciPath, int level, long splitBytes,
+        bool overwrite, int jobs, ulong? fileTime,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs, progress, ct,
+            fileTime);
 
     private static int CompressToCciCore(string sourcePath, string? outputCciPath, int level, long splitBytes,
-        bool overwrite, int jobs, IProgress<ProgressInfo>? progress, CancellationToken ct)
+        bool overwrite, int jobs, IProgress<ProgressInfo>? progress, CancellationToken ct, ulong? fileTime)
     {
         ArgumentException.ThrowIfNullOrEmpty(sourcePath);
         ArgumentOutOfRangeException.ThrowIfLessThan(level, 0);
@@ -130,7 +359,8 @@ public static class XisoCci
             if (isDirectory)
             {
                 tempIso = Path.Combine(Path.GetTempPath(), $"xisosh-temp-{Guid.NewGuid():N}.iso");
-                int packed = XisoWriter.PackFromDirectory(sourcePath, tempIso, cancellationToken: ct);
+                int packed = XisoWriter.PackFromDirectory(sourcePath, tempIso, cancellationToken: ct,
+                    fileTime: fileTime);
                 if (packed != 0)
                 {
                     throw new IOException($"Failed to pack directory {sourcePath} to a temporary ISO.");
@@ -172,6 +402,7 @@ public static class XisoCci
 
             CciError error = CciWriter.Compress(sourceFile, output, options);
             ThrowForError(error, output, ct);
+            progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
             return 0;
         }
         finally
@@ -214,8 +445,9 @@ public static class XisoCci
         }
 
         // CCISharp stops at the first missing part; validate the contiguous set
-        // here so a gap is a named error instead of a silently truncated ISO.
-        _ = CciNaming.DiscoverPartPaths(cciPath);
+        // and part headers here so a gap or mixed set is a named error instead
+        // of a silently truncated ISO.
+        CciNaming.ValidateForOpen(cciPath, FileShare.Read);
 
         CciError error = CciFile.Open(
             cciPath,

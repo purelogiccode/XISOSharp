@@ -459,21 +459,20 @@ public sealed class ParallelExtractionTests : IDisposable
     }
 
     [Fact]
-    public void Cli_JobsWithZarUnpack_IsRejected()
+    public void Cli_JobsWithZarUnpack_IsSupported()
     {
-        int rc = Program.Main(["--unpack", "--jobs", "2", "game.zar"]);
+        string src = CreateSourceTree();
+        string iso = CreateIso(src);
+        string zarDir = CreateTempDir("xiso_parallel_zar");
+        string zar = Path.Combine(zarDir, "game.zar");
+        Assert.True(XisoZarchive.CreateZar(iso, zar, quiet: true));
 
-        Assert.Equal(1, rc);
-        Assert.Contains("--jobs is not supported for ZArchive extraction",
-            _errCapture.ToString(), StringComparison.Ordinal);
+        string sequential = CreateTempDir("xiso_parallel_zseq");
+        string parallel = CreateTempDir("xiso_parallel_zpar");
+        Assert.Equal(0, Program.Main(["--unpack", zar, sequential]));
+        Assert.Equal(0, Program.Main(["--unpack", "--jobs", "2", zar, parallel]));
 
-        _errCapture.GetStringBuilder().Clear();
-        int rc2 = Program.Main(["-x", "--jobs", "2", "game.zar"]);
-
-        // A multi-image collection may parallelize ZAR extraction; a single
-        // missing archive still fails on the input, not on --jobs.
-        Assert.Equal(1, rc2);
-        Assert.Contains("Error processing ZArchive", _errCapture.ToString(), StringComparison.Ordinal);
+        Assert.Equal(HashTree(sequential), HashTree(parallel));
     }
 
     [Fact]

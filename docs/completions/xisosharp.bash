@@ -16,7 +16,7 @@ _xisosharp_verbs=(
     validate rebuild build-image image-spec
     compress cso cci decompress uncso decso uncci
     checksum split join joinsplit convert hash
-    verify-hashes verify-hash verify-dat verify-dats title-info title xbe-image
+    verify-hashes verify-hash verify-dat verify-dats title-info title stfs-info god-info xrd xbe-image
     xex-image disc-info apply-skeleton file-hashes
 )
 
@@ -26,7 +26,7 @@ _xisosharp_flags=(
     --xex-info --xbe-info --xbe-image --md5 --sha256
     -V --validate --validate-strict --validate-checksums --validate-report
     --repair --salvage --repair-out --dry-run --dryrun
-    --copy-out --copy-in --no-backup
+    --copy-out --copy-in --no-backup --allow-grow --grow
     -r -q -Q -s -D -m -y --yes -n --no
     -d -o -O -X -f
     --skip-sectors --prepend-sectors --preserve-attrs
@@ -44,6 +44,11 @@ _xisosharp_flags=(
     --split --verify-hashes
     --xex-image --disc-info --apply-skeleton --file-hashes
     --zar-level --deterministic --strict-names --symlink-mode --algorithm --algo --hash --hashes
+    --dmi-info --ss-info --clean-ss --repair-ss --rebuild-ss --dmi --ss --ssv2 --fix --recursive
+    --allow-missing-filler --allow-missing-security-sectors --allow-missing-video
+    --rebuild-mode --playable --sectors-out --export-sectors --remove-update
+    --deep --verify-data --petrify-hash --petrify-algorithm --stfs-info --god-info
+    --remove --move --rename --mkdir --set-attrs --xrd
 )
 
 _xisosharp_word() {
@@ -73,7 +78,7 @@ _xisosharp_value_completions() {
         --type)         _xisosharp_complete_from "$2" logo title save ;;
         --size)         _xisosharp_complete_from "$2" half halves ;;
         --jobs)         _xisosharp_complete_from "$2" 1 2 4 8 16 32 64 ;;
-        --algorithm|--algo)
+        --algorithm|--algo|--petrify-hash|--petrify-algorithm)
                         _xisosharp_complete_from "$2" sha1 sha256 md5 ;;
         --zar-level)    _xisosharp_complete_from "$2" 1 6 9 12 16 19 22 ;;
     esac
@@ -88,7 +93,7 @@ _xisosharp() {
     fi
 
     case "$prev" in
-        --format|--ciso-version|--ciso-level|--cci-level|--level|--name-policy|--symlink-mode|--policy|--type|--size|--jobs|--algorithm|--algo|--zar-level)
+        --format|--ciso-version|--ciso-level|--cci-level|--level|--name-policy|--symlink-mode|--policy|--type|--size|--jobs|--algorithm|--algo|--petrify-hash|--petrify-algorithm|--zar-level)
             local values
             values=$(_xisosharp_value_completions "$prev" "$cur")
             if [[ -n $values ]]; then

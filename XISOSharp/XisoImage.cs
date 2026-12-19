@@ -26,8 +26,9 @@ public sealed record XisoImageOptions
 /// The facade keeps one decompressed view open for its lifetime and serializes
 /// metadata/read operations internally, so one instance is safe for concurrent
 /// callers. Create one instance per image; do not share the instance across
-/// images. For ZAR archives use <see cref="XisoZarchive"/> — an archive is a
-/// name tree, not a sector image.
+/// images. A ZArchive is opened through its synthesized virtual XISO view
+/// (<see cref="BlockDevice.ZarBlockDevice"/>); use <see cref="XisoZarchive"/> for
+/// direct name-tree listing/extraction.
 /// </remarks>
 public sealed class XisoImage : IDisposable, IAsyncDisposable
 {
@@ -85,12 +86,12 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
     /// Opens an image and probes its volume descriptor. The image remains open
     /// until <see cref="Dispose"/>.
     /// </summary>
-    /// <param name="path">Plain ISO, split ISO, CISO or CCI path.</param>
+    /// <param name="path">Plain ISO, split ISO, CISO, CCI, GOD or ZArchive path.</param>
     /// <param name="options">Optional share mode.</param>
     /// <returns>An open <see cref="XisoImage"/>.</returns>
     /// <exception cref="ArgumentException">The path is empty.</exception>
     /// <exception cref="FileNotFoundException">The image does not exist.</exception>
-    /// <exception cref="NotSupportedException">The path is a ZAR or an STFS package.</exception>
+    /// <exception cref="NotSupportedException">The path is an STFS package.</exception>
     /// <exception cref="XisoFormatException">The image is not a valid XISO.</exception>
     public static XisoImage Open(string path, XisoImageOptions? options = null)
     {
@@ -104,8 +105,8 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
 
         if (source.Format == XisoImageFormat.Zar)
         {
-            throw new NotSupportedException(
-                "ZArchive (.zar) files are not sector images; use XisoZarchive.ListZar/ExtractZar/ConvertZarToIso.");
+            using BlockDevice.ZarBlockDevice virtualImage = new(path, opts.Share);
+            source = source with { Length = virtualImage.Length };
         }
 
         if (source.Format == XisoImageFormat.Stfs)
@@ -183,6 +184,23 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
     {
         ThrowIfDisposed();
         return _explorer.GetNode(internalPath);
+    }
+
+    /// <summary>Non-throwing path lookup variant of <see cref="GetNode(string)"/>.</summary>
+    public bool TryGetNode(string internalPath, out ExplorerNode? node)
+    {
+        ThrowIfDisposed();
+        return _explorer.TryGetNode(internalPath, out node);
+    }
+
+    /// <summary>
+    /// Opens a bounded read stream when <paramref name="internalPath"/> names an
+    /// existing file; returns <c>false</c> for a missing path or directory.
+    /// </summary>
+    public bool TryOpenReadStream(string internalPath, out Stream? stream)
+    {
+        ThrowIfDisposed();
+        return _explorer.TryOpenReadStream(internalPath, out stream);
     }
 
     /// <summary>

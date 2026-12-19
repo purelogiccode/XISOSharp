@@ -5,7 +5,7 @@ namespace XISOSharp.Tests;
 
 /// <summary>
 /// Tests for <c>XisoSkeleton.Apply</c> — the inverse of
-/// <see cref="XisoSkeleton.Petrify"/>.
+/// <c>XisoSkeleton.Petrify</c>.
 /// </summary>
 [Collection("Sequential")]
 public sealed class XisoSkeletonApplyTests : IDisposable

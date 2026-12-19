@@ -73,11 +73,15 @@ skipping for a recovery run. The OS must still have long paths enabled
 
 ## Archival metadata
 
-- **XRD** Redump metadata generation is not implemented. XboxKit 0.7's own XRD
-  writer is a stub (zeroed hashes, TODO certificates), so there is no verified
-  oracle to port.
+- **XRD** metadata generation (`xrd`/`XisoXrd`) covers the SabreTools binary
+  XRD fields (certificates, image/file/directory hashes and tables). Video ISO
+  file-table enumeration and live ringcode verification against a real pressed
+  disc oracle are not available in this repository; non-Redump/container inputs
+  carry explicit unknown markers and zeroed unavailable digest blocks.
 - Redump **rebuild** needs the original video partition and filler/seed (or ZAR
-  sidecar); it cannot invent missing disc bytes.
+  sidecar) for an archival match; `--allow-missing-filler` /
+  `--rebuild-mode playable` / `XisoRedump.RebuildPlayable` produces an explicitly
+  lossy zero-filled playable image with warnings and never claims Redump parity.
 - `verify-hashes` validates the per-file `.hash` sidecar and detects MD5,
   SHA-1 and SHA-256 digests; `file-hashes` generates the sidecar for any
   supported container. `verify-dat` matches whole images against a Redump-style
@@ -89,7 +93,11 @@ skipping for a recovery run. The OS must still have long paths enabled
 - CCI levels `0..9` use the fast LZ4 block encoder; levels `10..12` use
   CCISharp's managed LZ4-HC encoder (12 = highest effort). Output is spec-valid
   and interoperable; HC byte parity with libCCI/Repackinator is best-effort,
-  not a guarantee.
+  not a guarantee. `XisoCci.EncodingProfiles`/`GetEncodingProfile` documents the
+  encoder, acceleration and parity expectation per level.
+- CCI stream APIs (`CompressStream`/`DecompressStream`) handle a single
+  container on seekable streams and round the compressed input length up to a
+  2048-byte sector boundary; split output remains path-only.
 - Single-file CCI `--jobs 1..64` compresses sectors in parallel with
   byte-identical output; batch `--jobs` still runs conversions in parallel.
 - CISO v2 is byte-identical to modern `xdvdfs compress`; CISO v1 (DEFLATE) is
@@ -98,6 +106,16 @@ skipping for a recovery run. The OS must still have long paths enabled
   refuse compressed, GOD, STFS and split containers; decompress/join/extract
   first. An STFS package can be converted to a new ISO with `convert` or
   `XisoReader.Rewrite` (extract + repack); only the in-place rewrite is refused.
+- `--copy-in` is fixed-size by default; pass `--allow-grow` (or
+  `XisoPatchOptions.AllowGrow`) to append sectors and update the volume
+  descriptor total-sector fields when a tightly packed image has no free space.
+  In-place patch writes are transactional against host I/O errors and
+  cancellation via an undo journal; a hard power loss during the write is not
+  crash-recoverable by the journal, so keep `.old` backups enabled when that
+  matters.
+- ZArchive inputs expose a read-only virtual XISO view and random-access entry
+  streams; the synthesized layout is deterministic but is not byte-identical to
+  `XisoWriter`-created images (the tree/checksums are identical).
 
 ## Platforms and support
 

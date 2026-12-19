@@ -30,14 +30,6 @@ public static class XisoImageSource
     private const uint CisoBlockSize = 2048;
 
     /// <summary>
-    /// Shared message for a <c>.zar</c> handed to a sector-based API: an archive
-    /// is a name tree, not an image with 2048-byte sectors.
-    /// </summary>
-    private const string ZarNotSectorImageMessage =
-        "ZArchive (.zar) files are not sector images; use XisoZarchive.ListZar/ExtractZar/ConvertZarToIso " +
-        "or the CLI's list/extract/checksum/validate/convert verbs.";
-
-    /// <summary>
     /// Shared message for an STFS package handed to a sector-based API: the
     /// package is a file table, not a 2048-byte sector image.
     /// </summary>
@@ -71,7 +63,46 @@ public static class XisoImageSource
     /// <param name="path">Image path (single file, GOD header/`.data` folder or first split part).</param>
     /// <param name="share">File sharing mode used for header probes.</param>
     /// <param name="info">Detected source metadata, or <c>null</c> on failure.</param>
-    public static bool TryDetect(string? path, FileShare share, out XisoImageSourceInfo? info)
+    public static bool TryDetect(string? path, FileShare share, out XisoImageSourceInfo? info) =>
+        TryDetect(path, share, out info, out _);
+
+    /// <summary>
+    /// Attempts to classify <paramref name="path"/> and reports a typed
+    /// <see cref="XisoDetectionFailure"/> reason when classification fails.
+    /// </summary>
+    public static bool TryDetect(string? path, out XisoImageSourceInfo? info, out XisoDetectionFailure failure) =>
+        TryDetect(path, FileShare.Read, out info, out failure);
+
+    /// <summary>
+    /// Attempts to classify <paramref name="path"/> with a caller-chosen share
+    /// mode and reports a typed <see cref="XisoDetectionFailure"/> reason.
+    /// </summary>
+    public static bool TryDetect(string? path, FileShare share, out XisoImageSourceInfo? info,
+        out XisoDetectionFailure failure)
+    {
+        if (TryDetectCore(path, share, out info))
+        {
+            failure = XisoDetectionFailure.None;
+            return true;
+        }
+
+        (failure, _) = ClassifyDetectionFailure(path, share);
+        return false;
+    }
+
+    /// <summary>
+    /// Detects an image source and returns a diagnostic record with a typed
+    /// failure reason and optional detail.
+    /// </summary>
+    public static XisoDetectionDiagnostic Detect(string? path, FileShare share = FileShare.Read)
+    {
+        if (TryDetectCore(path, share, out XisoImageSourceInfo? info))
+            return new XisoDetectionDiagnostic(true, info, XisoDetectionFailure.None, null);
+        (XisoDetectionFailure failure, string? detail) = ClassifyDetectionFailure(path, share);
+        return new XisoDetectionDiagnostic(false, null, failure, detail);
+    }
+
+    private static bool TryDetectCore(string? path, FileShare share, out XisoImageSourceInfo? info)
     {
         info = null;
         if (string.IsNullOrWhiteSpace(path)) return false;
@@ -150,6 +181,145 @@ public static class XisoImageSource
         }
     }
 
+    private static (XisoDetectionFailure Failure, string? Detail) ClassifyDetectionFailure(string? path,
+        FileShare share)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return (XisoDetectionFailure.EmptyPath, "Path is empty.");
+
+        if (Path.GetExtension(path).Equals(".zar", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!File.Exists(path))
+            {
+                return IsSplitPathName(path)
+                    ? (XisoDetectionFailure.MissingSplitPart, $"ZArchive part not found: {path}")
+                    : (XisoDetectionFailure.MissingPath, $"ZArchive not found: {path}");
+            }
+
+            try
+            {
+                using ZArchiveReader? reader = ZArchiveReader.TryOpen(path,
+                    new ZArchiveReaderOptions { FileShare = share }, out ZArchiveOpenFailure failure);
+                if (reader is not null && failure == ZArchiveOpenFailure.None)
+                    return (XisoDetectionFailure.UnsupportedVariant, "ZArchive metadata is not representable.");
+                return failure switch
+                {
+                    ZArchiveOpenFailure.FileNotFound => (XisoDetectionFailure.MissingPath, $"ZArchive not found: {path}"),
+                    ZArchiveOpenFailure.AccessDenied => (XisoDetectionFailure.AccessDenied, $"Access denied: {path}"),
+                    ZArchiveOpenFailure.TooSmall => (XisoDetectionFailure.TruncatedHeader,
+                        $"ZArchive is too small to contain a footer: {path}"),
+                    ZArchiveOpenFailure.BadMagic => (XisoDetectionFailure.InvalidMagic,
+                        $"Invalid ZArchive magic: {path}"),
+                    ZArchiveOpenFailure.UnsupportedVersion => (XisoDetectionFailure.UnsupportedVariant,
+                        $"Unsupported ZArchive version: {path}"),
+                    ZArchiveOpenFailure.ReadError => (XisoDetectionFailure.IoError, $"I/O error reading: {path}"),
+                    _ => (XisoDetectionFailure.InvalidMagic, $"Invalid ZArchive ({failure}): {path}"),
+                };
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return (XisoDetectionFailure.AccessDenied, $"Access denied: {path}");
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException)
+            {
+                return (XisoDetectionFailure.IoError, ex.Message);
+            }
+        }
+
+        if (IsSplitPathName(path) && !File.Exists(path))
+            return (XisoDetectionFailure.MissingSplitPart, $"Split image part not found: {path}");
+
+        if (!File.Exists(path) && !Directory.Exists(path))
+            return (XisoDetectionFailure.MissingPath, $"Image not found: {path}");
+
+        if (Directory.Exists(path))
+            return (XisoDetectionFailure.UnsupportedVariant, $"Directory is not a readable GOD container: {path}");
+
+        string extension = Path.GetExtension(path);
+        if (extension.Equals(".cso", StringComparison.OrdinalIgnoreCase))
+        {
+            (XisoDetectionFailure failure, string? detail) = ClassifyBinaryHeader(path, share,
+                CisoMagic, CisoHeaderSize);
+            return (failure, detail ?? $"Unsupported or invalid CISO: {path}");
+        }
+
+        if (extension.Equals(CciFormat.Extension, StringComparison.OrdinalIgnoreCase))
+        {
+            (XisoDetectionFailure failure, string? detail) = ClassifyBinaryHeader(path, share,
+                CciFormat.Magic, CciFormat.HeaderSize);
+            return (failure, detail ?? $"Unsupported or invalid CCI: {path}");
+        }
+
+        try
+        {
+            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, share, 64);
+            if (fs.Length == 0)
+                return (XisoDetectionFailure.TruncatedHeader, $"Image is empty: {path}");
+            return (XisoDetectionFailure.UnsupportedVariant, $"Unsupported or invalid Xbox image: {path}");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return (XisoDetectionFailure.AccessDenied, $"Access denied: {path}");
+        }
+        catch (FileNotFoundException)
+        {
+            return (XisoDetectionFailure.MissingPath, $"Image not found: {path}");
+        }
+        catch (IOException ex)
+        {
+            return (XisoDetectionFailure.IoError, ex.Message);
+        }
+    }
+
+    private static (XisoDetectionFailure Failure, string? Detail) ClassifyBinaryHeader(string path,
+        FileShare share, uint expectedMagic, uint expectedHeaderSize)
+    {
+        if (!File.Exists(path))
+        {
+            return IsSplitPathName(path)
+                ? (XisoDetectionFailure.MissingSplitPart, $"Split container part not found: {path}")
+                : (XisoDetectionFailure.MissingPath, $"Image not found: {path}");
+        }
+
+        try
+        {
+            using FileStream fs = new(path, FileMode.Open, FileAccess.Read, share, 64);
+            Span<byte> header = stackalloc byte[24];
+            int minimum = (int)Math.Min(header.Length, Math.Max(expectedHeaderSize, 24u));
+            int read = 0;
+            while (read < minimum)
+            {
+                int n = fs.Read(header[read..minimum]);
+                if (n == 0) break;
+                read += n;
+            }
+
+            if (read < (int)Math.Min(expectedHeaderSize, 8u))
+                return (XisoDetectionFailure.TruncatedHeader, $"Container header is truncated: {path}");
+            uint magic = BinaryPrimitives.ReadUInt32LittleEndian(header);
+            if (magic != expectedMagic)
+                return (XisoDetectionFailure.InvalidMagic, $"Invalid container magic: {path}");
+            if (read >= 8 && BinaryPrimitives.ReadUInt32LittleEndian(header[4..]) != expectedHeaderSize)
+                return (XisoDetectionFailure.UnsupportedVariant, $"Unsupported container header size: {path}");
+            return (XisoDetectionFailure.UnsupportedVariant, $"Unsupported container variant: {path}");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return (XisoDetectionFailure.AccessDenied, $"Access denied: {path}");
+        }
+        catch (FileNotFoundException)
+        {
+            return (XisoDetectionFailure.MissingPath, $"Image not found: {path}");
+        }
+        catch (IOException ex)
+        {
+            return (XisoDetectionFailure.IoError, ex.Message);
+        }
+    }
+
+    private static bool IsSplitPathName(string path) =>
+        SplitIsoFile.IsSplitPath(path) || CisoSplitFile.IsSplitPath(path) || CciNaming.IsSplitPath(path);
+
     /// <summary>Returns true when <paramref name="path"/> is a supported image source.</summary>
     /// <param name="path">Image path.</param>
     public static bool IsSupportedImage(string? path) => TryDetect(path, out _);
@@ -190,7 +360,7 @@ public static class XisoImageSource
     /// <param name="share">File sharing mode for the underlying file(s).</param>
     /// <exception cref="FileNotFoundException">The image or a split part does not exist.</exception>
     /// <exception cref="InvalidDataException">A container header or index is invalid.</exception>
-    /// <exception cref="NotSupportedException">The path is a ZArchive or an STFS package (not a sector image).</exception>
+    /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
     /// <exception cref="IOException">Another I/O error occurred.</exception>
     public static Stream OpenRead(string path, FileShare share = FileShare.Read)
     {
@@ -214,8 +384,8 @@ public static class XisoImageSource
             XisoImageFormat.Cci or XisoImageFormat.SplitCci =>
                 new BlockDeviceStream(new CciBlockDevice(path, share)),
             XisoImageFormat.God => new BlockDeviceStream(new GodVolumeBlockDevice(path, share)),
+            XisoImageFormat.Zar => new BlockDeviceStream(new ZarBlockDevice(path, share)),
             XisoImageFormat.Stfs => throw new NotSupportedException(StfsNotSectorImageMessage),
-            XisoImageFormat.Zar => throw new NotSupportedException(ZarNotSectorImageMessage),
             _ => throw new InvalidDataException($"Unsupported image format for '{path}'."),
         };
     }
@@ -229,7 +399,7 @@ public static class XisoImageSource
     /// <param name="share">File sharing mode for the underlying file(s).</param>
     /// <exception cref="FileNotFoundException">The image or a split part does not exist.</exception>
     /// <exception cref="InvalidDataException">A container header or index is invalid.</exception>
-    /// <exception cref="NotSupportedException">The path is a ZArchive or an STFS package (not a sector image).</exception>
+    /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
     /// <exception cref="IOException">Another I/O error occurred.</exception>
     public static IBlockDevice OpenBlockDevice(string path, FileShare share = FileShare.Read)
     {
@@ -242,8 +412,8 @@ public static class XisoImageSource
             XisoImageFormat.Ciso or XisoImageFormat.SplitCiso => new CisoBlockDevice(path, share),
             XisoImageFormat.Cci or XisoImageFormat.SplitCci => new CciBlockDevice(path, share),
             XisoImageFormat.God => new GodVolumeBlockDevice(path, share),
+            XisoImageFormat.Zar => new ZarBlockDevice(path, share),
             XisoImageFormat.Stfs => throw new NotSupportedException(StfsNotSectorImageMessage),
-            XisoImageFormat.Zar => throw new NotSupportedException(ZarNotSectorImageMessage),
             _ => throw new InvalidDataException($"Unsupported image format for '{path}'."),
         };
     }
@@ -368,6 +538,10 @@ public static class XisoImageSource
 
         try
         {
+            // Gap/mixed-part errors from discovery and shape validation are
+            // InvalidDataException (not caught here) so callers see the exact
+            // part that is missing or malformed.
+            SplitIsoFile.ValidatePartSizes(parts);
             info = new XisoImageSourceInfo(
                 XisoImageFormat.SplitIso,
                 Path.GetFileName(path),
@@ -394,6 +568,22 @@ public static class XisoImageSource
             // total uncompressed size for a split set.
             if (!TryReadCisoHeaderLength(parts[0], share, out long length) || length <= 0) return false;
 
+            long compositeLength = CisoSplitFile.ValidatePartSizes(parts);
+            long indexEntries = (long)(((ulong)length + CisoBlockSize - 1) / CisoBlockSize) + 1;
+            if (indexEntries > int.MaxValue)
+            {
+                throw new InvalidDataException(
+                    $"CISO index too large ({indexEntries} entries) for claimed size {length}: '{path}'.");
+            }
+
+            long minimumLength = CisoHeaderSize + (indexEntries * 4);
+            if (compositeLength < minimumLength)
+            {
+                throw new InvalidDataException(
+                    $"CISO index table ({indexEntries * 4} bytes) does not fit the {compositeLength}-byte image " +
+                    $"(truncated, missing or mixed split parts): '{path}'.");
+            }
+
             info = new XisoImageSourceInfo(
                 split ? XisoImageFormat.SplitCiso : XisoImageFormat.Ciso,
                 Path.GetFileName(path),
@@ -414,6 +604,9 @@ public static class XisoImageSource
         List<string> parts = CciNaming.DiscoverPartPaths(path);
         if (parts.Count == 0) return false;
 
+        // Invalid first headers return false (classification then reports the
+        // header problem); gaps and mixed-gap/mixed-format later parts throw a
+        // clear InvalidDataException naming the offending part.
         if (!CciNaming.TryGetLength(parts, share, out long length)) return false;
 
         info = new XisoImageSourceInfo(

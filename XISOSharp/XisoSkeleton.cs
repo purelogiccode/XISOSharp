@@ -10,42 +10,47 @@ public static class XisoSkeleton
 {
     private const long SectorSize = Constants.SectorSize;
 
-    private static bool WriteBytes(FileStream inFs, FileStream outFs, long offset, long length)
+    private static bool WriteBytes(Stream inStream, Stream outStream, long offset, long length)
     {
         byte[] buf = new byte[64 * SectorSize];
         long copied = 0;
-        if (offset >= 0) inFs.Seek(offset, SeekOrigin.Begin);
+        if (offset >= 0) inStream.Seek(offset, SeekOrigin.Begin);
         while (copied < length)
         {
             int toRead = (int)Math.Min(buf.Length, length - copied);
-            int n = inFs.Read(buf, 0, toRead);
+            int n = inStream.Read(buf, 0, toRead);
             if (n == 0) break;
-            outFs.Write(buf, 0, n);
+            outStream.Write(buf, 0, n);
             copied += n;
         }
 
         return copied == length;
     }
 
-    private static void WriteZeroes(FileStream outFs, long offset, long length)
+    private static void WriteZeroes(Stream outStream, long offset, long length)
     {
         byte[] buf = new byte[64 * SectorSize];
         long written = 0;
-        if (offset >= 0) outFs.Seek(offset, SeekOrigin.Begin);
+        if (offset >= 0) outStream.Seek(offset, SeekOrigin.Begin);
         while (written < length)
         {
             int toWrite = (int)Math.Min(buf.Length, length - written);
-            outFs.Write(buf, 0, toWrite);
+            outStream.Write(buf, 0, toWrite);
             written += toWrite;
         }
     }
+
+    private static bool IsSupportedHashAlgorithm(HashAlgorithmName algorithm) =>
+        algorithm == HashAlgorithmName.SHA1 ||
+        algorithm == HashAlgorithmName.SHA256 ||
+        algorithm == HashAlgorithmName.MD5;
 
     /// <summary>
     /// Creates a skeleton XISO (all file data zeroed, filesystem intact) and optionally a hash file.
     /// </summary>
     /// <param name="inputPath">Source XISO (or Redump game partition via <paramref name="isoOffset"/>).</param>
     /// <param name="skeletonPath">Destination skeleton path. If null, derives <c>.skeleton.xiso</c>.</param>
-    /// <param name="hashPath">Optional hash file path (<c>sha1 hex + space + path</c> per line). If null, derives <c>.hash</c>.</param>
+    /// <param name="hashPath">Optional hash file path (<c>digest hex + space + path</c> per line). If null, derives <c>.hash</c>.</param>
     /// <param name="isoOffset">Byte offset of the XISO partition within the file (for Redump).</param>
     /// <param name="xisoLength">
     /// Byte length of the XISO partition. When set (Redump inputs), the skeleton is the
@@ -57,15 +62,96 @@ public static class XisoSkeleton
     /// <param name="quiet">Suppress info.</param>
     /// <param name="ct">Cancellation token.</param>
     public static bool Petrify(string inputPath, string? skeletonPath = null, string? hashPath = null,
-        long isoOffset = 0, long? xisoLength = null, bool quiet = false, CancellationToken ct = default)
+        long isoOffset = 0, long? xisoLength = null, bool quiet = false, CancellationToken ct = default) =>
+        Petrify(inputPath, skeletonPath, hashPath, isoOffset, xisoLength, quiet, ct,
+            HashAlgorithmName.SHA1, progress: null);
+
+    /// <summary>
+    /// <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken)"/>
+    /// with an explicit sidecar hash algorithm and structured progress.
+    /// Supported algorithms are SHA-1 (default), SHA-256 and MD5; the resulting
+    /// sidecar is consumed by <c>Apply</c> and <c>VerifyHashes</c>, which infer
+    /// the algorithm from the digest length.
+    /// </summary>
+    public static bool Petrify(string inputPath, string? skeletonPath, string? hashPath,
+        long isoOffset, long? xisoLength, bool quiet, CancellationToken ct,
+        HashAlgorithmName hashAlgorithm, IProgress<ProgressInfo>? progress)
     {
         ct.ThrowIfCancellationRequested();
+        if (!IsSupportedHashAlgorithm(hashAlgorithm))
+            throw new ArgumentException($"Unsupported hash algorithm: {hashAlgorithm.Name}", nameof(hashAlgorithm));
 
         string skel = skeletonPath ?? DeriveSkeletonPath(inputPath);
         string hash = hashPath ?? DeriveHashPath(inputPath);
 
         using FileStream isoFs = new(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
-        long isoLen = isoFs.Length;
+        if ((xisoLength ?? (isoFs.Length - isoOffset)) <= 0)
+        {
+            return false;
+        }
+
+        using FileStream skelFs = new(skel, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
+        using StreamWriter hashWriter = new(hash, false, new System.Text.UTF8Encoding(false));
+        return PetrifyCore(isoFs, isoFs.Length, skelFs, hashWriter, skel, hash, isoOffset, xisoLength,
+            quiet, hashAlgorithm, progress, ct);
+    }
+
+    /// <summary>
+    /// Stream overload of <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken, HashAlgorithmName, IProgress{ProgressInfo}?)"/>.
+    /// The input stream must be readable and seekable; the skeleton is written at
+    /// the current position of <paramref name="skeletonOutput"/> (which must be
+    /// writable and seekable), and neither stream is disposed. When
+    /// <paramref name="hashWriter"/> is supplied, per-file sidecar lines are
+    /// written to it and flushed.
+    /// </summary>
+    public static bool Petrify(Stream input, Stream skeletonOutput, TextWriter? hashWriter,
+        long isoOffset = 0, long? xisoLength = null, bool quiet = false,
+        HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(skeletonOutput);
+        if (!input.CanRead || !input.CanSeek)
+            throw new ArgumentException("Input stream must be readable and seekable.", nameof(input));
+        if (!skeletonOutput.CanWrite || !skeletonOutput.CanSeek)
+            throw new ArgumentException("Skeleton output stream must be writable and seekable.", nameof(skeletonOutput));
+        HashAlgorithmName algorithm = hashAlgorithm ?? HashAlgorithmName.SHA1;
+        if (!IsSupportedHashAlgorithm(algorithm))
+            throw new ArgumentException($"Unsupported hash algorithm: {algorithm.Name}", nameof(hashAlgorithm));
+        ct.ThrowIfCancellationRequested();
+
+        long startPosition = skeletonOutput.Position;
+        bool ok = PetrifyCore(input, input.Length, skeletonOutput, hashWriter, null, null, isoOffset, xisoLength,
+            quiet, algorithm, progress, ct);
+        if (ok && skeletonOutput.CanSeek)
+        {
+            // Trim any stale tail beyond the written output while preserving a
+            // caller-supplied stream prefix (startPosition). With no explicit
+            // partition length the legacy prefix-verbatim path emits the whole
+            // input length; with one, exactly xisoLength bytes are emitted.
+            long expectedEnd = startPosition + (xisoLength ?? input.Length);
+            if (skeletonOutput.Length > expectedEnd)
+                skeletonOutput.SetLength(expectedEnd);
+        }
+
+        return ok;
+    }
+
+    /// <summary>
+    /// Asynchronous wrapper over <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken, HashAlgorithmName, IProgress{ProgressInfo}?)"/>.
+    /// </summary>
+    public static Task<bool> PetrifyAsync(string inputPath, string? skeletonPath = null, string? hashPath = null,
+        long isoOffset = 0, long? xisoLength = null, bool quiet = false,
+        HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
+        CancellationToken ct = default) =>
+        Task.Run(() => Petrify(inputPath, skeletonPath, hashPath, isoOffset, xisoLength, quiet, ct,
+            hashAlgorithm ?? HashAlgorithmName.SHA1, progress), ct);
+
+    private static bool PetrifyCore(Stream isoFs, long isoLen, Stream skelFs, TextWriter? hashWriter,
+        string? skelLabel, string? hashLabel, long isoOffset, long? xisoLength, bool quiet,
+        HashAlgorithmName hashAlgorithm, IProgress<ProgressInfo>? progress, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         long partLength = xisoLength ?? (isoLen - isoOffset);
         if (partLength <= 0) return false;
 
@@ -73,37 +159,45 @@ public static class XisoSkeleton
             XisoRanges.GetXisoRanges(isoFs, isoOffset, quiet);
         List<(string Path, long Offset, uint Size)> fileEntries = XisoRanges.GetFileEntries(isoFs, isoOffset);
 
-        // Open outputs
-        using FileStream skelFs = new(skel, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
-        using StreamWriter hashWriter = new(hash, false, System.Text.Encoding.UTF8);
+        if (!quiet && skelLabel != null) Logger.Log($"[INFO] Writing skeleton to {skelLabel}\n");
+        if (!quiet && hashLabel != null) Logger.Log($"[INFO] Hashing {fileEntries.Count} files to {hashLabel}\n");
 
-        if (!quiet) Logger.Log($"[INFO] Writing skeleton to {skel}\n");
-        if (!quiet) Logger.Log($"[INFO] Hashing {fileEntries.Count} files to {hash}\n");
-
-        // Hash and skeleton in one pass similar to XDVDFS.ProcessXISO
-        // For correctness, we first hash all files in offset-sorted order, then create skeleton by sector walking
-        // Hashing phase: stream each file once.
-        foreach ((string path, long off, uint size) in fileEntries)
+        // Hashing phase: stream each file once, emitting per-file/per-chunk
+        // progress. The algorithm is selected by the caller; SHA-1 stays the
+        // default for compatibility.
+        if (hashWriter != null)
         {
-            ct.ThrowIfCancellationRequested();
-            using SHA1 sha1 = SHA1.Create();
+            progress?.Report(new ProgressInfo(ProgressInfoType.FileCount, Count: fileEntries.Count));
             byte[] hashBuf = new byte[64 * SectorSize];
-            long remaining = size;
-            isoFs.Seek(off, SeekOrigin.Begin);
-            while (remaining > 0)
+            int filesHashed = 0;
+            foreach ((string path, long off, uint size) in fileEntries)
             {
-                int toRead = (int)Math.Min(hashBuf.Length, remaining);
-                int n = isoFs.Read(hashBuf, 0, toRead);
-                if (n == 0) break;
-                sha1.TransformBlock(hashBuf, 0, n, null, 0);
-                remaining -= n;
+                ct.ThrowIfCancellationRequested();
+                using IncrementalHash hasher = IncrementalHash.CreateHash(hashAlgorithm);
+                long remaining = size;
+                long hashed = 0;
+                isoFs.Seek(off, SeekOrigin.Begin);
+                while (remaining > 0)
+                {
+                    int toRead = (int)Math.Min(hashBuf.Length, remaining);
+                    int n = isoFs.Read(hashBuf, 0, toRead);
+                    if (n == 0) break;
+                    hasher.AppendData(hashBuf, 0, n);
+                    remaining -= n;
+                    hashed += n;
+                    progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                        Count: size, Path: path, Size: hashed));
+                }
+
+                byte[] digest = hasher.GetHashAndReset();
+                hashWriter.WriteLine($"{Convert.ToHexString(digest).ToLowerInvariant()} {path}");
+                filesHashed++;
+                progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                    Count: filesHashed, Path: path, Size: size));
             }
 
-            sha1.TransformFinalBlock([], 0, 0);
-            hashWriter.WriteLine($"{Convert.ToHexString(sha1.Hash!).ToLowerInvariant()} {path}");
+            hashWriter.Flush();
         }
-
-        hashWriter.Flush();
 
         // Skeleton creation: with an explicit partition length (Redump) only the
         // partition is emitted (XboxKit parity — no Redump prefix). Otherwise the
@@ -262,12 +356,13 @@ public static class XisoSkeleton
             numBytes = partLength;
         }
 
+        progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
         return numBytes == partLength;
     }
 
     /// <summary>
     /// Applies file data from a source directory to a skeleton XISO produced by
-    /// <see cref="Petrify"/>, reproducing the original image byte-for-byte. The
+    /// <c>Petrify</c>, reproducing the original image byte-for-byte. The
     /// skeleton's filesystem and system sectors are preserved; only each
     /// recorded file extent is overwritten with the corresponding source file.
     /// </summary>
@@ -275,8 +370,9 @@ public static class XisoSkeleton
     /// <param name="sourceDirectory">Directory holding the original file tree.</param>
     /// <param name="outputPath">Destination XISO path.</param>
     /// <param name="hashPath">
-    /// Optional <c>.hash</c> sidecar produced by <see cref="Petrify"/>. When
-    /// supplied, every restored file's SHA-1 is verified while it is written.
+    /// Optional <c>.hash</c> sidecar produced by <c>Petrify</c>. When supplied,
+    /// every restored file's digest is verified while it is written
+    /// (MD5, SHA-1 and SHA-256 digests are recognized by length).
     /// </param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="strictNames">
@@ -297,14 +393,25 @@ public static class XisoSkeleton
     public static int Apply(string skeletonPath, string sourceDirectory, string outputPath,
         string? hashPath = null, CancellationToken cancellationToken = default, bool strictNames = false) =>
         Apply(skeletonPath, sourceDirectory, outputPath, hashPath, cancellationToken, strictNames,
-            SymlinkMode.Follow);
+            SymlinkMode.Follow, progress: null);
 
     /// <summary>
     /// <see cref="Apply(string,string,string,string?,CancellationToken,bool)"/> with an
     /// explicit host-symlink policy for <paramref name="sourceDirectory"/>.
     /// </summary>
     public static int Apply(string skeletonPath, string sourceDirectory, string outputPath,
-        string? hashPath, CancellationToken cancellationToken, bool strictNames, SymlinkMode symlinkMode)
+        string? hashPath, CancellationToken cancellationToken, bool strictNames, SymlinkMode symlinkMode) =>
+        Apply(skeletonPath, sourceDirectory, outputPath, hashPath, cancellationToken, strictNames,
+            symlinkMode, progress: null);
+
+    /// <summary>
+    /// <see cref="Apply(string,string,string,string?,CancellationToken,bool,SymlinkMode)"/>
+    /// with structured progress events (<see cref="ProgressInfoType.FileProgress"/>
+    /// per chunk and <see cref="ProgressInfoType.FileAdded"/> per restored file).
+    /// </summary>
+    public static int Apply(string skeletonPath, string sourceDirectory, string outputPath,
+        string? hashPath, CancellationToken cancellationToken, bool strictNames, SymlinkMode symlinkMode,
+        IProgress<ProgressInfo>? progress)
     {
         ArgumentException.ThrowIfNullOrEmpty(skeletonPath);
         ArgumentException.ThrowIfNullOrEmpty(sourceDirectory);
@@ -333,8 +440,8 @@ public static class XisoSkeleton
             throw new FileNotFoundException($"Hash file not found: {hashPath}", hashPath);
         }
 
-        Dictionary<string, string> expectedHashes = hashPath is null
-            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        Dictionary<string, ExpectedHash> expectedHashes = hashPath is null
+            ? new Dictionary<string, ExpectedHash>(StringComparer.OrdinalIgnoreCase)
             : ReadHashFile(hashPath);
 
         using Stream skeletonStream = XisoImageSource.OpenRead(skeletonPath);
@@ -375,13 +482,21 @@ public static class XisoSkeleton
 
                 byte[] buffer = new byte[(1 << 20) + 1];
                 const int overlap = Constants.MediaEnableLength - 1;
+                progress?.Report(new ProgressInfo(ProgressInfoType.FileCount, Count: entries.Count));
+                int filesApplied = 0;
                 foreach ((string internalPath, long offset, uint size) in entries)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    SourceFile source = sourceFiles[NormalizeHashPath(internalPath)];
+                    string hashKey = NormalizeHashPath(internalPath);
+                    SourceFile source = sourceFiles[hashKey];
                     using FileStream input = new(source.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
                         65536);
-                    using SHA1 sha1 = SHA1.Create();
+                    ExpectedHash? expected = expectedHashes.GetValueOrDefault(hashKey);
+
+                    using IncrementalHash? hasher = expected is null
+                        ? null
+                        : IncrementalHash.CreateHash(expected.Algorithm);
+                    long reportedBytes = 0;
                     output.Seek(offset, SeekOrigin.Begin);
 
                     bool patchXbe = Logger.MediaEnable && internalPath.Length >= 4 &&
@@ -424,8 +539,11 @@ public static class XisoSkeleton
                                 int emit = available - overlap;
                                 if (emit > 0)
                                 {
-                                    sha1.TransformBlock(buffer, 0, emit, null, 0);
+                                    hasher?.AppendData(buffer, 0, emit);
                                     output.Write(buffer, 0, emit);
+                                    reportedBytes += emit;
+                                    progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                                        Count: size, Path: hashKey, Size: reportedBytes));
                                     Array.Copy(buffer, emit, buffer, 0, overlap);
                                     carried = overlap;
                                 }
@@ -436,8 +554,11 @@ public static class XisoSkeleton
                             }
                             else
                             {
-                                sha1.TransformBlock(buffer, 0, available, null, 0);
+                                hasher?.AppendData(buffer, 0, available);
                                 output.Write(buffer, 0, available);
+                                reportedBytes += available;
+                                progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                                    Count: size, Path: hashKey, Size: reportedBytes));
                             }
                         }
                     }
@@ -455,22 +576,28 @@ public static class XisoSkeleton
                                     $"({size} bytes expected for '{internalPath}').");
                             }
 
-                            sha1.TransformBlock(buffer, 0, read, null, 0);
+                            hasher?.AppendData(buffer, 0, read);
                             output.Write(buffer, 0, read);
                             remaining -= read;
+                            reportedBytes += read;
+                            progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                                Count: size, Path: hashKey, Size: reportedBytes));
                         }
                     }
 
-                    sha1.TransformFinalBlock([], 0, 0);
-                    if (expectedHashes.TryGetValue(NormalizeHashPath(internalPath), out string? expected))
+                    if (hasher is not null && expected is not null)
                     {
-                        string actual = Convert.ToHexString(sha1.Hash!).ToLowerInvariant();
-                        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+                        string actual = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+                        if (!string.Equals(actual, expected.Digest, StringComparison.OrdinalIgnoreCase))
                         {
                             throw new InvalidDataException(
-                                $"Hash mismatch for '{internalPath}': expected {expected}, actual {actual}.");
+                                $"Hash mismatch for '{internalPath}': expected {expected.Digest}, actual {actual}.");
                         }
                     }
+
+                    filesApplied++;
+                    progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                        Count: filesApplied, Path: hashKey, Size: size));
                 }
 
                 output.SetLength(skeletonStream.Length);
@@ -487,6 +614,7 @@ public static class XisoSkeleton
                 Logger.Log($"[INFO] Applied {entries.Count} files to {outputPath}\n");
             }
 
+            progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
             return entries.Count;
         }
         finally
@@ -505,7 +633,18 @@ public static class XisoSkeleton
         }
     }
 
+    /// <summary>
+    /// Asynchronous wrapper over <see cref="Apply(string,string,string,string?,CancellationToken,bool,SymlinkMode,IProgress{ProgressInfo}?)"/>.
+    /// </summary>
+    public static Task<int> ApplyAsync(string skeletonPath, string sourceDirectory, string outputPath,
+        string? hashPath = null, CancellationToken cancellationToken = default, bool strictNames = false,
+        SymlinkMode symlinkMode = SymlinkMode.Follow, IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => Apply(skeletonPath, sourceDirectory, outputPath, hashPath, cancellationToken,
+            strictNames, symlinkMode, progress), cancellationToken);
+
     private readonly record struct SourceFile(string FullPath, long Length);
+
+    private sealed record ExpectedHash(string Digest, HashAlgorithmName Algorithm);
 
     private static Dictionary<string, SourceFile> EnumerateSourceFiles(string sourceDirectory,
         SymlinkMode symlinkMode)
@@ -643,7 +782,7 @@ public static class XisoSkeleton
     }
 
     private static void ValidateHashEntries(IReadOnlyList<(string Path, long Offset, uint Size)> entries,
-        IReadOnlyDictionary<string, string> expectedHashes)
+        IReadOnlyDictionary<string, ExpectedHash> expectedHashes)
     {
         HashSet<string> skeletonPaths = new(entries.Select(static entry => NormalizeHashPath(entry.Path)),
             StringComparer.OrdinalIgnoreCase);
@@ -666,9 +805,9 @@ public static class XisoSkeleton
         }
     }
 
-    private static Dictionary<string, string> ReadHashFile(string hashPath)
+    private static Dictionary<string, ExpectedHash> ReadHashFile(string hashPath)
     {
-        Dictionary<string, string> expected = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, ExpectedHash> expected = new(StringComparer.OrdinalIgnoreCase);
         int lineNumber = 0;
         foreach (string raw in File.ReadLines(hashPath))
         {
@@ -683,18 +822,20 @@ public static class XisoSkeleton
             if (separator <= 0)
             {
                 throw new InvalidDataException(
-                    $"Invalid hash file line {lineNumber}: expected '<sha1> <path>'.");
+                    $"Invalid hash file line {lineNumber}: expected '<digest> <path>'.");
             }
 
             string digest = line[..separator].Trim();
             string path = line[separator..].Trim();
-            if (digest.Length != 40 || !digest.All(static c => Uri.IsHexDigit(c)))
+            if (digest.Length is not (32 or 40 or 64) || !digest.All(static c => Uri.IsHexDigit(c)))
             {
                 throw new InvalidDataException(
-                    $"Invalid hash file line {lineNumber}: '{digest}' is not a SHA-1 hex digest.");
+                    $"Invalid hash file line {lineNumber}: '{digest}' is not a 32 (MD5), 40 (SHA-1) " +
+                    "or 64 (SHA-256) character hex digest.");
             }
 
-            expected[NormalizeHashPath(path)] = digest.ToLowerInvariant();
+            expected[NormalizeHashPath(path)] = new ExpectedHash(digest.ToLowerInvariant(),
+                DigestAlgorithm(digest.Length));
         }
 
         return expected;
@@ -702,9 +843,10 @@ public static class XisoSkeleton
 
     /// <summary>
     /// Verifies an image against the <c>.hash</c> sidecar produced by
-    /// <see cref="Petrify"/> (or XboxKit <c>--petrify</c>). Each line is
-    /// <c>sha1hex path</c>; paths may use a leading <c>/</c> or not. Works for
-    /// plain ISO, split ISO, CISO, CCI and ZAR inputs.
+    /// <c>Petrify</c> (or XboxKit <c>--petrify</c>). Each line is
+    /// <c>&lt;digest&gt; &lt;path&gt;</c> (MD5, SHA-1 or SHA-256, detected by
+    /// digest length); paths may use a leading <c>/</c> or not. Works for plain
+    /// ISO, split ISO, CISO, CCI, GOD, STFS and ZAR inputs.
     /// </summary>
     /// <param name="imagePath">Image or archive to verify.</param>
     /// <param name="hashFilePath">The <c>.hash</c> sidecar.</param>
@@ -714,7 +856,16 @@ public static class XisoSkeleton
     /// <exception cref="FileNotFoundException">The image or hash file does not exist.</exception>
     /// <exception cref="InvalidDataException">A hash-file line is malformed.</exception>
     public static HashVerificationResult VerifyHashes(string imagePath, string hashFilePath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        VerifyHashes(imagePath, hashFilePath, cancellationToken, progress: null);
+
+    /// <summary>
+    /// <see cref="VerifyHashes(string, string, CancellationToken)"/> with a
+    /// structured progress channel forwarded to the underlying sidecar hash
+    /// pass.
+    /// </summary>
+    public static HashVerificationResult VerifyHashes(string imagePath, string hashFilePath,
+        CancellationToken cancellationToken, IProgress<ProgressInfo>? progress)
     {
         ArgumentException.ThrowIfNullOrEmpty(imagePath);
         ArgumentException.ThrowIfNullOrEmpty(hashFilePath);
@@ -773,7 +924,7 @@ public static class XisoSkeleton
         foreach (HashAlgorithmName algorithm in algorithms)
         {
             foreach (FileHashEntry entry in
-                     XisoReader.ComputeFileHashSidecar(imagePath, algorithm, cancellationToken))
+                     XisoReader.ComputeFileHashSidecar(imagePath, algorithm, cancellationToken, progress))
             {
                 string key = NormalizeHashPath(entry.Path);
                 if (!actual.TryGetValue(key, out Dictionary<HashAlgorithmName, string>? digests))

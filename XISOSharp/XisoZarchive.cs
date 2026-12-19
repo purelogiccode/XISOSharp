@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Security.Cryptography;
+using XISOSharp.BlockDevice;
 using XISOSharp.Models;
 using ZArchiveSharp;
 using ZArchiveSharp.Pipeline;
@@ -245,13 +246,65 @@ public static class XisoZarchive
     /// <exception cref="FileNotFoundException">The archive does not exist.</exception>
     /// <exception cref="UnauthorizedAccessException">The archive cannot be read.</exception>
     /// <exception cref="InvalidDataException">The archive is malformed or contains an unsafe name.</exception>
-    public static IReadOnlyList<ZarEntry> ListZar(string zarPath)
+    public static IReadOnlyList<ZarEntry> ListZar(string zarPath) => ListZar(zarPath, removeUpdate: false);
+
+    /// <summary>
+    /// Lists every entry in a ZArchive, optionally excluding
+    /// <c>$SystemUpdate</c> directories and their subtrees (the same filter as
+    /// <see cref="CreateZar(FileStream,long,string,bool,bool,CancellationToken,IZarBlockCompressor?,IProgress{ZarProgress}?)"/>).
+    /// </summary>
+    public static IReadOnlyList<ZarEntry> ListZar(string zarPath, bool removeUpdate)
     {
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         using ZArchiveReader reader = OpenZarOrThrow(zarPath);
         List<ZarEntry> entries = new();
-        WalkZar(reader, ZArchiveReader.RootNode, string.Empty, entries, 0);
+        WalkZar(reader, ZArchiveReader.RootNode, string.Empty, entries, 0, removeUpdate);
         return entries;
+    }
+
+    /// <summary>
+    /// Opens a ZArchive with a random-access cached reader. The returned
+    /// <see cref="XisoZarArchive"/> can be used to open seekable entry streams
+    /// and to synthesize a virtual XISO sector image
+    /// (<c>XisoZarArchive.OpenVirtualImage</c> / <see cref="ZarBlockDevice"/>).
+    /// </summary>
+    /// <param name="zarPath">Path to the <c>.zar</c> archive.</param>
+    /// <param name="share">File sharing mode for the archive.</param>
+    /// <returns>An open archive; dispose it to release the underlying file.</returns>
+    public static XisoZarArchive Open(string zarPath, FileShare share = FileShare.Read)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(zarPath);
+        return new XisoZarArchive(zarPath, OpenZarOrThrow(zarPath, share));
+    }
+
+    /// <summary>
+    /// Opens a seekable, read-only stream over a single ZArchive file entry.
+    /// Reads are served from <see cref="ZArchiveReader.ReadFromFile"/>'s
+    /// decompressed block cache. Disposing the stream disposes the underlying
+    /// archive reader.
+    /// </summary>
+    /// <param name="zarPath">Path to the <c>.zar</c> archive.</param>
+    /// <param name="internalPath">Archive path (case-insensitive, <c>/</c> or <c>\</c> normalized).</param>
+    /// <param name="share">File sharing mode for the archive.</param>
+    /// <exception cref="InvalidDataException">The archive is malformed, the path is missing, or it names a directory.</exception>
+    public static Stream OpenEntryStream(string zarPath, string internalPath, FileShare share = FileShare.Read)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(zarPath);
+        ArgumentNullException.ThrowIfNull(internalPath);
+        ZArchiveReader reader = OpenZarOrThrow(zarPath, share);
+        try
+        {
+            if (!TryResolveZarFile(reader, internalPath, out uint node, out _, out bool isDirectory))
+                throw new InvalidDataException($"Path not found: {internalPath}");
+            if (isDirectory)
+                throw new InvalidDataException($"Cannot open a directory as a file: {internalPath}");
+            return new OwnedZarStream(reader.OpenRead(node), reader);
+        }
+        catch
+        {
+            reader.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -269,13 +322,24 @@ public static class XisoZarchive
     /// <exception cref="UnauthorizedAccessException">The archive cannot be read.</exception>
     /// <exception cref="InvalidDataException">The archive is malformed, the path is a directory, or the entry is truncated.</exception>
     /// <exception cref="NotSupportedException">The hash algorithm is not supported.</exception>
-    public static byte[]? ComputeFileHash(string zarPath, string internalPath, HashAlgorithmName algorithm)
+    public static byte[]? ComputeFileHash(string zarPath, string internalPath, HashAlgorithmName algorithm) =>
+        ComputeFileHash(zarPath, internalPath, algorithm, removeUpdate: false);
+
+    /// <summary>
+    /// <see cref="ComputeFileHash(string,string,HashAlgorithmName)"/> with the
+    /// optional <c>$SystemUpdate</c> filter (returns <c>null</c> for an excluded
+    /// path).
+    /// </summary>
+    public static byte[]? ComputeFileHash(string zarPath, string internalPath, HashAlgorithmName algorithm,
+        bool removeUpdate)
     {
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ArgumentNullException.ThrowIfNull(internalPath);
 
         using ZArchiveReader reader = OpenZarOrThrow(zarPath);
         if (!TryResolveZarFile(reader, internalPath, out uint node, out ulong size, out bool isDirectory))
+            return null;
+        if (removeUpdate && IsSystemUpdatePath(internalPath))
             return null;
         if (isDirectory)
             throw new InvalidDataException($"Cannot hash a directory: {internalPath}");
@@ -363,7 +427,7 @@ public static class XisoZarchive
     /// Returns <c>false</c> when any segment is missing; reports whether the
     /// final match is a directory so callers can reject hashing it.
     /// </summary>
-    private static bool TryResolveZarFile(ZArchiveReader reader, string internalPath, out uint node, out ulong size,
+    internal static bool TryResolveZarFile(ZArchiveReader reader, string internalPath, out uint node, out ulong size,
         out bool isDirectory)
     {
         node = 0;
@@ -439,8 +503,18 @@ public static class XisoZarchive
     public static int ExtractZar(string zarPath, string outputDirectory, bool skipExisting = false,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
         long? maxTotalBytes = null, int? maxEntries = null) =>
-        ExtractZar(zarPath, outputDirectory, ExtractNamePolicy.Reject, skipExisting, progress, ct,
-            maxTotalBytes, maxEntries);
+        ExtractZar(zarPath, outputDirectory, ExtractNamePolicy.Reject, skipExisting, removeUpdate: false,
+            progress, ct, maxTotalBytes, maxEntries);
+
+    /// <summary>
+    /// Extracts a ZArchive while optionally excluding <c>$SystemUpdate</c>
+    /// directories and their subtrees.
+    /// </summary>
+    public static int ExtractZar(string zarPath, string outputDirectory, bool skipExisting, bool removeUpdate,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        long? maxTotalBytes = null, int? maxEntries = null) =>
+        ExtractZar(zarPath, outputDirectory, ExtractNamePolicy.Reject, skipExisting, removeUpdate,
+            progress, ct, maxTotalBytes, maxEntries);
 
     /// <summary>
     /// Extracts every file and directory from a ZArchive into
@@ -473,7 +547,17 @@ public static class XisoZarchive
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     public static int ExtractZar(string zarPath, string outputDirectory, ExtractNamePolicy namePolicy,
         bool skipExisting = false, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null)
+        long? maxTotalBytes = null, int? maxEntries = null) =>
+        ExtractZar(zarPath, outputDirectory, namePolicy, skipExisting, removeUpdate: false, progress, ct,
+            maxTotalBytes, maxEntries);
+
+    /// <summary>
+    /// Extracts a ZArchive using <paramref name="namePolicy"/> and optional
+    /// <c>$SystemUpdate</c> filtering.
+    /// </summary>
+    public static int ExtractZar(string zarPath, string outputDirectory, ExtractNamePolicy namePolicy,
+        bool skipExisting, bool removeUpdate, IProgress<ProgressInfo>? progress = null,
+        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ArgumentException.ThrowIfNullOrEmpty(outputDirectory);
@@ -498,7 +582,7 @@ public static class XisoZarchive
         HashSet<string> usedNames = new(
             OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         ExtractZarNode(reader, ZArchiveReader.RootNode, outputDirectory, string.Empty, namePolicy,
-            usedNames, skipExisting, progress, ct, state, depth: 0);
+            usedNames, skipExisting, progress, ct, state, depth: 0, removeUpdate);
         return 0;
     }
 
@@ -518,25 +602,74 @@ public static class XisoZarchive
     /// <exception cref="InvalidDataException">The archive is malformed.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     public static int ConvertZarToIso(string zarPath, string? isoPath = null, bool overwrite = false,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        ConvertZarToIso(zarPath, isoPath, overwrite, removeUpdate: false, progress, ct);
+
+    /// <summary>
+    /// Converts a ZArchive to a plain ISO, optionally excluding
+    /// <c>$SystemUpdate</c> from the synthesized virtual image.
+    /// </summary>
+    public static int ConvertZarToIso(string zarPath, string? isoPath, bool overwrite, bool removeUpdate,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
+        ct.ThrowIfCancellationRequested();
         string output = isoPath ?? DeriveIsoPath(zarPath);
+        if (XisoPaths.AreSamePath(zarPath, output))
+            throw new IOException("Source and destination paths are the same.");
         if (!overwrite && File.Exists(output))
         {
             throw new IOException($"Output already exists: {output}");
         }
 
-        string tempDirectory = Path.Combine(Path.GetTempPath(), $"xiso_zar_{Guid.NewGuid():N}");
+        string temp = output + ".tmp";
         try
         {
-            Directory.CreateDirectory(tempDirectory);
-            ExtractZar(zarPath, tempDirectory, skipExisting: false, progress: null, ct);
-            return XisoWriter.PackFromDirectory(tempDirectory, output, cancellationToken: ct, progress: progress);
+            using (ZarBlockDevice device = new(zarPath, FileShare.Read, removeUpdate))
+            using (FileStream destination = new(temp, FileMode.Create, FileAccess.Write, FileShare.None,
+                       1 << 20, FileOptions.SequentialScan))
+            {
+                long length = device.Length;
+                bool sparse = SparseFile.TryEnable(destination);
+                SparseFile.Prepare(destination, length);
+                byte[] buffer = ArrayPool<byte>.Shared.Rent(1 << 20);
+                try
+                {
+                    long copied = 0;
+                    while (copied < length)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        int want = (int)Math.Min(buffer.Length, length - copied);
+                        int read = device.Read(copied, buffer.AsSpan(0, want));
+                        if (read <= 0)
+                        {
+                            throw new InvalidDataException(
+                                $"Truncated virtual ZArchive image at offset {copied}.");
+                        }
+
+                        SparseFile.WriteOrSeekZeros(destination, buffer.AsSpan(0, read), sparse);
+                        copied += read;
+                        progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                            Count: length, Path: output, Size: copied));
+                    }
+
+                    destination.SetLength(length);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(buffer);
+                }
+            }
+
+            File.Move(temp, output, overwrite);
+            progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded, Path: output));
+            progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+            return 0;
         }
-        finally
+        catch
         {
-            TryDeleteDirectory(tempDirectory);
+            TryDeleteFile(temp);
+            throw;
         }
     }
 
@@ -550,9 +683,12 @@ public static class XisoZarchive
         return Path.Combine(directory, stem + ".iso");
     }
 
-    private static ZArchiveReader OpenZarOrThrow(string zarPath)
+    internal static ZArchiveReader OpenZarOrThrow(string zarPath, FileShare share = FileShare.Read)
     {
-        ZArchiveReader? reader = ZArchiveReader.TryOpen(zarPath, out ZArchiveOpenFailure failure);
+        ZArchiveReader? reader = ZArchiveReader.TryOpen(
+            zarPath,
+            new ZArchiveReaderOptions { FileShare = share },
+            out ZArchiveOpenFailure failure);
         if (reader is not null && failure == ZArchiveOpenFailure.None) return reader;
 
         throw failure switch
@@ -565,10 +701,19 @@ public static class XisoZarchive
         };
     }
 
+
+
+    internal static bool IsSystemUpdateEntry(in ZArchiveReader.DirEntry entry) =>
+        entry.IsDirectory && string.Equals(entry.Name, "$SystemUpdate", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsSystemUpdatePath(string internalPath) =>
+        internalPath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Any(static segment => string.Equals(segment, "$SystemUpdate", StringComparison.OrdinalIgnoreCase));
+
     private static void WalkZar(ZArchiveReader reader, uint node, string parent, List<ZarEntry> entries,
         // Recursion-depth bound (#16 hardening); kept explicit by design.
         // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
-        int depth)
+        int depth, bool removeUpdate)
     {
         if (depth > Constants.MaxTocDepth)
         {
@@ -584,11 +729,14 @@ public static class XisoZarchive
                 throw new InvalidDataException($"Invalid ZArchive directory entry in '{parent}'.");
             }
 
+            if (removeUpdate && IsSystemUpdateEntry(entry))
+                continue;
+
             string path = parent + "/" + entry.Name;
             entries.Add(new ZarEntry(path, entry.IsDirectory, entry.Size));
             if (entry.IsDirectory)
             {
-                WalkZar(reader, child, path, entries, depth + 1);
+                WalkZar(reader, child, path, entries, depth + 1, removeUpdate);
             }
         }
     }
@@ -608,7 +756,7 @@ public static class XisoZarchive
         ZarExtractState state,
         // Recursion-depth bound (#16 hardening); kept explicit by design.
         // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
-        int depth)
+        int depth, bool removeUpdate)
     {
         if (depth > Constants.MaxTocDepth)
         {
@@ -624,6 +772,9 @@ public static class XisoZarchive
             {
                 throw new InvalidDataException($"Invalid ZArchive directory entry in '{parent}'.");
             }
+
+            if (removeUpdate && IsSystemUpdateEntry(entry))
+                continue;
 
             state.Entries++;
             if (state.MaxEntries is { } maxEntries && state.Entries > maxEntries)
@@ -672,7 +823,7 @@ public static class XisoZarchive
                 HashSet<string> childNames = new(
                     OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
                 ExtractZarNode(reader, child, outputDirectory, relative, namePolicy, childNames,
-                    skipExisting, progress, ct, state, depth + 1);
+                    skipExisting, progress, ct, state, depth + 1, removeUpdate);
                 continue;
             }
 
@@ -766,22 +917,6 @@ public static class XisoZarchive
         try
         {
             if (File.Exists(path)) File.Delete(path);
-        }
-        catch (IOException)
-        {
-            // Best effort.
-        }
-        catch (UnauthorizedAccessException)
-        {
-            // Best effort.
-        }
-    }
-
-    private static void TryDeleteDirectory(string path)
-    {
-        try
-        {
-            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
         }
         catch (IOException)
         {

@@ -1,4 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Compression;
+using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -36,7 +38,7 @@ public enum DatMatchStatus
 }
 
 /// <summary>One supplied image and the DAT entries it matched.</summary>
-/// <param name="ImagePath">Image passed to <see cref="XisoDat.Verify"/>.</param>
+/// <param name="ImagePath">Image passed to <see cref="XisoDat.Verify(string, IReadOnlyList{string}, CancellationToken)"/>.</param>
 /// <param name="Status">Verification outcome.</param>
 /// <param name="Size">Computed full-image size in bytes.</param>
 /// <param name="Md5">Computed lowercase MD5.</param>
@@ -54,8 +56,8 @@ public sealed record DatImageMatch(
     string Crc,
     IReadOnlyList<DatRom> Matches);
 
-/// <summary>Aggregate result of a <see cref="XisoDat.Verify"/> run.</summary>
-/// <param name="DatPath">DAT file that was read.</param>
+/// <summary>Aggregate result of a <see cref="XisoDat.Verify(string, IReadOnlyList{string}, CancellationToken)"/> run.</summary>
+/// <param name="DatPath">DAT file, stream name or text source label that was read.</param>
 /// <param name="Images">One entry per supplied image, in input order.</param>
 /// <param name="MissingRoms">DAT entries not matched by any supplied image.</param>
 [SuppressMessage("ReSharper", "NotAccessedPositionalProperty.Global",
@@ -83,22 +85,29 @@ public sealed record DatVerificationResult(
 }
 
 /// <summary>
-/// Redump DAT verification: parses an XML DAT and matches images by full-image
-/// size and hashes. No DAT source is built in; callers supply any Redump-style
-/// XML file.
+/// Redump DAT verification: parses an XML DAT (plain, gzip or zip compressed)
+/// and matches images by full-image size and hashes. No DAT source is built in;
+/// callers supply any Redump/No-Intro/Logiqx-style XML file, stream or text.
 /// </summary>
 public static class XisoDat
 {
+    private static readonly string[] SupportedImageExtensions =
+    [
+        ".iso", ".xiso", ".cso", ".cci", ".zar", ".stfs",
+    ];
+
     /// <summary>
-    /// Parses every <c>game/rom</c> (and <c>machine/rom</c>) entry from a
-    /// Redump-style XML DAT.
+    /// Parses every <c>game/rom</c>, <c>machine/rom</c>, <c>software/rom</c>,
+    /// <c>*/disk</c> or <c>*/file</c> entry from a Redump/No-Intro/Logiqx-style
+    /// XML DAT. <c>.gz</c>/<c>.gzip</c> and <c>.zip</c> DATs are decompressed
+    /// transparently.
     /// </summary>
-    /// <param name="datPath">Path to the XML DAT file.</param>
+    /// <param name="datPath">Path to the XML or compressed DAT file.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>Entries in document order, without duplicate identical hashes.</returns>
     /// <exception cref="ArgumentException"><paramref name="datPath"/> is empty.</exception>
     /// <exception cref="FileNotFoundException">The DAT does not exist.</exception>
-    /// <exception cref="InvalidDataException">The XML is malformed or is not a DAT.</exception>
+    /// <exception cref="InvalidDataException">The XML/container is malformed or is not a DAT.</exception>
     public static IReadOnlyList<DatRom> Parse(string datPath, CancellationToken ct = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(datPath);
@@ -108,54 +117,163 @@ public static class XisoDat
             throw new FileNotFoundException($"DAT not found: {datPath}", datPath);
         }
 
+        using FileStream file = new(datPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+        return ParseFileStream(file, datPath, ct);
+    }
+
+    /// <summary>
+    /// Stream overload of <see cref="Parse(string, CancellationToken)"/>.
+    /// The stream is not disposed; seekable gzip/zip streams are decompressed
+    /// automatically. Non-seekable streams are parsed as XML directly.
+    /// </summary>
+    /// <param name="stream">DAT byte stream.</param>
+    /// <param name="sourceName">Display name used in diagnostics.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static IReadOnlyList<DatRom> Parse(Stream stream, string sourceName = "<stream>",
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ct.ThrowIfCancellationRequested();
+        if (stream.CanSeek)
+        {
+            return ParseFileStream(stream, sourceName, ct);
+        }
+
+        return ParseXmlStream(stream, sourceName, ct);
+    }
+
+    /// <summary>
+    /// Parses DAT XML supplied as text instead of a file path.
+    /// </summary>
+    /// <param name="xml">DAT XML content.</param>
+    /// <param name="sourceName">Display name used in diagnostics.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static IReadOnlyList<DatRom> ParseText(string xml, string sourceName = "<text>",
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(xml);
+        ct.ThrowIfCancellationRequested();
+        using MemoryStream stream = new(Encoding.UTF8.GetBytes(xml));
+        return ParseXmlStream(stream, sourceName, ct);
+    }
+
+    private static IReadOnlyList<DatRom> ParseFileStream(Stream stream, string sourceName, CancellationToken ct)
+    {
+        long start = stream.Position;
+        Span<byte> header = stackalloc byte[4];
+        int read = 0;
+        while (read < header.Length)
+        {
+            int n = stream.Read(header[read..]);
+            if (n == 0)
+                break;
+            read += n;
+        }
+
+        stream.Position = start;
+        bool isGzip = (read >= 2 && header[0] == 0x1F && header[1] == 0x8B) ||
+                      sourceName.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ||
+                      sourceName.EndsWith(".gzip", StringComparison.OrdinalIgnoreCase);
+        bool isZip = (read >= 4 && header[0] == 0x50 && header[1] == 0x4B &&
+                      (header[2] == 0x03 || header[2] == 0x05 || header[2] == 0x07)) ||
+                     sourceName.EndsWith(".zip", StringComparison.OrdinalIgnoreCase);
+
+        try
+        {
+            if (isGzip)
+            {
+                using GZipStream gzip = new(stream, CompressionMode.Decompress, leaveOpen: true);
+                return ParseXmlStream(gzip, sourceName, ct);
+            }
+
+            if (isZip)
+            {
+                using ZipArchive archive = new(stream, ZipArchiveMode.Read, leaveOpen: true);
+                ZipArchiveEntry? entry = archive.Entries
+                    .Where(static e => e.Length > 0 && !string.IsNullOrEmpty(e.Name))
+                    .OrderBy(static e => EntryPriority(e.FullName))
+                    .ThenBy(static e => e.FullName, StringComparer.OrdinalIgnoreCase)
+                    .FirstOrDefault();
+                if (entry is null)
+                {
+                    throw new InvalidDataException($"ZIP DAT archive contains no files: {sourceName}");
+                }
+
+                using Stream entryStream = entry.Open();
+                return ParseXmlStream(entryStream, sourceName, ct);
+            }
+
+            return ParseXmlStream(stream, sourceName, ct);
+        }
+        catch (InvalidDataException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidDataException($"Could not read DAT '{sourceName}': {ex.Message}", ex);
+        }
+
+        static int EntryPriority(string name) =>
+            name.EndsWith(".dat", StringComparison.OrdinalIgnoreCase) ||
+            name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+                ? 0
+                : 1;
+    }
+
+    private static IReadOnlyList<DatRom> ParseXmlStream(Stream stream, string sourceName, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
         XmlReaderSettings settings = new()
         {
-            DtdProcessing = DtdProcessing.Ignore,
+            // DATs are data-only XML: never process DTDs or external entities.
+            DtdProcessing = DtdProcessing.Prohibit,
             XmlResolver = null,
             IgnoreComments = true,
             IgnoreProcessingInstructions = true,
+            CloseInput = false,
         };
 
         XDocument document;
         try
         {
-            using XmlReader reader = XmlReader.Create(datPath, settings);
+            using XmlReader reader = XmlReader.Create(stream, settings);
             document = XDocument.Load(reader);
         }
-        catch (XmlException ex)
+        catch (Exception ex) when (ex is XmlException or InvalidOperationException)
         {
-            throw new InvalidDataException($"Invalid DAT XML '{datPath}': {ex.Message}", ex);
+            throw new InvalidDataException($"Invalid DAT XML '{sourceName}': {ex.Message}", ex);
         }
 
-        XElement root = document.Root ?? throw new InvalidDataException($"Empty DAT XML: {datPath}");
-        if (!string.Equals(root.Name.LocalName, "datafile", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(root.Name.LocalName, "datfile", StringComparison.OrdinalIgnoreCase))
+        ct.ThrowIfCancellationRequested();
+        XElement root = document.Root ?? throw new InvalidDataException($"Empty DAT XML: {sourceName}");
+        if (!IsNamed(root, "datafile") && !IsNamed(root, "datfile"))
         {
             throw new InvalidDataException(
-                $"DAT root is '{root.Name.LocalName}', expected 'datafile' or 'datfile': {datPath}");
+                $"DAT root is '{root.Name.LocalName}', expected 'datafile' or 'datfile': {sourceName}");
         }
 
         List<DatRom> roms = [];
         HashSet<(string GameName, string Name, long Size, string? Md5, string? Sha1, string? Crc)> seen = [];
         foreach (XElement game in root.Elements().Where(static element =>
-                     string.Equals(element.Name.LocalName, "game", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(element.Name.LocalName, "machine", StringComparison.OrdinalIgnoreCase)))
+                     IsNamed(element, "game") || IsNamed(element, "machine") || IsNamed(element, "software")))
         {
             ct.ThrowIfCancellationRequested();
-            string gameName = (string?)game.Attribute("name") ?? string.Empty;
-            foreach (XElement rom in game.Elements().Where(static element =>
-                         string.Equals(element.Name.LocalName, "rom", StringComparison.OrdinalIgnoreCase)))
+            string gameName = AttributeValue(game, "name") ?? string.Empty;
+            foreach (XElement entryElement in game.Elements().Where(static element =>
+                         IsNamed(element, "rom") || IsNamed(element, "disk") || IsNamed(element, "file")))
             {
-                string name = (string?)rom.Attribute("name") ?? string.Empty;
+                string name = AttributeValue(entryElement, "name") ?? string.Empty;
                 if (name.Length == 0)
                 {
                     continue;
                 }
 
-                long size = ParseSize((string?)rom.Attribute("size"));
-                string? md5 = NormalizeHash((string?)rom.Attribute("md5"), 32);
-                string? sha1 = NormalizeHash((string?)rom.Attribute("sha1"), 40);
-                string? crc = NormalizeHash((string?)rom.Attribute("crc"), 8);
+                long size = ParseSize(AttributeValue(entryElement, "size"));
+                string? md5 = NormalizeHash(AttributeValue(entryElement, "md5"), 32);
+                string? sha1 = NormalizeHash(
+                    AttributeValue(entryElement, "sha1", "sha-1"), 40);
+                string? crc = NormalizeHash(AttributeValue(entryElement, "crc"), 8);
                 if (md5 is null && sha1 is null && crc is null)
                 {
                     // A size-only declaration cannot verify content; keeping it
@@ -174,22 +292,87 @@ public static class XisoDat
 
         if (roms.Count == 0)
         {
-            throw new InvalidDataException($"DAT contains no usable game/rom entries: {datPath}");
+            throw new InvalidDataException($"DAT contains no usable game/rom entries: {sourceName}");
         }
 
         return roms;
+    }
+
+    private static bool IsNamed(XElement element, string localName) =>
+        string.Equals(element.Name.LocalName, localName, StringComparison.OrdinalIgnoreCase);
+
+    private static string? AttributeValue(XElement element, params string[] names)
+    {
+        foreach (XAttribute attribute in element.Attributes())
+        {
+            if (attribute.IsNamespaceDeclaration)
+            {
+                continue;
+            }
+
+            foreach (string name in names)
+            {
+                if (string.Equals(attribute.Name.LocalName, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    return attribute.Value;
+                }
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
     /// Matches each supplied image against <paramref name="datPath"/> by
     /// full-image size and MD5/SHA-1/CRC32. Each image is hashed once.
     /// </summary>
-    /// <param name="datPath">Path to the XML DAT file.</param>
+    /// <param name="datPath">Path to the XML/compressed DAT file.</param>
     /// <param name="imagePaths">Images to verify.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <exception cref="ArgumentException">No image paths were supplied.</exception>
     public static DatVerificationResult Verify(string datPath, IReadOnlyList<string> imagePaths,
-        CancellationToken ct = default)
+        CancellationToken ct = default) =>
+        VerifyCore(Parse(datPath, ct), datPath, imagePaths, ct);
+
+    /// <summary>
+    /// Verifies images against an already-parsed DAT.
+    /// </summary>
+    /// <param name="roms">Parsed DAT entries (for example from <see cref="ParseText"/>).</param>
+    /// <param name="datSource">Display name recorded in the result.</param>
+    /// <param name="imagePaths">Images to verify.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static DatVerificationResult Verify(IReadOnlyList<DatRom> roms, string datSource,
+        IReadOnlyList<string> imagePaths, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(roms);
+        ArgumentException.ThrowIfNullOrEmpty(datSource);
+        return VerifyCore(roms, datSource, imagePaths, ct);
+    }
+
+    /// <summary>
+    /// Stream overload of <see cref="Verify(string, IReadOnlyList{string}, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="datStream">DAT stream (plain XML, or seekable gzip/zip).</param>
+    /// <param name="datSource">Display name recorded in the result.</param>
+    /// <param name="imagePaths">Images to verify.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static DatVerificationResult Verify(Stream datStream, string datSource,
+        IReadOnlyList<string> imagePaths, CancellationToken ct = default) =>
+        VerifyCore(Parse(datStream, datSource, ct), datSource, imagePaths, ct);
+
+    /// <summary>
+    /// Text overload of <see cref="Verify(string, IReadOnlyList{string}, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="xml">DAT XML content.</param>
+    /// <param name="datSource">Display name recorded in the result.</param>
+    /// <param name="imagePaths">Images to verify.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static DatVerificationResult VerifyText(string xml, string datSource,
+        IReadOnlyList<string> imagePaths, CancellationToken ct = default) =>
+        VerifyCore(ParseText(xml, datSource, ct), datSource, imagePaths, ct);
+
+    private static DatVerificationResult VerifyCore(IReadOnlyList<DatRom> roms, string datSource,
+        IReadOnlyList<string> imagePaths, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(imagePaths);
         if (imagePaths.Count == 0)
@@ -197,7 +380,6 @@ public static class XisoDat
             throw new ArgumentException("At least one image is required.", nameof(imagePaths));
         }
 
-        IReadOnlyList<DatRom> roms = Parse(datPath, ct);
         List<DatImageMatch> matches = new(imagePaths.Count);
         HashSet<DatRom> matchedRoms = [];
         foreach (string imagePath in imagePaths)
@@ -262,7 +444,58 @@ public static class XisoDat
         }
 
         List<DatRom> missing = roms.Where(rom => !matchedRoms.Contains(rom)).ToList();
-        return new DatVerificationResult(datPath, matches, missing);
+        return new DatVerificationResult(datSource, matches, missing);
+    }
+
+    /// <summary>
+    /// Expands input paths for batch verification: plain files are kept in
+    /// input order; directories are either scanned recursively for supported
+    /// image files (deterministically sorted) or treated as GOD containers.
+    /// </summary>
+    /// <param name="inputs">File and/or directory inputs.</param>
+    /// <param name="recursive">Allow directory expansion.</param>
+    /// <returns>Expanded image paths.</returns>
+    public static IReadOnlyList<string> ExpandImageInputs(IReadOnlyList<string> inputs, bool recursive)
+    {
+        ArgumentNullException.ThrowIfNull(inputs);
+        List<string> expanded = [];
+        foreach (string input in inputs)
+        {
+            if (File.Exists(input))
+            {
+                expanded.Add(input);
+                continue;
+            }
+
+            if (!Directory.Exists(input))
+            {
+                // Preserve missing paths so Verify reports the natural error.
+                expanded.Add(input);
+                continue;
+            }
+
+            if (!recursive)
+            {
+                throw new ArgumentException(
+                    $"'{input}' is a directory; pass --recursive/--batch to scan it.", nameof(inputs));
+            }
+
+            // A GOD container data directory is itself one image.
+            if (StfsSharp.GodHeader.TryReadVolume(input, out _))
+            {
+                expanded.Add(input);
+                continue;
+            }
+
+            IEnumerable<string> files = Directory.EnumerateFiles(input, "*", SearchOption.AllDirectories)
+                .Where(static path => SupportedImageExtensions.Any(ext =>
+                    path.EndsWith(ext, StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(static path => path, StringComparer.Ordinal);
+            expanded.AddRange(files);
+        }
+
+        return expanded;
     }
 
     private static long ParseSize(string? value)

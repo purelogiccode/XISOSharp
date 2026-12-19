@@ -7,7 +7,7 @@
 function __xisosharp_complete
     set -l verbs validate rebuild build-image image-spec compress cso cci \
         decompress uncso decso uncci checksum split join joinsplit convert \
-        hash verify-hashes verify-hash verify-dat verify-dats title-info title xbe-image xex-image \
+        hash verify-hashes verify-hash verify-dat verify-dats title-info title stfs-info god-info xrd xbe-image xex-image \
         disc-info apply-skeleton file-hashes
 
     set -l short_flags -h -v -c -x -l -t -i -V -r -q -Q -s -D -m -y -n \
@@ -17,7 +17,7 @@ function __xisosharp_complete
         --help --version --unpack --pack --ls --xex-info --xbe-info \
         --xbe-image --md5 --sha256 --validate --validate-strict \
         --validate-checksums --validate-report --repair --salvage \
-        --repair-out --dry-run --dryrun --copy-out --copy-in --no-backup \
+        --repair-out --dry-run --dryrun --copy-out --copy-in --no-backup --allow-grow --grow \
         --yes --no --skip-sectors --prepend-sectors --preserve-attrs \
         --file-time --filetime --get-filetime --set-filetime --layout \
         --sector-layout --ranges --is-optimized --checksum --silent --json \
@@ -28,7 +28,11 @@ function __xisosharp_complete
         --ciso-split --cci-level --cci-split --level --split --format \
         --output-name --output --map --file --type --size --ignore-extra \
         --verify-hashes --xex-image --disc-info --apply-skeleton --file-hashes \
-        --zar-level --deterministic --strict-names --symlink-mode --algorithm --algo --hash --hashes
+        --zar-level --deterministic --strict-names --symlink-mode --algorithm --algo --hash --hashes \
+        --dmi-info --ss-info --clean-ss --repair-ss --rebuild-ss --dmi --ss --ssv2 --fix --recursive \
+        --allow-missing-filler --allow-missing-security-sectors --allow-missing-video --rebuild-mode --playable --sectors-out --export-sectors --remove-update \
+        --deep --verify-data --petrify-hash --petrify-algorithm --stfs-info --god-info \
+        --remove --move --rename --mkdir --set-attrs --xrd
 
     for cmd in XISOSharp xisosharp
         # Verbs.

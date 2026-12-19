@@ -4,7 +4,7 @@ namespace XISOSharp.Tests;
 
 /// <summary>
 /// Tests for <c>rebuild</c> with a <c>.zar</c> sidecar standing in for the
-/// <c>&lt;xiso&gt;</c> component (<see cref="XisoRedump.RebuildRedump"/>).
+/// <c>&lt;xiso&gt;</c> component (<c>XisoRedump.RebuildRedump</c>).
 /// Full-size video partitions cannot be fabricated here, so these tests drive the
 /// ZAR materialization step and assert the pipeline then fails on the (tiny) video —
 /// proving the archive was accepted — plus error paths and scratch cleanup.

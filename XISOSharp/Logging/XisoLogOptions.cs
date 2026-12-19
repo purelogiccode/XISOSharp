@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace XISOSharp.Logging;
 
 /// <summary>
@@ -35,6 +37,8 @@ public interface IXisoLogger
 /// <see cref="IXisoLogger"/> instead of the process-wide static
 /// <see cref="XISOSharp.Logger"/> writers (LIB-02).
 /// </summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+    Justification = "Public options: callers initialize these properties; XisoLogScope reads them.")]
 public sealed record XisoLogOptions
 {
     /// <summary>Gets the per-operation sink; <c>null</c> keeps static logging.</summary>
@@ -44,9 +48,64 @@ public sealed record XisoLogOptions
     /// Gets whether static <see cref="XISOSharp.Logger.Out"/> /
     /// <see cref="XISOSharp.Logger.Error"/> writes are suppressed while the
     /// scope is active. Defaults to <c>true</c>, so concurrent operations do not
-    /// interleave in the process-wide writers.
+    /// interleave in the process-wide writers. Suppression only applies when a
+    /// <see cref="Sink"/> is supplied; a policy-only scope still writes to the
+    /// configured writers.
     /// </summary>
     public bool SuppressStaticOutput { get; init; } = true;
+
+    /// <summary>
+    /// Optional per-operation normal output writer overriding
+    /// <see cref="XISOSharp.Logger.Out"/> for the scope.
+    /// </summary>
+    public TextWriter? Out { get; init; }
+
+    /// <summary>
+    /// Optional per-operation error output writer overriding
+    /// <see cref="XISOSharp.Logger.Error"/> for the scope.
+    /// </summary>
+    public TextWriter? Error { get; init; }
+
+    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.Quiet"/>.</summary>
+    public bool? Quiet { get; init; }
+
+    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.RealQuiet"/>.</summary>
+    public bool? RealQuiet { get; init; }
+
+    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.RouteInfoToError"/>.</summary>
+    public bool? RouteInfoToError { get; init; }
+
+    /// <summary>Optional initial per-operation override for <see cref="XISOSharp.Logger.Warned"/>.</summary>
+    public bool? Warned { get; init; }
+
+    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.MediaEnable"/>.</summary>
+    public bool? MediaEnable { get; init; }
+
+    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.RemoveSystemUpdate"/>.</summary>
+    public bool? RemoveSystemUpdate { get; init; }
+
+    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.XboxDiscLseek"/>.</summary>
+    public long? XboxDiscLseek { get; init; }
+
+    /// <summary>Optional per-operation bridge overriding <see cref="XISOSharp.Logger.ForwardInfo"/>.</summary>
+    public Action<string>? ForwardInfo { get; init; }
+
+    /// <summary>Optional per-operation bridge overriding <see cref="XISOSharp.Logger.ForwardError"/>.</summary>
+    public Action<string>? ForwardError { get; init; }
+
+    /// <summary>Optional per-operation bridge overriding <see cref="XISOSharp.Logger.ForwardWarning"/>.</summary>
+    public Action<string>? ForwardWarning { get; init; }
+
+    /// <summary>Optional per-operation bridge overriding <see cref="XISOSharp.Logger.ForwardDebug"/>.</summary>
+    public Action<string>? ForwardDebug { get; init; }
+
+    /// <summary>Gets whether any policy or sink override is configured.</summary>
+    internal bool HasOverrides =>
+        Sink is not null || Out is not null || Error is not null ||
+        Quiet.HasValue || RealQuiet.HasValue || RouteInfoToError.HasValue || Warned.HasValue ||
+        MediaEnable.HasValue || RemoveSystemUpdate.HasValue || XboxDiscLseek.HasValue ||
+        ForwardInfo is not null || ForwardError is not null ||
+        ForwardWarning is not null || ForwardDebug is not null;
 }
 
 /// <summary>
@@ -62,12 +121,27 @@ public sealed record XisoLogOptions
 /// </remarks>
 public static class XisoLogScope
 {
-    internal sealed class ScopeState(IXisoLogger sink, bool suppressStaticOutput, ScopeState? parent)
+    internal sealed class ScopeState(XisoLogOptions options, ScopeState? parent)
     {
-        internal IXisoLogger Sink { get; } = sink;
-        internal bool SuppressStaticOutput { get; } = suppressStaticOutput;
+        internal IXisoLogger? Sink { get; } = options.Sink;
+        internal bool SuppressStaticOutput { get; } =
+            options.Sink is not null && options.SuppressStaticOutput;
         internal ScopeState? Parent { get; } = parent;
         internal ScopedCounters Counters { get; } = new();
+
+        internal TextWriter? Out { get; set; } = options.Out;
+        internal TextWriter? Error { get; set; } = options.Error;
+        internal bool? Quiet { get; set; } = options.Quiet;
+        internal bool? RealQuiet { get; set; } = options.RealQuiet;
+        internal bool? RouteInfoToError { get; set; } = options.RouteInfoToError;
+        internal bool? Warned { get; set; } = options.Warned;
+        internal bool? MediaEnable { get; set; } = options.MediaEnable;
+        internal bool? RemoveSystemUpdate { get; set; } = options.RemoveSystemUpdate;
+        internal long? XboxDiscLseek { get; set; } = options.XboxDiscLseek;
+        internal Action<string>? ForwardInfo { get; set; } = options.ForwardInfo;
+        internal Action<string>? ForwardError { get; set; } = options.ForwardError;
+        internal Action<string>? ForwardWarning { get; set; } = options.ForwardWarning;
+        internal Action<string>? ForwardDebug { get; set; } = options.ForwardDebug;
     }
 
     /// <summary>
@@ -150,20 +224,21 @@ public static class XisoLogScope
     internal static ScopeState? Current => CurrentState.Value;
 
     /// <summary>
-    /// Starts a logging scope. A <c>null</c> or sink-less options object is a
-    /// no-op, so callers can pass an optional value unconditionally.
+    /// Starts a logging scope. A <c>null</c> options object or one without any
+    /// sink or policy override is a no-op, so callers can pass an optional value
+    /// unconditionally.
     /// </summary>
-    /// <param name="options">Per-call sink options.</param>
+    /// <param name="options">Per-call sink and policy options.</param>
     /// <returns>A disposable that restores the previous scope.</returns>
     public static IDisposable Begin(XisoLogOptions? options)
     {
-        if (options?.Sink is null)
+        if (options is null || !options.HasOverrides)
         {
             return NoopScope.Instance;
         }
 
         ScopeState? previous = CurrentState.Value;
-        CurrentState.Value = new ScopeState(options.Sink, options.SuppressStaticOutput, previous);
+        CurrentState.Value = new ScopeState(options, previous);
         return new RestoreScope(previous);
     }
 

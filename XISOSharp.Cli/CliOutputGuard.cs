@@ -48,11 +48,15 @@ internal static class CliOutputGuard
         "-v", "--version", "-h", "--help", "-c", "-x", "--unpack", "-X", "-l", "-t", "-i",
         "--ls", "--xex-info", "--xbe-info", "--md5", "--sha256", "-V", "validate",
         "--validate", "--validate-checksums", "--validate-strict",
-        "--validate-report", "--copy-out", "--copy-in", "--no-backup", "-r", "-q", "-Q", "-s", "-D",
+        "--validate-report", "--copy-out", "--copy-in", "--remove", "--move", "--rename",
+        "--mkdir", "--set-attrs", "--recursive", "--no-backup", "-r", "-q", "-Q", "-s", "-D",
+        "xrd", "--xrd",
+        "--allow-grow", "--grow",
         "-m", "-y", "--yes", "-n", "--no", "-d", "-o",
         "--skip-sectors", "--prepend-sectors", "--batch",
         "--batch-recursive", "--skip-existing", "--continue-on-error", "--pack", "--layout", "--video",
-        "--random", "--seed", "--wipe", "--trim", "--petrify", "--update",
+        "--random", "--seed", "--wipe", "--trim", "--petrify", "--petrify-hash",
+        "--petrify-algorithm", "--update",
         "--zar", "--all", "--best", "--compress", "--security-sectors",
         "--sectors", "--checksum", "--filetime", "--get-filetime", "--file-time",
         "--set-filetime", "--sector-layout", "--ranges", "--is-optimized",
@@ -60,6 +64,9 @@ internal static class CliOutputGuard
         "--repair", "--salvage", "--repair-out",
         "--json", "--deterministic", "--strict-names", "--symlink-mode",
         "--name-policy", "--preserve-attrs", "--zar-level",
+        "--allow-missing-filler", "--allow-missing-security-sectors", "--allow-missing-video",
+        "--rebuild-mode", "--playable", "--deep", "--verify-data",
+        "--stfs-info", "--god-info",
     };
 
     /// <summary>

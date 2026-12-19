@@ -155,7 +155,11 @@ internal sealed record JsonXexInfo(
     string? Developer = null,
     string? Genre = null,
     string? Description = null,
-    bool? HasThumbnail = null);
+    bool? HasThumbnail = null,
+    string? CertificateMediaId = null,
+    string? RegionNames = null,
+    uint BaseVersion = 0,
+    uint SavegameId = 0);
 
 /// <summary><c>xbe-info</c> command payload.</summary>
 internal sealed record JsonXbeInfo(
@@ -179,7 +183,12 @@ internal sealed record JsonXbeInfo(
     uint Version,
     bool HasLogoBitmap = false,
     bool HasTitleImage = false,
-    bool HasSaveImage = false);
+    bool HasSaveImage = false,
+    uint XbeTimestamp = 0,
+    uint HeaderSize = 0,
+    uint CertificateOffset = 0,
+    bool CertificateOffsetMatchesHeaderSize = true,
+    string? TitleIdDisplay = null);
 
 /// <summary>One side of a conversion validation report.</summary>
 internal sealed record JsonValidationSide(
@@ -318,7 +327,111 @@ internal sealed record JsonDiscInfo(
     JsonDiscPfi? Pfi,
     string? SecuritySectorsSource,
     List<JsonDiscSecurityRange> SecuritySectors,
+    List<string> Warnings,
+    JsonDmiInfo? Dmi = null,
+    JsonSsInfo? SecuritySector = null);
+
+/// <summary>Parsed DMI sidecar payload.</summary>
+internal sealed record JsonDmiInfo(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    bool Valid,
+    string System,
+    int SystemByte,
+    int XgdGeneration,
+    string? Xmid,
+    ulong FileTimeRaw,
+    string? FileTime,
+    int? XorKeyId,
+    string? XorKeyName,
+    string? MediaId,
+    string? XeMid,
+    bool HasTrailer,
+    string? PfiCrc,
+    string? PfiCrcKey,
+    bool? XboxSignatureValid,
+    ulong? FinalChecksum,
     List<string> Warnings);
+
+/// <summary>PFI fields embedded in a security sector.</summary>
+internal sealed record JsonSsPfi(
+    int Version,
+    int BookType,
+    int MaximumRate,
+    int DiscSize,
+    int LayerType,
+    int Path,
+    int LayerCount,
+    int Reserved,
+    int TrackDensity,
+    int LinearDensity,
+    int BcaReserved,
+    int Bca,
+    long LbaDataStart,
+    long LbaLayerBreak,
+    long LbaDataFinal);
+
+/// <summary>Security-sector range entry payload.</summary>
+internal sealed record JsonSsRange(
+    int Index,
+    long StartPsn,
+    long EndPsn,
+    long StartLba,
+    long EndLba,
+    long Layer1StartLba,
+    long Layer1EndLba);
+
+/// <summary>Parsed security-sector sidecar payload.</summary>
+internal sealed record JsonSsInfo(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    bool Valid,
+    int XgdType,
+    string System,
+    string Profile,
+    bool IsXgd3Ssv2,
+    uint LayerBreakRaw,
+    int RangeCount,
+    JsonSsPfi? Pfi,
+    uint Unknown1,
+    uint Unknown2,
+    string Sha1Unknown,
+    string CprMai,
+    int CcrtVersion,
+    int CcrtCount,
+    int EncryptedChallengeCount,
+    int ChallengeCount,
+    int ResponseEntryCount,
+    List<JsonSsRange> Ranges,
+    bool DuplicateRangesMatch,
+    string SsCrc32,
+    string? RedumpCrc32,
+    string? FixedAnglesCrc32,
+    string? InternalCrc32,
+    string? AbgxFilename,
+    string? MediaId,
+    int? Marker49E,
+    int? Marker4Ba,
+    int? Marker5Fa,
+    int? Marker65F,
+    string? CreationTime,
+    string? AuthoringTime,
+    string? MasteringTime,
+    string? CertificateTime,
+    List<string> Warnings);
+
+/// <summary>Result of a <c>clean-ss</c>/<c>repair-ss</c>/<c>rebuild-ss</c> verb.</summary>
+internal sealed record JsonSsTransform(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    string? Output,
+    bool DryRun,
+    bool Written,
+    int InputBytes,
+    int OutputBytes);
 
 /// <summary><c>title-info</c> command payload.</summary>
 internal sealed record JsonTitleInfo(
@@ -381,6 +494,99 @@ internal sealed record JsonStfsTitleInfo(
     string? Description = null,
     bool? HasThumbnail = null);
 
+/// <summary>One issue in a structured STFS validation report.</summary>
+internal sealed record JsonStfsValidationIssue(string Area, string Reason);
+
+/// <summary>Structured <c>StfsValidationReport</c> payload.</summary>
+internal sealed record JsonStfsValidation(
+    bool IsValid,
+    int FilesChecked,
+    int BlocksChecked,
+    int HashTablesChecked,
+    long BytesChecked,
+    List<JsonStfsValidationIssue> Issues);
+
+/// <summary><c>stfs-info</c> command payload (STFS package layout + title + optional validation).</summary>
+internal sealed record JsonStfsInfo(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    string Kind,
+    string PackagePath,
+    string TitleName,
+    uint TitleId,
+    string TitleIdHex,
+    byte DiscNumber,
+    byte DiscCount,
+    uint ContentType,
+    long PackageLength,
+    uint HeaderSize,
+    long FirstBlockOffset,
+    uint TotalBlockCount,
+    uint FreeBlockCount,
+    ushort FileTableBlockCount,
+    uint FileTableBlockNumber,
+    bool IsReadOnlyFormat,
+    int FileCount,
+    int DirectoryCount,
+    long TotalFileSize,
+    JsonStfsValidation? Validation = null);
+
+/// <summary>GOD/SVOD volume title metadata payload.</summary>
+internal sealed record JsonGodVolumeTitle(
+    string HeaderPath,
+    string TitleName,
+    uint TitleId,
+    string TitleIdHex,
+    byte DiscNumber,
+    byte DiscCount);
+
+/// <summary><c>god-info</c> command payload (GOD/SVOD volume layout + optional title).</summary>
+internal sealed record JsonGodInfo(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    string HeaderPath,
+    string DataDirectory,
+    uint DataFileCount,
+    uint StartingBlock,
+    uint DataBlockCount,
+    bool EnhancedGdf,
+    long Length,
+    List<string> Parts,
+    JsonGodVolumeTitle? Title = null);
+
+/// <summary>One XRD image digest block.</summary>
+internal sealed record JsonXrdDigest(long Size, string Crc32, string Md5, string Sha1);
+
+/// <summary><c>xrd</c> command payload.</summary>
+internal sealed record JsonXrd(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    string Output,
+    bool IsRedumpDump,
+    byte Version,
+    byte XgdType,
+    string XgdTypeName,
+    byte XgdSubtype,
+    string XgdSubtypeName,
+    string Ringcode,
+    int FileCount,
+    int DirectoryCount,
+    int VideoFileCount,
+    JsonXrdDigest Redump,
+    JsonXrdDigest RawXiso,
+    JsonXrdDigest CookedXiso,
+    JsonXrdDigest VideoIso,
+    JsonXrdDigest? WipedVideoIso,
+    JsonXrdDigest Filler,
+    string? XboxTitleName,
+    uint? XboxTitleId,
+    string? Xbox360MediaId,
+    bool Validated,
+    List<string> Warnings);
+
 /// <summary><c>verify-dat</c> DAT entry payload.</summary>
 internal sealed record JsonDatRom(
     string Game,
@@ -434,8 +640,14 @@ internal sealed record JsonDatVerification(
 [JsonSerializable(typeof(JsonHashVerification))]
 [JsonSerializable(typeof(JsonFileHashes))]
 [JsonSerializable(typeof(JsonDiscInfo))]
+[JsonSerializable(typeof(JsonDmiInfo))]
+[JsonSerializable(typeof(JsonSsInfo))]
+[JsonSerializable(typeof(JsonSsTransform))]
 [JsonSerializable(typeof(JsonTitleInfo))]
 [JsonSerializable(typeof(JsonGodTitleInfo))]
 [JsonSerializable(typeof(JsonStfsTitleInfo))]
+[JsonSerializable(typeof(JsonStfsInfo))]
+[JsonSerializable(typeof(JsonGodInfo))]
+[JsonSerializable(typeof(JsonXrd))]
 [JsonSerializable(typeof(JsonDatVerification))]
 internal sealed partial class JsonOutputContext : JsonSerializerContext;

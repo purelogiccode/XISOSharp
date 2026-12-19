@@ -18,7 +18,7 @@ public enum HashVerificationStatus
     Extra,
 }
 
-/// <summary>One file compared during <see cref="XISOSharp.XisoSkeleton.VerifyHashes"/>.</summary>
+/// <summary>One file compared during <c>XisoSkeleton.VerifyHashes</c>.</summary>
 /// <param name="Path">Image-internal path normalized with a leading <c>/</c>.</param>
 /// <param name="ExpectedSha1">SHA-1 from the hash file, or <c>null</c> for an extra image file.</param>
 /// <param name="ActualSha1">SHA-1 computed from the image, or <c>null</c> when the file is missing.</param>

@@ -149,6 +149,21 @@ public record AuditResult(
     /// <c>false</c> when the tag was not found or could not be read.
     /// </summary>
     public bool IsOptimized { get; init; }
+
+    /// <summary>
+    /// Whether the deep data-verification pass ran (<see cref="XisoAuditOptions.VerifyData"/>).
+    /// </summary>
+    public bool DataVerified { get; init; }
+
+    /// <summary>Number of file bytes read and hashed during data verification.</summary>
+    public long BytesChecked { get; init; }
+
+    /// <summary>
+    /// Per-file lowercase hex digests computed by the data-verification pass,
+    /// keyed by image-internal path (<c>"/file"</c>), or <c>null</c> when
+    /// <see cref="XisoAuditOptions.VerifyData"/> was not enabled.
+    /// </summary>
+    public IReadOnlyDictionary<string, string>? FileHashes { get; init; }
 }
 
 /// <summary>

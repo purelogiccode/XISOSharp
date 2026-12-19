@@ -12,7 +12,7 @@ internal static class CciNaming
 {
     /// <summary>
     /// Returns true when the path names a numbered CCI part
-    /// (<c>game.1.cci</c>, <c>game.10.cci</c>, …).
+    /// (<c>game.1.cci</c>, <c>game.10.cci</c>, .).
     /// </summary>
     internal static bool IsSplitPath(string? path) =>
         TryParsePart(path, out _, out _);
@@ -23,37 +23,64 @@ internal static class CciNaming
     /// A numbered path outside the contiguous set is treated as a standalone
     /// image, matching <see cref="CciFile"/>.
     /// </summary>
+    /// <exception cref="InvalidDataException">
+    /// A higher-numbered part exists after a missing part (for example
+    /// <c>game.10.cci</c> exists while <c>game.9.cci</c> is missing), or the
+    /// same part number appears under duplicate file names.
+    /// </exception>
     internal static List<string> DiscoverPartPaths(string path)
     {
-        List<string> parts = new();
+        List<string> parts = [];
         if (!TryParsePart(path, out string baseName, out int requestedPart))
         {
             if (File.Exists(path)) parts.Add(path);
             return parts;
         }
 
-        for (int index = 1; ; index++)
+        string extension = path[^CciFormat.Extension.Length..];
+        parts = SplitPartDiscovery.DiscoverContiguous(baseName, extension, "CCI");
+        if (parts.Count == 0)
         {
-            string extension = path[^CciFormat.Extension.Length..];
-            string candidate = $"{baseName}.{index}{extension}";
-            if (!File.Exists(candidate)) break;
-            parts.Add(candidate);
-        }
-
-        if (parts.Count < requestedPart)
-        {
-            parts.Clear();
+            // A numeric filename that is not part of a contiguous set starting
+            // at .1 is a standalone image (e.g. game.10.cci with no game.1.cci).
             if (File.Exists(path)) parts.Add(path);
             return parts;
         }
 
-        ThrowIfPartGap(baseName, parts.Count);
+        if (requestedPart > parts.Count)
+        {
+            parts.Clear();
+            if (File.Exists(path)) parts.Add(path);
+        }
+
+        return parts;
+    }
+
+    /// <summary>
+    /// Discovers the part set and validates gap-free numbering plus per-part
+    /// header validity/consistency. Throws a clear
+    /// <see cref="InvalidDataException"/> for missing or mixed parts on open
+    /// paths (detection uses <see cref="TryGetLength"/> to keep the first-part
+    /// invalid-header fallback).
+    /// </summary>
+    internal static List<string> ValidateForOpen(string path, FileShare share)
+    {
+        List<string> parts = DiscoverPartPaths(path);
+        if (parts.Count == 0)
+            return parts;
+
+        if (!TryGetLength(parts, share, out _))
+        {
+            throw new InvalidDataException(
+                $"Invalid CCI image '{path}': part '{parts[0]}' has an unreadable or invalid header.");
+        }
+
         return parts;
     }
 
     /// <summary>
     /// Removes a trailing numeric part marker from a CCI path
-    /// (<c>game.10.cci</c> → <c>game.cci</c>). Paths without a marker are
+    /// (<c>game.10.cci</c> to <c>game.cci</c>). Paths without a marker are
     /// returned unchanged.
     /// </summary>
     internal static string StripPartSuffix(string path)
@@ -93,47 +120,42 @@ internal static class CciNaming
         return baseName.Length > 0;
     }
 
-    private static void ThrowIfPartGap(string baseName, int contiguousCount)
-    {
-        string directory = Path.GetDirectoryName(baseName) ?? string.Empty;
-        if (directory.Length == 0) directory = ".";
-        string stem = Path.GetFileName(baseName);
-        if (stem.Length == 0) return;
-
-        string prefix = stem + ".";
-        try
-        {
-            foreach (string candidate in Directory.EnumerateFiles(directory))
-            {
-                string name = Path.GetFileName(candidate);
-                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!name.EndsWith(CciFormat.Extension, StringComparison.OrdinalIgnoreCase)) continue;
-
-                string digits = name[prefix.Length..^CciFormat.Extension.Length];
-                if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int index))
-                    continue;
-                if (index > contiguousCount)
-                {
-                    throw new InvalidDataException(
-                        $"CCI part {index} exists but part {contiguousCount + 1} is missing: {candidate}");
-                }
-            }
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // The first part is missing; the caller reports not-found.
-        }
-    }
-
     /// <summary>Returns the total uncompressed length of a validated CCI part set.</summary>
+    /// <exception cref="InvalidDataException">
+    /// A later part has an invalid header or mixed format settings (different
+    /// version, block size, index alignment or format constants).
+    /// </exception>
     internal static bool TryGetLength(IReadOnlyList<string> parts, FileShare share, out long length)
     {
         length = 0;
+        CciHeader? firstHeader = null;
         try
         {
-            foreach (string part in parts)
+            for (int index = 0; index < parts.Count; index++)
             {
-                if (!TryReadHeader(part, share, out CciHeader header)) return false;
+                string part = parts[index];
+                if (!TryReadHeader(part, share, out CciHeader header))
+                {
+                    if (index == 0)
+                        return false;
+
+                    throw new InvalidDataException(
+                        $"Invalid or mixed CCI split part {index + 1} '{part}': header is invalid or not a CCI image.");
+                }
+
+                if (firstHeader is { } expected &&
+                    (header.BlockSize != expected.BlockSize ||
+                     header.Version != expected.Version ||
+                     header.IndexAlignment != expected.IndexAlignment))
+                {
+                    throw new InvalidDataException(
+                        $"Mixed CCI split parts: part {index + 1} '{part}' uses version {header.Version}, " +
+                        $"block size {header.BlockSize}, index alignment {header.IndexAlignment}; expected " +
+                        $"version {expected.Version}, block size {expected.BlockSize}, index alignment " +
+                        $"{expected.IndexAlignment} from '{parts[0]}'.");
+                }
+
+                firstHeader ??= header;
                 if (header.UncompressedSize > long.MaxValue) return false;
 
                 length = checked(length + (long)header.UncompressedSize);

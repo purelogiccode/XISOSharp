@@ -119,6 +119,16 @@ int rc = XisoCci.CompressToCci(
 // Extract (split sets are stitched transparently).
 int rc2 = XisoCci.DecompressToIso(@"C:\games\game.1.cci", @"C:\games\game.iso");
 
+// Stream APIs (single container, in-memory or caller-managed streams).
+XisoCci.CompressStream(sourceIsoStream, destCciStream, level: 12, jobs: 4,
+    progress: progress, ct: cancellationToken);
+XisoCci.DecompressStream(sourceCciStream, destIsoStream,
+    progress: progress, ct: cancellationToken);
+
+// Encoding capability table (levels 0..12).
+XisoCciEncodingProfile profile = XisoCci.GetEncodingProfile(12);
+// profile.Encoder == XisoCciEncoder.HighCompressionLz4, profile.ReferenceParity == BestEffort
+
 // Random access.
 using CciBlockDevice device = new(@"C:\games\game.cci");
 byte[] sector = new byte[2048];
@@ -131,13 +141,27 @@ device.Read(0, sector);
   still emits the reference-compatible single-digit layout. Outputs are named
   after the game, not the part: extraction creates `game/`, rewrite writes
   `game.iso`, and recompressing `game.2.cci`/`game.10.cci` derives `game.cci`.
+  Split gap and mixed-part validation is shared with plain ISO and CISO sets:
+  a higher part after a missing middle (including multi-digit CCI parts), an
+  empty/non-sector-aligned ISO part, non-increasing CISO part lengths, or an
+  invalid/mismatched CCI part header is reported as a clear
+  `InvalidDataException` naming the offending part.
 - **Encoder**: levels `1..9` use the fast LZ4 block encoder; levels `10..12`
   use CCISharp's managed LZ4-HC encoder (12 = highest effort). Output is
   spec-valid and interoperable with libCCI/Repackinator. HC byte parity is
   best-effort, not a guarantee; see CCISharp's `docs/interop.md`.
+  `XisoCci.EncodingProfiles` / `XisoCci.GetEncodingProfile` expose the explicit
+  level capability table (`XisoCciEncodingProfile`: level, encoder family,
+  fast-LZ4 acceleration, reference parity and description).
+- **Stream APIs**: `XisoCci.CompressStream`/`DecompressStream` mirror
+  `CisoWriter.CompressStream`/`CisoReader.DecompressStream` for seekable
+  streams (single CCI container; both streams are rewound and the destination
+  is truncated to the decoded size). Stream compression rounds the input length
+  up to a 2048-byte sector boundary because the CCI header stores sector count.
 - **Parallel compression**: single-file `--jobs 1..64` (and the `jobs` overload
-  of `XisoCci.CompressToCci`) encodes sectors on a bounded worker pool and
-  writes in sector order, so output is byte-identical to `--jobs 1`.
+  of `XisoCci.CompressToCci`/`CompressStream`) encodes sectors on a bounded
+  worker pool and writes in sector order, so output is byte-identical to
+  `--jobs 1`.
 - **Hardened reader**: CCISharp 1.1 caps a part's index at 64 MiB and returns
   `InvalidIndex` for hostile headers instead of allocating an index sized only
   by the part file length.
@@ -251,6 +275,14 @@ public static bool IsCso(string path);
 public static int CompressToCci(string sourcePath, string? outputCciPath = null, int level = 9,
     long splitBytes = DefaultSplitBytes, bool overwrite = false, ...);
 public static int DecompressToIso(string cciPath, string? outputIsoPath = null, bool overwrite = false, ...);
+public static void CompressStream(Stream source, Stream dest, int level = 9,
+    IProgress<ProgressInfo>? progress = null, CancellationToken ct = default);
+public static void CompressStream(Stream source, Stream dest, int level, int jobs,
+    IProgress<ProgressInfo>? progress = null, CancellationToken ct = default);
+public static void DecompressStream(Stream source, Stream dest,
+    IProgress<ProgressInfo>? progress = null, CancellationToken ct = default);
+public static IReadOnlyList<XisoCciEncodingProfile> EncodingProfiles { get; }
+public static XisoCciEncodingProfile GetEncodingProfile(int level);
 public static string DeriveDefaultCciPath(string sourcePath, bool isDirectory);
 public static string DeriveDefaultIsoPath(string cciPath);
 public const long DefaultSplitBytes = CciFormat.DefaultSplitBytes; // 0xffbf6000

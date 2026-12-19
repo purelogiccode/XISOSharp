@@ -1,4 +1,5 @@
 using System.Text;
+using XISOSharp.Models;
 using ZArchiveSharp;
 
 namespace XISOSharp;
@@ -256,8 +257,29 @@ public static class XisoRedump
         string outputRedumpPath,
         string? securitySectorsPath = null,
         bool quiet = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        RebuildRedump(xisoPath, videoPath, fillerOrSeedPath, updatePath, outputRedumpPath,
+            securitySectorsPath, quiet, cancellationToken, options: null);
+
+    /// <summary>
+    /// <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken)"/>
+    /// with explicit options. Set <see cref="XisoRebuildOptions.AllowMissingFiller"/>
+    /// (or use <see cref="RebuildPlayable"/>) for an explicitly lossy, playable
+    /// rebuild that zero-fills missing filler/security-sector gaps and warns that
+    /// the result is not Redump-matching.
+    /// </summary>
+    public static bool RebuildRedump(
+        string xisoPath,
+        string videoPath,
+        string? fillerOrSeedPath,
+        string? updatePath,
+        string outputRedumpPath,
+        string? securitySectorsPath,
+        bool quiet,
+        CancellationToken cancellationToken,
+        XisoRebuildOptions? options)
     {
+        options ??= new XisoRebuildOptions();
         // The output is written while the inputs are still being read: refuse
         // to clobber any of them (xdvdfs #36).
         foreach (string? input in new[] { xisoPath, videoPath, fillerOrSeedPath, updatePath, securitySectorsPath })
@@ -275,7 +297,7 @@ public static class XisoRedump
             try
             {
                 return RebuildRedumpCore(materialized, videoPath, fillerOrSeedPath, updatePath,
-                    outputRedumpPath, securitySectorsPath, quiet, cancellationToken);
+                    outputRedumpPath, securitySectorsPath, quiet, cancellationToken, options);
             }
             finally
             {
@@ -284,8 +306,25 @@ public static class XisoRedump
         }
 
         return RebuildRedumpCore(xisoPath, videoPath, fillerOrSeedPath, updatePath,
-            outputRedumpPath, securitySectorsPath, quiet, cancellationToken);
+            outputRedumpPath, securitySectorsPath, quiet, cancellationToken, options);
     }
+
+    /// <summary>
+    /// Explicitly lossy/playable rebuild: zero-fills missing filler/security
+    /// sectors and permits a missing video partition. Never claims Redump
+    /// parity; use the strict overload for archival rebuilds.
+    /// </summary>
+    public static bool RebuildPlayable(
+        string xisoPath,
+        string? videoPath,
+        string? fillerOrSeedPath,
+        string? updatePath,
+        string outputRedumpPath,
+        string? securitySectorsPath = null,
+        bool quiet = false,
+        CancellationToken cancellationToken = default) =>
+        RebuildRedump(xisoPath, videoPath ?? string.Empty, fillerOrSeedPath, updatePath,
+            outputRedumpPath, securitySectorsPath, quiet, cancellationToken, XisoRebuildOptions.Playable);
 
     private static bool RebuildRedumpCore(
         string xisoPath,
@@ -295,9 +334,26 @@ public static class XisoRedump
         string outputRedumpPath,
         string? securitySectorsPath,
         bool quiet,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        XisoRebuildOptions options)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        bool playable = options.AllowMissingFiller;
+
+        bool videoAvailable = !string.IsNullOrWhiteSpace(videoPath) && File.Exists(videoPath);
+        if (!videoAvailable)
+        {
+            if (options.AllowMissingVideo && playable)
+            {
+                return WritePlayableGameOnly(xisoPath, outputRedumpPath, quiet, cancellationToken);
+            }
+
+            if (string.IsNullOrWhiteSpace(videoPath))
+                throw new FileNotFoundException("Video partition path is empty.", videoPath);
+            // Preserve the historical missing-video failure path.
+            long missingVideoLen = new FileInfo(videoPath).Length;
+            _ = missingVideoLen;
+        }
 
         long videoLen = new FileInfo(videoPath).Length;
         int videoType = XgdTables.GetVideoTypeBySize(videoLen);
@@ -362,29 +418,33 @@ public static class XisoRedump
                 uint seed = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(seedBuf);
                 if (!quiet) Logger.Log($"[INFO] Using seed {seed:X8} from {fillerOrSeedPath}\n");
                 prng = new XboxPrng(seed);
-                // Need security sectors
-                if (!string.IsNullOrEmpty(securitySectorsPath))
+                // Need security sectors (text sectors.txt or an SS.bin sidecar)
+                string? secCandidate = !string.IsNullOrEmpty(securitySectorsPath)
+                    ? securitySectorsPath
+                    : FindDefaultSecuritySectorsFile(xisoPath);
+                if (secCandidate != null)
                 {
-                    securitySectors = SecuritySectors.ParseFile(securitySectorsPath, redumpLength, xgdType, quiet) ??
-                                      [];
-                }
-                else if (File.Exists("sectors.txt"))
-                {
-                    securitySectors = SecuritySectors.ParseFile("sectors.txt", redumpLength, xgdType, quiet) ?? [];
-                }
-                else
-                {
-                    // Try default file in same dir as xiso
-                    string candidate = Path.Combine(Path.GetDirectoryName(xisoPath) ?? "", "sectors.txt");
-                    if (File.Exists(candidate))
-                        securitySectors = SecuritySectors.ParseFile(candidate, redumpLength, xgdType, quiet) ?? [];
+                    securitySectors = ParseSecuritySectorsFile(secCandidate, redumpLength, xgdType, quiet);
                 }
 
                 if (securitySectors.Length == 0)
                 {
-                    Logger.LogErr(
-                        "[ERROR] To rebuild from an initial seed, a list of security sector ranges is needed in sectors.txt\n");
-                    return false;
+                    if (playable && options.AllowMissingSecuritySectors)
+                    {
+                        if (!quiet)
+                        {
+                            Logger.Log(
+                                "[WARNING] Playable/lossy rebuild: seed requires security-sector ranges but sectors.txt is missing; zero-filling gaps\n");
+                        }
+
+                        prng = null;
+                    }
+                    else
+                    {
+                        Logger.LogErr(
+                            "[ERROR] To rebuild from an initial seed, a list of security sector ranges is needed in sectors.txt\n");
+                        return false;
+                    }
                 }
             }
             else if (fillerLen > 4)
@@ -397,24 +457,51 @@ public static class XisoRedump
                 isoFs.Seek(0, SeekOrigin.Begin);
                 if (fillerLen < expectedFiller)
                 {
-                    string secPath = securitySectorsPath ??
-                                     Path.Combine(Path.GetDirectoryName(xisoPath) ?? "", "sectors.txt");
-                    if (!File.Exists(secPath)) secPath = "sectors.txt";
-                    if (File.Exists(secPath))
-                        securitySectors = SecuritySectors.ParseFile(secPath, redumpLength, xgdType, quiet) ?? [];
+                    string? secPath = !string.IsNullOrEmpty(securitySectorsPath)
+                        ? securitySectorsPath
+                        : FindDefaultSecuritySectorsFile(xisoPath);
+                    if (secPath != null)
+                        securitySectors = ParseSecuritySectorsFile(secPath, redumpLength, xgdType, quiet);
                     if (securitySectors.Length == 0)
                     {
-                        Logger.LogErr("[ERROR] Filler file excludes security sectors but sectors.txt missing\n");
-                        fillerFs.Dispose();
-                        return false;
+                        if (playable && options.AllowMissingSecuritySectors)
+                        {
+                            if (!quiet)
+                            {
+                                Logger.Log(
+                                    "[WARNING] Playable/lossy rebuild: trimmed filler needs security-sector ranges but sectors.txt is missing; zero-filling gaps\n");
+                            }
+
+                            fillerFs.Dispose();
+                            fillerFs = null;
+                        }
+                        else
+                        {
+                            Logger.LogErr("[ERROR] Filler file excludes security sectors but sectors.txt missing\n");
+                            fillerFs.Dispose();
+                            return false;
+                        }
                     }
                 }
             }
         }
         else
         {
-            // No filler/seed — check if we can rebuild trimmed XISO? Only allowed if xisoType matches size exactly.
-            if (isoSize != xisoLength && !quiet)
+            if (playable)
+            {
+                if (!quiet)
+                {
+                    Logger.Log(
+                        "[WARNING] Playable/lossy rebuild: no filler/seed provided; zero-filling missing game-partition gaps (output will not match Redump hashes)\n");
+                }
+            }
+            else if (isoSize < xisoLength)
+            {
+                Logger.LogErr(
+                    "[ERROR] Strict archival rebuild requires filler/seed for a trimmed XISO; use --allow-missing-filler/--rebuild-mode playable for a lossy playable image\n");
+                return false;
+            }
+            else if (isoSize != xisoLength && !quiet)
             {
                 Logger.Log(
                     "[INFO] No filler data provided, using XISO only (may not match Redump if gaps were filler)\n");
@@ -432,8 +519,14 @@ public static class XisoRedump
         bool result;
         try
         {
+            if (playable)
+            {
+                SparseFile.TryEnable(redumpFs);
+                SparseFile.Prepare(redumpFs, redumpLength);
+            }
+
             result = RebuildRedumpInternal(isoFs, redumpFs, videoFs, fillerFs, updateFs, prng, securitySectors,
-                videoType, quiet, cancellationToken);
+                videoType, quiet, cancellationToken, playable);
         }
         finally
         {
@@ -442,6 +535,83 @@ public static class XisoRedump
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Finds the default security-sector sidecar for <paramref name="xisoPath"/>:
+    /// historical <c>sectors.txt</c> in the working directory or beside the XISO,
+    /// then sibling <c>SS.bin</c> / <c>SS_*.bin</c> security-sector files.
+    /// </summary>
+    private static string? FindDefaultSecuritySectorsFile(string xisoPath)
+    {
+        if (File.Exists("sectors.txt"))
+            return "sectors.txt";
+        string dir = Path.GetDirectoryName(xisoPath) ?? "";
+        string candidate = Path.Combine(dir, "sectors.txt");
+        if (File.Exists(candidate))
+            return candidate;
+        candidate = Path.Combine(dir, "SS.bin");
+        if (File.Exists(candidate))
+            return candidate;
+        try
+        {
+            return Directory.EnumerateFiles(dir)
+                .Where(static f => Path.GetFileName(f).StartsWith("SS_", StringComparison.OrdinalIgnoreCase) &&
+                                   Path.GetExtension(f).Equals(".bin", StringComparison.OrdinalIgnoreCase))
+                .Order(StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Parses a <c>sectors.txt</c> sidecar or a 2048-byte SS security-sector file
+    /// (<c>SS.bin</c>/<c>SS_*.bin</c>), deriving <c>sectors.txt</c> ranges from
+    /// the latter and validating them through <see cref="SecuritySectors"/>.
+    /// </summary>
+    private static int[] ParseSecuritySectorsFile(string path, long redumpLength, int xgdType, bool quiet)
+    {
+        if (File.Exists(path))
+        {
+            long length = new FileInfo(path).Length;
+            string ext = Path.GetExtension(path);
+            bool looksLikeSs = length >= Constants.SectorSize && length <= 4096 &&
+                               (ext.Equals(".bin", StringComparison.OrdinalIgnoreCase) ||
+                                ext.Equals(".ss", StringComparison.OrdinalIgnoreCase));
+            if (looksLikeSs)
+            {
+                try
+                {
+                    SecuritySectorInfo info = XisoSecuritySector.ParseFile(path);
+                    if (info.SecuritySectorRanges.Count > 0)
+                    {
+                        string text = info.ToSectorsTxt();
+                        int[]? ranges = SecuritySectors.ParseLines(
+                            text.Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                            redumpLength, xgdType, quiet);
+                        if (ranges is { Length: > 0 })
+                        {
+                            if (!quiet)
+                            {
+                                Logger.Log(
+                                    $"[INFO] Derived security sector ranges from SS sidecar {path}\n");
+                            }
+
+                            return ranges;
+                        }
+                    }
+                }
+                catch (InvalidDataException)
+                {
+                    // Fall through to the text parser for a clear format error.
+                }
+            }
+        }
+
+        return SecuritySectors.ParseFile(path, redumpLength, xgdType, quiet) ?? [];
     }
 
     private static long GetExpectedFillerSize(FileStream isoFs, long xisoLength, bool quiet)
@@ -457,7 +627,7 @@ public static class XisoRedump
     private static bool RebuildRedumpInternal(
         FileStream isoFs, FileStream redumpFs, FileStream videoFs,
         FileStream? fillerFs, FileStream? updateFs, XboxPrng? prng,
-        int[] securitySectors, int videoType, bool quiet, CancellationToken ct)
+        int[] securitySectors, int videoType, bool quiet, CancellationToken ct, bool playable)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -473,7 +643,10 @@ public static class XisoRedump
 
         long l0Padding = xisoOffset - l0Length;
         if (l0Padding < 0) return false;
-        WriteZeroes(redumpFs, -1, l0Padding);
+        if (playable)
+            redumpFs.Seek(l0Padding, SeekOrigin.Current);
+        else
+            WriteZeroes(redumpFs, -1, l0Padding);
 
         // Game partition
         long isoSize = isoFs.Length;
@@ -482,8 +655,30 @@ public static class XisoRedump
 
         if (!writeFiller)
         {
-            if (!quiet) Logger.Log("[INFO] No filler data provided, using XISO only\n");
-            if (!WriteBytes(isoFs, redumpFs, -1, isoSize)) return false;
+            if (playable)
+            {
+                long copyBytes = Math.Min(isoSize, xisoLength);
+                if (!WriteBytes(isoFs, redumpFs, -1, copyBytes)) return false;
+                if (isoSize > xisoLength && !quiet)
+                {
+                    Logger.Log(
+                        $"[WARNING] Playable rebuild: discarding {isoSize - xisoLength} extra XISO bytes beyond the game partition\n");
+                }
+
+                long missingBytes = xisoLength - copyBytes;
+                if (missingBytes > 0)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (redumpFs.Position + missingBytes > redumpFs.Length)
+                        redumpFs.SetLength(redumpFs.Position + missingBytes);
+                    redumpFs.Seek(missingBytes, SeekOrigin.Current);
+                }
+            }
+            else
+            {
+                if (!quiet) Logger.Log("[INFO] No filler data provided, using XISO only\n");
+                if (!WriteBytes(isoFs, redumpFs, -1, isoSize)) return false;
+            }
         }
         else
         {
@@ -597,10 +792,46 @@ public static class XisoRedump
 
         // L1 padding
         long l1Padding = redumpLength - l1Length - (xisoOffset + xisoLength);
-        WriteZeroes(redumpFs, -1, l1Padding);
+        if (playable)
+            redumpFs.Seek(l1Padding, SeekOrigin.Current);
+        else
+            WriteZeroes(redumpFs, -1, l1Padding);
 
         // L1
         return WriteSplitL1(videoFs, redumpFs, l0Length, l1Length, updateFs);
+    }
+
+    private static bool WritePlayableGameOnly(string xisoPath, string outputRedumpPath, bool quiet,
+        CancellationToken cancellationToken)
+    {
+        using FileStream isoFs = new(xisoPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+        if (!XisoReader.TryFindHeaderBase(isoFs, 0, out _))
+        {
+            if (!quiet) Logger.LogErr($"[ERROR] Invalid XISO file: {xisoPath}\n");
+            return false;
+        }
+
+        if (!quiet)
+        {
+            Logger.Log(
+                "[WARNING] Playable rebuild: no video partition; writing the game-partition XISO only (not a Redump-shaped image)\n");
+        }
+
+        isoFs.Seek(0, SeekOrigin.Begin);
+        using FileStream outFs = new(outputRedumpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
+        byte[] buffer = new byte[64 * Constants.SectorSize];
+        long remaining = isoFs.Length;
+        while (remaining > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int toRead = (int)Math.Min(buffer.Length, remaining);
+            int read = isoFs.Read(buffer, 0, toRead);
+            if (read <= 0) break;
+            outFs.Write(buffer, 0, read);
+            remaining -= read;
+        }
+
+        return remaining == 0;
     }
 
     // -----------------------------------------------------------------------
@@ -709,7 +940,7 @@ public static class XisoRedump
     /// Tries to rebuild a Redump ISO by inferring video, filler, and update paths from additional files.
     /// </summary>
     /// <param name="additionalFiles">Candidate component files (video, filler, update).</param>
-    /// <param name="xisoPath">Game partition XISO path, or a <c>.zar</c> sidecar (see <see cref="RebuildRedump"/>).</param>
+    /// <param name="xisoPath">Game partition XISO path, or a <c>.zar</c> sidecar (see <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken)"/>).</param>
     /// <param name="outputRedumpPath">Destination Redump ISO path.</param>
     /// <param name="quiet">When <c>true</c>, suppresses logging.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>

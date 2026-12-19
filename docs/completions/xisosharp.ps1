@@ -14,7 +14,8 @@ $global:XisoSharpVerbs = @(
     'validate', 'rebuild', 'build-image', 'image-spec',
     'compress', 'cso', 'cci', 'decompress', 'uncso', 'decso', 'uncci',
     'checksum', 'split', 'join', 'joinsplit', 'convert', 'hash',
-    'verify-hashes', 'verify-hash', 'verify-dat', 'verify-dats', 'title-info', 'title', 'xbe-image',
+    'verify-hashes', 'verify-hash', 'verify-dat', 'verify-dats', 'title-info', 'title',
+    'stfs-info', 'god-info', 'xrd', 'xbe-image',
     'xex-image', 'disc-info', 'apply-skeleton', 'file-hashes'
 )
 
@@ -24,7 +25,7 @@ $global:XisoSharpFlags = @(
     '--xex-info', '--xbe-info', '--xbe-image', '--md5', '--sha256',
     '-V', '--validate', '--validate-strict', '--validate-checksums',
     '--validate-report', '--repair', '--salvage', '--repair-out',
-    '--dry-run', '--dryrun', '--copy-out', '--copy-in', '--no-backup',
+    '--dry-run', '--dryrun', '--copy-out', '--copy-in', '--no-backup', '--allow-grow', '--grow',
     '-r', '-q', '-Q', '-s', '-D', '-m', '-y', '--yes', '-n', '--no',
     '-d', '-o', '-O', '-X', '-f',
     '--skip-sectors', '--prepend-sectors', '--preserve-attrs',
@@ -43,6 +44,11 @@ $global:XisoSharpFlags = @(
     '--skip-sectors', '--prepend-sectors',
     '--xex-image', '--disc-info', '--apply-skeleton', '--file-hashes',
     '--zar-level', '--deterministic', '--strict-names', '--symlink-mode', '--algorithm',
+    '--dmi-info', '--ss-info', '--clean-ss', '--repair-ss', '--rebuild-ss', '--dmi', '--ss', '--ssv2', '--fix', '--recursive',
+    '--allow-missing-filler', '--allow-missing-security-sectors', '--allow-missing-video',
+    '--rebuild-mode', '--playable', '--sectors-out', '--export-sectors', '--remove-update',
+    '--deep', '--verify-data', '--petrify-hash', '--petrify-algorithm', '--stfs-info', '--god-info',
+    '--remove', '--move', '--rename', '--mkdir', '--set-attrs', '--xrd',
     '--algo', '--hash', '--hashes'
 ) | Select-Object -Unique
 
@@ -60,6 +66,8 @@ $global:XisoSharpValueCompletions = @{
     '--jobs'            = @('1', '2', '4', '8', '16', '32', '64')
     '--algorithm'       = @('sha1', 'sha256', 'md5')
     '--algo'            = @('sha1', 'sha256', 'md5')
+    '--petrify-hash'    = @('sha1', 'sha256', 'md5')
+    '--petrify-algorithm' = @('sha1', 'sha256', 'md5')
     '--zar-level'       = @('1', '6', '9', '12', '16', '19', '22')
 }
 

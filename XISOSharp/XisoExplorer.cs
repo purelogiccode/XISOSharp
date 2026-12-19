@@ -247,6 +247,31 @@ public sealed class XisoExplorer : IDisposable
     }
 
     /// <summary>
+    /// Non-throwing path lookup variant of <see cref="GetNode(string)"/>.
+    /// Returns <c>false</c> when the path does not exist.
+    /// </summary>
+    public bool TryGetNode(string internalPath, out ExplorerNode? node)
+    {
+        node = GetNode(internalPath);
+        return node is not null;
+    }
+
+    /// <summary>
+    /// Opens a bounded read stream when the path names an existing file;
+    /// returns <c>false</c> for a missing path or directory instead of throwing
+    /// <see cref="InvalidDataException"/>.
+    /// </summary>
+    public bool TryOpenReadStream(string internalPath, out Stream? stream)
+    {
+        stream = null;
+        ExplorerNode? node = GetNode(internalPath);
+        if (node is null || node.IsDirectory)
+            return false;
+        stream = OpenReadStream(node);
+        return true;
+    }
+
+    /// <summary>
     /// Copies a single file or directory out of the image (directories recurse).
     /// An existing destination is overwritten.
     /// </summary>

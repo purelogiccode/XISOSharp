@@ -2,9 +2,9 @@ namespace XISOSharp;
 
 /// <summary>
 /// Split CSO naming and part discovery, mirroring <c>ciso::split</c> from the <c>ciso</c> crate 0.2
-/// (xdvdfs 0.8.3). Part files are <c>&lt;base&gt;.1.cso</c>, <c>&lt;base&gt;.2.cso</c>, …; each part
+/// (xdvdfs 0.8.3). Part files are <c>&lt;base&gt;.1.cso</c>, <c>&lt;base&gt;.2.cso</c>, .; each part
 /// receives its data at the <em>global</em> (absolute) stream position, so part <c>n</c> holds the
-/// global byte range <c>[(n-1)·splitPoint, n·splitPoint)</c> and its leading gap reads as zeros —
+/// global byte range <c>[(n-1)*splitPoint, n*splitPoint)</c> and its leading gap reads as zeros -
 /// the sparse-file layout the Rust <c>SplitOutput</c> produces.
 /// </summary>
 internal static class CisoSplitFile
@@ -15,7 +15,7 @@ internal static class CisoSplitFile
     /// <summary>
     /// Builds the path of split part <paramref name="partIndex"/> (0-based) for an output path,
     /// mirroring Rust <c>Path::with_extension(format!("{n}.cso"))</c>:
-    /// <c>game.cso</c> → <c>game.1.cso</c>, <c>game</c> → <c>game.1.cso</c>, <c>a.b.cso</c> → <c>a.b.1.cso</c>.
+    /// <c>game.cso</c> to <c>game.1.cso</c>, <c>game</c> to <c>game.1.cso</c>, <c>a.b.cso</c> to <c>a.b.1.cso</c>.
     /// </summary>
     internal static string PartPath(string outputCsoPath, long partIndex)
     {
@@ -72,52 +72,41 @@ internal static class CisoSplitFile
 
         string baseName = firstPartPath[..^PartSuffixLength];
         string extension = firstPartPath[^4..];
-        for (int i = 1; ; i++)
-        {
-            // Append rather than ChangeExtension: a dotted base (`My.Game.1.cso`
-            // -> `My.Game`) must yield `My.Game.2.cso`, not `My.2.cso`.
-            string partPath = $"{baseName}.{i}{extension}";
-            if (!File.Exists(partPath)) break;
-            parts.Add(partPath);
-        }
-
-        ThrowIfPartGap(baseName, parts.Count);
-        return parts;
+        return SplitPartDiscovery.DiscoverContiguous(baseName, extension, "Split CISO");
     }
 
-    private static void ThrowIfPartGap(string baseName, int contiguousCount)
+    /// <summary>
+    /// Validates split CISO part lengths: parts are sparse at global positions,
+    /// so every later part must be larger than the previous one (the split
+    /// writer starts each new part at the previous global end). A non-increasing
+    /// length indicates a missing, truncated or mixed part set.
+    /// </summary>
+    /// <param name="parts">Ordered part paths from <see cref="DiscoverPartPaths"/>.</param>
+    /// <returns>The composite stream length (the last part's length).</returns>
+    /// <exception cref="InvalidDataException">A part is empty or lengths are not increasing.</exception>
+    internal static long ValidatePartSizes(IReadOnlyList<string> parts)
     {
-        string directory = Path.GetDirectoryName(baseName) ?? string.Empty;
-        if (directory.Length == 0) directory = ".";
-        string stem = Path.GetFileName(baseName);
-        if (stem.Length == 0) return;
-
-        string prefix = stem + ".";
-        try
+        long previous = 0;
+        long length = 0;
+        for (int index = 0; index < parts.Count; index++)
         {
-            foreach (string candidate in Directory.EnumerateFiles(directory))
+            length = new FileInfo(parts[index]).Length;
+            if (length <= 0)
             {
-                string name = Path.GetFileName(candidate);
-                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!name.EndsWith(".cso", StringComparison.OrdinalIgnoreCase)) continue;
-
-                string digits = name[prefix.Length..^4];
-                if (!int.TryParse(digits, System.Globalization.NumberStyles.None,
-                        System.Globalization.CultureInfo.InvariantCulture, out int index))
-                {
-                    continue;
-                }
-
-                if (index > contiguousCount)
-                {
-                    throw new InvalidDataException(
-                        $"Split CISO part {index} exists but part {contiguousCount + 1} is missing: {candidate}");
-                }
+                throw new InvalidDataException(
+                    $"Split CISO part {index + 1} is empty (missing, truncated or mixed split parts?): '{parts[index]}'.");
             }
+
+            if (index > 0 && length <= previous)
+            {
+                throw new InvalidDataException(
+                    $"Split CISO part {index + 1} length {length} is not larger than part {index} length {previous} " +
+                    $"(corrupt or mixed split parts): '{parts[index]}'.");
+            }
+
+            previous = length;
         }
-        catch (DirectoryNotFoundException)
-        {
-            // The first part is missing; the caller reports not-found.
-        }
+
+        return length;
     }
 }

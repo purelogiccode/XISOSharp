@@ -31,9 +31,6 @@ public static class XisoSplitter
     /// </summary>
     public const long DefaultPartSizeBytes = Constants.FatxMaxFileSize;
 
-    /// <summary>Length of the <c>.1.iso</c> part suffix, for base-name recovery.</summary>
-    private const int PartSuffixLength = 6;
-
     /// <summary>
     /// Builds the path of split part <paramref name="partIndex"/> (0-based) for
     /// an output base path: <c>game</c> → <c>game.1.iso</c>,
@@ -169,18 +166,13 @@ public static class XisoSplitter
         if (!File.Exists(firstPartPath))
             throw new FileNotFoundException($"Split part not found: {firstPartPath}", firstPartPath);
 
-        string baseName = firstPartPath[..^PartSuffixLength];
-        string extension = firstPartPath[^4..];
-        List<string> parts = new() { firstPartPath };
-        for (int i = 1; ; i++)
-        {
-            // Append rather than ChangeExtension: a dotted base
-            // (`My.Game.1.iso` -> `My.Game`) must yield `My.Game.2.iso`.
-            string next = $"{baseName}.{i + 1}{extension}";
-            if (!File.Exists(next))
-                break;
-            parts.Add(next);
-        }
+        // Shared discovery reports a missing middle part (including multi-digit
+        // part numbers) with the exact gap; ValidatePartSizes rejects empty or
+        // non-sector-aligned non-final parts that indicate mixed/corrupt parts.
+        List<string> parts = SplitIsoFile.DiscoverPartPaths(firstPartPath);
+        if (parts.Count == 0)
+            throw new FileNotFoundException($"Split part not found: {firstPartPath}", firstPartPath);
+        SplitIsoFile.ValidatePartSizes(parts);
 
         string outputFull = Path.GetFullPath(outputPath);
         foreach (string part in parts)
@@ -228,14 +220,14 @@ public static class XisoSplitter
                 joinedInfo.IsSplit)
             {
                 throw new XisoFormatException(
-                    $"Joined output is not a plain XISO image (missing or corrupt parts?): {outputPath}");
+                    $"Joined output is not a plain XISO image (missing, mixed or corrupt parts?): {outputPath}");
             }
 
             VolumeInfo volume = XisoReader.GetVolumeInfo(outputPath);
             if (!volume.IsValid)
             {
                 throw new XisoFormatException(
-                    $"Joined output is not a valid XISO (missing or corrupt parts?): {outputPath}");
+                    $"Joined output is not a valid XISO (missing, mixed or corrupt parts?): {outputPath}");
             }
 
             return outputPath;

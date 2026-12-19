@@ -45,7 +45,7 @@ public class XexInfoTests : IDisposable
     /// optional-header (key, value) pairs at 0x18, execution info, file format info,
     /// and security info.
     /// </summary>
-    private static byte[] BuildXex2()
+    internal static byte[] BuildXex2()
     {
         byte[] data = new byte[0x1000];
         Span<byte> span = data.AsSpan();

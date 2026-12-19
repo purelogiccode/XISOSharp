@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using XISOSharp.DataStructures;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -23,13 +24,28 @@ namespace XISOSharp;
 /// table moves) are applied as surgical 8-byte record patches — ancestor tables
 /// never change size, so the move cascade is exactly one table deep.</item>
 /// </list>
-/// The image file size never changes: allocations come from free space inside
-/// the image, and a clean <see cref="InvalidDataException"/> is thrown when
-/// nothing fits. A <c>.old</c> backup of the pre-patch image is written first
-/// (an existing backup is kept, not overwritten) unless disabled.
+/// The image file size never changes unless <see cref="XisoPatchOptions.AllowGrow"/>
+/// is requested: allocations come from free space inside the image, and a clean
+/// <see cref="InvalidDataException"/> is thrown when nothing fits. A
+/// <c>.old</c> backup of the pre-patch image is written first (an existing
+/// backup is kept, not overwritten) unless disabled.
+/// <para>
+/// Every write phase runs inside an undo journal: if a host I/O error or
+/// cancellation interrupts data, table, header, wipe or grow-descriptor writes,
+/// the changed byte ranges are restored and appended growth is truncated, even
+/// when no backup was requested. Structured progress reports byte-level
+/// <see cref="ProgressInfoType.FileProgress"/> updates, <see cref="ProgressInfoType.FileAdded"/>
+/// entries and a final <see cref="ProgressInfoType.FinishedPacking"/> event.
+/// </para>
 /// </remarks>
 public static class XisoPatcher
 {
+    /// <summary>
+    /// Internal phase hook used by tests to inject a failure or cancellation
+    /// between write phases. Production callers leave this <c>null</c>.
+    /// </summary>
+    internal static Action<string>? PatchPhaseHook { get; set; }
+
     /// <summary>
     /// Copies a host file or directory into an XISO image: replaces the entry
     /// at <paramref name="internalPath"/> when it exists, or adds it as a new
@@ -56,12 +72,383 @@ public static class XisoPatcher
     /// or the data/tables do not fit in free space.
     /// </exception>
     public static void CopyIntoImage(string isoPath, string hostFile, string internalPath,
-        bool createBackup = true)
+        bool createBackup = true) =>
+        CopyIntoImage(isoPath, hostFile, internalPath, new XisoPatchOptions { CreateBackup = createBackup });
+
+    /// <summary>
+    /// Copies a host file or directory into an XISO image with explicit patch
+    /// options (backup policy, growable allocation, dry-run, symlink policy,
+    /// cancellation, progress and per-operation logging).
+    /// </summary>
+    /// <param name="isoPath">Path to the XISO image (modified in place unless dry-run).</param>
+    /// <param name="hostFile">Host file or directory whose contents become the new content.</param>
+    /// <param name="internalPath">Destination path inside the image.</param>
+    /// <param name="options">Patch options; <c>null</c> uses defaults.</param>
+    /// <exception cref="FileNotFoundException">The host file/directory does not exist.</exception>
+    /// <exception cref="XisoFormatException">The image is not a valid XISO.</exception>
+    /// <exception cref="InvalidDataException">
+    /// The internal path is malformed, a parent is missing, the target type
+    /// conflicts, a host name collides or is invalid, the image is a container,
+    /// or the data/tables do not fit in free space (with <c>AllowGrow</c> off).
+    /// </exception>
+    public static void CopyIntoImage(string isoPath, string hostFile, string internalPath,
+        XisoPatchOptions options)
     {
+        ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
+        options.CancellationToken.ThrowIfCancellationRequested();
+
         ArgumentException.ThrowIfNullOrEmpty(isoPath);
         ArgumentException.ThrowIfNullOrEmpty(hostFile);
         ArgumentNullException.ThrowIfNull(internalPath);
+        ValidatePatchableImage(isoPath);
 
+        if (Directory.Exists(hostFile))
+        {
+            CopyDirectoryIntoImage(isoPath, hostFile, internalPath, options);
+            return;
+        }
+
+        if (!File.Exists(hostFile))
+            throw new FileNotFoundException($"Host file not found: {hostFile}", hostFile);
+
+        string[] segments = SplitInternalPath(internalPath);
+        string fileName = segments[^1];
+
+        VolumeInfo volInfo = XisoReader.GetVolumeInfo(isoPath);
+        if (!volInfo.IsValid)
+            throw new XisoFormatException($"Not a valid XISO: {isoPath}");
+
+        byte[] newData = ReadHostFileForPatch(hostFile, fileName, options.CancellationToken);
+        ApplyXbeMediaPatch(fileName, newData);
+        string progressPath = internalPath.Replace('\\', '/');
+
+        SectorLayout layout = XisoReader.GetSectorLayout(isoPath);
+        string canonicalParent = ResolveCanonicalParentPath(isoPath, segments, internalPath);
+        EntryInfo? existing = XisoReader.GetEntryInfo(isoPath, internalPath);
+        if (existing?.IsDirectory == true)
+        {
+            throw new InvalidDataException(
+                $"Cannot copy file into '{internalPath}': it is a directory in the image.");
+        }
+
+        // Sibling entries for the add-new path must be read before the
+        // read-write stream below opens (it takes Share.None).
+        List<DirectoryEntryTableWriter.DirectoryTableEntry>? siblings = null;
+        if (existing == null)
+            siblings = ReadSiblingEntries(isoPath, layout, canonicalParent);
+
+        PatchSpace space = new(layout, options.AllowGrow, isoPath);
+        long? finalLength;
+        uint writtenSector;
+
+        if (existing != null)
+        {
+            ReplaceFilePlan plan = PlanReplaceFile(space, layout, volInfo.DiscLseek, canonicalParent,
+                existing, newData, internalPath);
+            finalLength = ComputeGrownLength(space, volInfo);
+            writtenSector = plan.TargetSector;
+            if (options.DryRun)
+                return;
+
+            ExecuteTransactionalPatch(isoPath, options, finalLength, tx =>
+            {
+                ReplaceFile(tx, plan, newData, canonicalParent, fileName, existing, options, progressPath);
+                ApplyGrowDescriptors(tx, volInfo, finalLength, options);
+            });
+        }
+        else
+        {
+            AddFilePlan plan = PlanAddFile(space, layout, volInfo.DiscLseek, canonicalParent, fileName, newData,
+                siblings!, internalPath);
+            finalLength = ComputeGrownLength(space, volInfo);
+            writtenSector = plan.DataSector;
+            if (options.DryRun)
+                return;
+
+            ExecuteTransactionalPatch(isoPath, options, finalLength, tx =>
+            {
+                AddFile(tx, plan, newData, options, progressPath);
+                ApplyGrowDescriptors(tx, volInfo, finalLength, options);
+            });
+        }
+
+        options.Progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+            Path: progressPath,
+            Sector: writtenSector,
+            Size: newData.Length));
+        options.Progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+    }
+
+    /// <summary>
+    /// Removes a file or empty directory from an XISO image in place. Removing a
+    /// non-empty directory requires <see cref="Remove(string,string,bool,XisoPatchOptions?)"/>
+    /// with <c>recursive: true</c>.
+    /// </summary>
+    /// <param name="isoPath">Image path (modified in place unless dry-run).</param>
+    /// <param name="internalPath">File or directory path inside the image.</param>
+    /// <param name="options">Patch options; <c>null</c> uses defaults.</param>
+    public static void Remove(string isoPath, string internalPath, XisoPatchOptions? options = null) =>
+        Remove(isoPath, internalPath, recursive: false, options);
+
+    /// <summary>
+    /// Removes a file or directory from an XISO image in place. Directories are
+    /// rejected when non-empty unless <paramref name="recursive"/> is <c>true</c>;
+    /// freed extents are wiped and reused by later patches.
+    /// </summary>
+    /// <param name="isoPath">Image path (modified in place unless dry-run).</param>
+    /// <param name="internalPath">File or directory path inside the image.</param>
+    /// <param name="recursive">Remove a non-empty directory and its entire subtree.</param>
+    /// <param name="options">Patch options; <c>null</c> uses defaults.</param>
+    public static void Remove(string isoPath, string internalPath, bool recursive,
+        XisoPatchOptions? options = null)
+    {
+        options ??= new XisoPatchOptions();
+        ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
+        options.CancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrEmpty(isoPath);
+        ArgumentException.ThrowIfNullOrEmpty(internalPath);
+
+        string[] segments = SplitInternalPath(internalPath);
+        MutationTree tree = LoadMutationTree(isoPath);
+        PatchNode parent = LoadParentForMutation(tree, segments[..^1], internalPath);
+        string leaf = segments[^1];
+        if (!parent.Children.TryGetValue(leaf, out PatchNode? target))
+            throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+
+        if (target.IsDirectory)
+        {
+            LoadDirectoryChildren(tree.IsoPath, tree.DirExtents, target);
+            if (target.Children.Count > 0 && !recursive)
+            {
+                throw new InvalidDataException(
+                    $"Cannot remove directory '{internalPath}': it is not empty; pass recursive=true to remove its contents.");
+            }
+        }
+
+        if (target.IsDirectory && recursive)
+            LoadSubtree(tree, target);
+
+        List<SectorRange> released = [];
+        CollectRemovedExtents(target, tree, released);
+        parent.Children.Remove(target.Name);
+        parent.TableDirty = true;
+        MarkAncestorsDirty(parent);
+        CommitTreeMutation(tree, options, released);
+    }
+
+    /// <summary>
+    /// Moves or renames a file or directory inside an XISO image. The
+    /// destination parent must exist; destination collisions, root moves, and
+    /// moving a directory into its own subtree are rejected before writing.
+    /// </summary>
+    /// <param name="isoPath">Image path (modified in place unless dry-run).</param>
+    /// <param name="sourceInternalPath">Existing file or directory path.</param>
+    /// <param name="destinationInternalPath">New file or directory path.</param>
+    /// <param name="options">Patch options; <c>null</c> uses defaults.</param>
+    public static void Move(string isoPath, string sourceInternalPath, string destinationInternalPath,
+        XisoPatchOptions? options = null)
+    {
+        options ??= new XisoPatchOptions();
+        ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
+        options.CancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrEmpty(isoPath);
+        ArgumentException.ThrowIfNullOrEmpty(sourceInternalPath);
+        ArgumentException.ThrowIfNullOrEmpty(destinationInternalPath);
+
+        string[] sourceSegments = SplitInternalPath(sourceInternalPath);
+        string[] destinationSegments = SplitInternalPath(destinationInternalPath);
+        MutationTree tree = LoadMutationTree(isoPath);
+        PatchNode sourceParent = LoadParentForMutation(tree, sourceSegments[..^1], sourceInternalPath);
+        string sourceName = sourceSegments[^1];
+        if (!sourceParent.Children.TryGetValue(sourceName, out PatchNode? source))
+            throw new InvalidDataException($"Path not found in XISO: {sourceInternalPath}");
+
+        string destinationName = destinationSegments[^1];
+        ValidateDirectoryEntryName(destinationName, destinationInternalPath);
+        PatchNode destinationParent = LoadParentForMutation(tree, destinationSegments[..^1],
+            destinationInternalPath);
+
+        if (source.IsDirectory && IsSelfOrDescendant(destinationParent, source))
+        {
+            throw new InvalidDataException(
+                $"Cannot move directory '{sourceInternalPath}' into its own subtree '{destinationInternalPath}'.");
+        }
+
+        bool sameParent = ReferenceEquals(sourceParent, destinationParent);
+        bool sameName = string.Equals(source.Name, destinationName, StringComparison.Ordinal);
+        if (sameParent && sameName)
+            return;
+
+        if (destinationParent.Children.TryGetValue(destinationName, out PatchNode? collision) &&
+            !ReferenceEquals(collision, source))
+        {
+            throw new InvalidDataException(
+                $"Cannot move '{sourceInternalPath}' to '{destinationInternalPath}': destination already exists.");
+        }
+
+        sourceParent.Children.Remove(source.Name);
+        source.Name = destinationName;
+        source.Parent = destinationParent;
+        UpdateCanonicalPaths(source, destinationParent.CanonicalPath);
+        // The indexer handles both the normal add and the case-only rename where
+        // the old key was removed above.
+        destinationParent.Children[destinationName] = source;
+
+        sourceParent.TableDirty = true;
+        MarkAncestorsDirty(sourceParent);
+        if (!sameParent)
+        {
+            destinationParent.TableDirty = true;
+            MarkAncestorsDirty(destinationParent);
+        }
+
+        CommitTreeMutation(tree, options, []);
+    }
+
+    /// <summary>
+    /// Creates an empty directory (serialized as the standard single
+    /// <c>0xFF</c> sector) inside an XISO image. Existing directories are a
+    /// no-op; conflicts with a file and missing parents are rejected.
+    /// </summary>
+    /// <param name="isoPath">Image path (modified in place unless dry-run).</param>
+    /// <param name="internalPath">Directory path to create.</param>
+    /// <param name="options">Patch options; <c>null</c> uses defaults.</param>
+    public static void CreateDirectory(string isoPath, string internalPath, XisoPatchOptions? options = null)
+    {
+        options ??= new XisoPatchOptions();
+        ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
+        options.CancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrEmpty(isoPath);
+        ArgumentException.ThrowIfNullOrEmpty(internalPath);
+
+        string[] segments = SplitInternalPath(internalPath);
+        string leaf = segments[^1];
+        ValidateDirectoryEntryName(leaf, internalPath);
+        MutationTree tree = LoadMutationTree(isoPath);
+        PatchNode parent = LoadParentForMutation(tree, segments[..^1], internalPath);
+        if (parent.Children.TryGetValue(leaf, out PatchNode? existing))
+        {
+            if (!existing.IsDirectory)
+            {
+                throw new InvalidDataException(
+                    $"Cannot create directory '{internalPath}': a file with that name exists.");
+            }
+
+            return;
+        }
+
+        PatchNode created = new()
+        {
+            Name = leaf,
+            IsDirectory = true,
+            IsExisting = false,
+            CanonicalPath = JoinPath(parent.CanonicalPath, leaf),
+            Parent = parent,
+            TableDirty = true,
+            ChildrenLoaded = true,
+        };
+        parent.Children.Add(leaf, created);
+        parent.TableDirty = true;
+        MarkAncestorsDirty(parent);
+        CommitTreeMutation(tree, options, []);
+        options.Progress?.Report(new ProgressInfo(ProgressInfoType.DirAdded,
+            Path: created.CanonicalPath,
+            Sector: created.StartSector));
+    }
+
+    /// <summary>
+    /// Replaces an entry's attribute byte (reserved bits <c>0x48</c> are masked,
+    /// the directory bit is enforced to match the entry type).
+    /// </summary>
+    /// <param name="isoPath">Image path (modified in place unless dry-run).</param>
+    /// <param name="internalPath">File or directory path.</param>
+    /// <param name="attributes">Raw attribute byte (masked on write).</param>
+    /// <param name="options">Patch options; <c>null</c> uses defaults.</param>
+    public static void SetAttributes(string isoPath, string internalPath, byte attributes,
+        XisoPatchOptions? options = null) =>
+        SetAttributes(isoPath, internalPath, attributes, recursive: false, options);
+
+    /// <summary>
+    /// Replaces an entry's attribute byte; with <paramref name="recursive"/>
+    /// every descendant of a directory is updated as well.
+    /// </summary>
+    /// <param name="isoPath">Image path (modified in place unless dry-run).</param>
+    /// <param name="internalPath">File or directory path.</param>
+    /// <param name="attributes">Raw attribute byte (reserved bits masked).</param>
+    /// <param name="recursive">Apply to the whole subtree when the target is a directory.</param>
+    /// <param name="options">Patch options; <c>null</c> uses defaults.</param>
+    public static void SetAttributes(string isoPath, string internalPath, byte attributes, bool recursive,
+        XisoPatchOptions? options = null)
+    {
+        options ??= new XisoPatchOptions();
+        ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
+        options.CancellationToken.ThrowIfCancellationRequested();
+        ArgumentException.ThrowIfNullOrEmpty(isoPath);
+        ArgumentException.ThrowIfNullOrEmpty(internalPath);
+
+        string[] segments = SplitInternalPath(internalPath);
+        MutationTree tree = LoadMutationTree(isoPath);
+        PatchNode parent = LoadParentForMutation(tree, segments[..^1], internalPath);
+        string leaf = segments[^1];
+        if (!parent.Children.TryGetValue(leaf, out PatchNode? target))
+            throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+
+        bool applyChildren = recursive && target.IsDirectory;
+        if (applyChildren)
+            LoadSubtree(tree, target);
+
+        byte normalized = NormalizeEntryAttributes(attributes, target.IsDirectory);
+        bool selfChanged = target.Attributes != normalized;
+        target.Attributes = normalized;
+        bool descendantChanged = applyChildren && ApplyAttributesToChildren(target, attributes);
+        if (descendantChanged)
+            target.TableDirty = true;
+        if (selfChanged)
+        {
+            parent.TableDirty = true;
+            MarkAncestorsDirty(parent);
+        }
+
+        if (descendantChanged || selfChanged || target.TableDirty)
+        {
+            CommitTreeMutation(tree, options, []);
+        }
+
+        bool ApplyAttributesToChildren(PatchNode node, byte requested)
+        {
+            bool changed = false;
+            if (!node.IsDirectory || !node.ChildrenLoaded)
+                return false;
+            foreach (PatchNode child in node.Children.Values)
+            {
+                byte childNormalized = NormalizeEntryAttributes(requested, child.IsDirectory);
+                if (child.Attributes != childNormalized)
+                {
+                    child.Attributes = childNormalized;
+                    changed = true;
+                }
+
+                if (child.IsDirectory)
+                {
+                    bool childDescendants = ApplyAttributesToChildren(child, requested);
+                    if (childDescendants)
+                        child.TableDirty = true;
+                    if (childDescendants)
+                        changed = true;
+                }
+            }
+
+            return changed;
+        }
+    }
+
+    private static void ValidatePatchableImage(string isoPath)
+    {
         if (XisoImageSource.IsCompressedContainerPath(isoPath) || XisoImageSource.IsCompressedImage(isoPath))
         {
             throw new InvalidDataException(
@@ -85,71 +472,163 @@ public static class XisoPatcher
             throw new InvalidDataException(
                 $"Cannot patch split image '{isoPath}' in place; reassemble the image first.");
         }
+    }
 
-        if (Directory.Exists(hostFile))
+    private static void EnterPatchPhase(string phase, XisoPatchOptions options)
+    {
+        PatchPhaseHook?.Invoke(phase);
+        options.CancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private static void ExecuteTransactionalPatch(string isoPath, XisoPatchOptions options, long? finalLength,
+        Action<PatchTransaction> apply)
+    {
+        CancellationToken cancellationToken = options.CancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
+        EnterPatchPhase("preflight", options);
+        using (new FileStream(isoPath, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite, 64))
         {
-            CopyDirectoryIntoImage(isoPath, hostFile, internalPath, createBackup);
-            return;
+            // Preflight access before creating a backup or modifying the image.
         }
 
-        if (!File.Exists(hostFile))
-            throw new FileNotFoundException($"Host file not found: {hostFile}", hostFile);
+        EnterPatchPhase("backup", options);
+        PrepareBackup(isoPath, options.CreateBackup, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
 
-        string[] segments = SplitInternalPath(internalPath);
-        string fileName = segments[^1];
-
-        VolumeInfo volInfo = XisoReader.GetVolumeInfo(isoPath);
-        if (!volInfo.IsValid)
-            throw new XisoFormatException($"Not a valid XISO: {isoPath}");
-
-        byte[] newData = File.ReadAllBytes(hostFile);
-        ApplyXbeMediaPatch(fileName, newData);
-
-        SectorLayout layout = XisoReader.GetSectorLayout(isoPath);
-        string canonicalParent = ResolveCanonicalParentPath(isoPath, segments, internalPath);
-        EntryInfo? existing = XisoReader.GetEntryInfo(isoPath, internalPath);
-        if (existing?.IsDirectory == true)
+        using FileStream fs = OpenPatchStream(isoPath);
+        using PatchTransaction tx = new(fs, cancellationToken);
+        try
         {
-            throw new InvalidDataException(
-                $"Cannot copy file into '{internalPath}': it is a directory in the image.");
+            EnterPatchPhase("grow", options);
+            if (finalLength.HasValue)
+                tx.EnsureLength(finalLength.Value);
+            apply(tx);
+            cancellationToken.ThrowIfCancellationRequested();
+            EnterPatchPhase("commit", options);
+            tx.Commit();
         }
-
-        // Sibling entries for the add-new path must be read before the
-        // read-write stream below opens (it takes Share.None).
-        List<DirectoryEntryTableWriter.DirectoryTableEntry>? siblings = null;
-        if (existing == null)
-            siblings = ReadSiblingEntries(isoPath, layout, canonicalParent);
-
-        if (createBackup)
+        catch (Exception ex)
         {
-            // Keep the first backup: overwriting a previous `.old` would
-            // destroy the true pre-patch original (BUG-LIB-027).
-            string backupPath = isoPath + ".old";
-            if (!File.Exists(backupPath))
-                File.Copy(isoPath, backupPath);
-        }
-
-        using FileStream fs = new(
-            isoPath,
-            new FileStreamOptions
+            try
             {
-                Mode = FileMode.Open,
-                Access = FileAccess.ReadWrite,
-                Share = FileShare.None,
-                BufferSize = 65536,
-            });
+                tx.Rollback();
+            }
+            catch (Exception rollbackEx)
+            {
+                throw new IOException(
+                    $"Patching '{isoPath}' failed and rollback could not restore the image: {rollbackEx.Message}",
+                    new AggregateException(ex, rollbackEx));
+            }
 
-        if (existing != null)
-        {
-            ReplaceFile(fs, layout, volInfo.DiscLseek, canonicalParent, fileName, existing, newData,
-                isoPath, internalPath);
-        }
-        else
-        {
-            AddFile(fs, isoPath, layout, volInfo.DiscLseek, canonicalParent, fileName, newData,
-                siblings!, internalPath);
+            throw;
         }
     }
+
+    private static void PrepareBackup(string isoPath, bool createBackup, CancellationToken cancellationToken)
+    {
+        if (!createBackup)
+            return;
+
+        // Keep the first backup: overwriting a previous `.old` would
+        // destroy the true pre-patch original (BUG-LIB-027).
+        string backupPath = isoPath + ".old";
+        if (File.Exists(backupPath))
+            return;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        string tempBackup = backupPath + ".tmp-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            using (FileStream source = new(isoPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
+                       FileOptions.SequentialScan))
+            using (FileStream destination = new(tempBackup, FileMode.CreateNew, FileAccess.Write,
+                       FileShare.None, 65536, FileOptions.SequentialScan))
+            {
+                byte[] buffer = new byte[65536];
+                long remaining = source.Length;
+                while (remaining > 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int read = source.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+                    if (read <= 0)
+                        throw new EndOfStreamException("Unexpected end of image while writing the backup.");
+                    destination.Write(buffer, 0, read);
+                    remaining -= read;
+                }
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                File.Move(tempBackup, backupPath, overwrite: false);
+            }
+            catch (IOException) when (File.Exists(backupPath))
+            {
+                // Another writer created the first backup concurrently; keep it.
+                TryDeleteFile(tempBackup);
+            }
+        }
+        catch
+        {
+            TryDeleteFile(tempBackup);
+            throw;
+        }
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (IOException)
+        {
+            // Best-effort cleanup.
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Best-effort cleanup.
+        }
+    }
+
+    private static byte[] ReadHostFileForPatch(string hostFile, string fileName, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        using FileStream input = new(hostFile, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
+            FileOptions.SequentialScan);
+        long hostLength = input.Length;
+        if (hostLength > uint.MaxValue)
+            throw new XisoFileTooLargeException(fileName, hostLength);
+        if (hostLength > Array.MaxLength)
+            throw new IOException(
+                $"Host file '{hostFile}' is too large to copy into an image in one operation ({hostLength} bytes).");
+
+        byte[] data = new byte[(int)hostLength];
+        int readTotal = 0;
+        while (readTotal < data.Length)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = input.Read(data, readTotal, Math.Min(1 << 20, data.Length - readTotal));
+            if (read <= 0)
+                throw new IOException($"Host file '{hostFile}' changed size while being read.");
+            readTotal += read;
+        }
+
+        if (input.ReadByte() != -1 || input.Length != hostLength)
+            throw new IOException($"Host file '{hostFile}' changed size while being read.");
+        return data;
+    }
+
+    private static FileStream OpenPatchStream(string isoPath) => new(
+        isoPath,
+        new FileStreamOptions
+        {
+            Mode = FileMode.Open,
+            Access = FileAccess.ReadWrite,
+            Share = FileShare.None,
+            BufferSize = 65536,
+        });
 
     private static List<DirectoryEntryTableWriter.DirectoryTableEntry> ReadSiblingEntries(
         string isoPath, SectorLayout layout, string canonicalParent)
@@ -173,50 +652,77 @@ public static class XisoPatcher
         return siblings;
     }
 
-    private static void ReplaceFile(FileStream fs, SectorLayout layout, long discLseek,
-        string canonicalParent, string fileName, EntryInfo existing, byte[] newData,
-        string isoPath, string internalPath)
+    private sealed record ReplaceFilePlan(
+        long DiscLseek,
+        FileSectorExtent Parent,
+        uint OldSectors,
+        uint TargetSector,
+        uint WriteSpanSectors,
+        bool Reallocated);
+
+    private static ReplaceFilePlan PlanReplaceFile(PatchSpace space, SectorLayout layout, long discLseek,
+        string canonicalParent, EntryInfo existing, byte[] newData, string internalPath)
     {
         FileSectorExtent parent = FindDirExtent(layout, canonicalParent, internalPath);
-        uint oldSectors = existing.FileSize == 0
-            ? 0u
-            : (uint)(((ulong)existing.FileSize + Constants.SectorSize - 1) / Constants.SectorSize);
+        uint oldSectors = SectorAllocator.RequiredSectors(existing.FileSize);
         uint need = SectorAllocator.RequiredSectors((ulong)newData.Length);
-        SectorAllocator allocator = SectorAllocator.FromLayout(layout);
-
-        uint target;
         if (need > oldSectors)
         {
-            target = AllocateOrThrow(allocator, layout, need, (ulong)newData.Length, isoPath);
-            WriteSectors(fs, discLseek, target, newData, need);
-        }
-        else
-        {
-            target = existing.StartSector;
-            // need == oldSectors == 0: the old StartSector dangles (writer convention
-            // for empty files) — FileSize 0 is never dereferenced, so touch nothing.
-            if (oldSectors > 0)
-                WriteSectors(fs, discLseek, target, newData, oldSectors);
+            uint target = space.AllocateOrThrow(need, (ulong)newData.Length);
+            return new ReplaceFilePlan(discLseek, parent, oldSectors, target, need, Reallocated: true);
         }
 
-        PatchEntryRecord(fs, discLseek, parent, fileName, target, (uint)newData.Length,
-            canonicalParent);
-
-        if (need > oldSectors && oldSectors > 0)
-            WipeSectors(fs, discLseek, existing.StartSector, oldSectors);
+        // need == oldSectors == 0: the old StartSector dangles (writer convention
+        // for empty files) — FileSize 0 is never dereferenced, so touch nothing.
+        return new ReplaceFilePlan(discLseek, parent, oldSectors, existing.StartSector, oldSectors,
+            Reallocated: false);
     }
 
-    private static void AddFile(FileStream fs, string isoPath, SectorLayout layout, long discLseek,
+    private static void ReplaceFile(PatchTransaction tx, ReplaceFilePlan plan, byte[] newData,
+        string canonicalParent, string fileName, EntryInfo existing, XisoPatchOptions options,
+        string progressPath)
+    {
+        if (plan.WriteSpanSectors > 0)
+        {
+            EnterPatchPhase("data", options);
+            WriteSectorsWithProgress(tx, plan.DiscLseek, plan.TargetSector, newData, plan.WriteSpanSectors,
+                options.Progress, progressPath);
+        }
+
+        EnterPatchPhase("table", options);
+        PatchEntryRecord(tx, plan.DiscLseek, plan.Parent, fileName, plan.TargetSector,
+            (uint)newData.Length, canonicalParent);
+
+        if (plan.Reallocated && plan.OldSectors > 0)
+        {
+            EnterPatchPhase("wipe", options);
+            WipeSectors(tx, plan.DiscLseek, existing.StartSector, plan.OldSectors);
+        }
+    }
+
+    private sealed record AddFilePlan(
+        long DiscLseek,
+        FileSectorExtent Parent,
+        uint DataSector,
+        uint DataSectors,
+        byte[] TableBytes,
+        uint NewTableSize,
+        uint TableTarget,
+        bool TableMoved,
+        long HeaderBase,
+        FileSectorExtent? Grandparent,
+        string? GrandparentPath,
+        string? ParentEntryName);
+
+    private static AddFilePlan PlanAddFile(PatchSpace space, SectorLayout layout, long discLseek,
         string canonicalParent, string fileName, byte[] newData,
         List<DirectoryEntryTableWriter.DirectoryTableEntry> siblings, string internalPath)
     {
         FileSectorExtent parent = FindDirExtent(layout, canonicalParent, internalPath);
-
         List<DirectoryEntryTableWriter.DirectoryTableEntry> tableEntries = new(siblings);
 
-        SectorAllocator allocator = SectorAllocator.FromLayout(layout);
-        uint dataSector = AllocateOrThrow(allocator, layout,
-            SectorAllocator.RequiredSectors((ulong)newData.Length), (ulong)newData.Length, isoPath);
+        uint dataSectors = SectorAllocator.RequiredSectors((ulong)newData.Length);
+        uint dataSector = space.AllocateOrThrow(dataSectors, (ulong)newData.Length);
         tableEntries.Add(new DirectoryEntryTableWriter.DirectoryTableEntry(
             fileName, false, dataSector, (uint)newData.Length));
 
@@ -237,69 +743,293 @@ public static class XisoPatcher
 
         bool moved = tableSectors > parent.SectorCount;
         uint tableTarget = moved
-            ? AllocateOrThrow(allocator, layout, tableSectors, (ulong)tableBytes.Length, isoPath)
+            ? space.AllocateOrThrow(tableSectors, (ulong)tableBytes.Length)
             : parent.StartSector;
 
-        if (newData.Length > 0)
-        {
-            WriteSectors(fs, discLseek, dataSector, newData,
-                SectorAllocator.RequiredSectors((ulong)newData.Length));
-        }
-
-        long tableAbs = discLseek + ((long)tableTarget * Constants.SectorSize);
-        fs.Seek(tableAbs, SeekOrigin.Begin);
-        fs.Write(tableBytes, 0, tableBytes.Length);
-        if (!moved)
-        {
-            // Same allocation, possibly fewer bytes: 0xFF-fill the stale tail.
-            WipeRange(fs, tableAbs + tableBytes.Length,
-                ((long)parent.SectorCount * Constants.SectorSize) - tableBytes.Length);
-        }
-
-        // Record the new table size even when the table stayed in place: every
-        // bounded walker trusts the recorded size, so a stale value would make
-        // the appended entry unreachable.
+        long headerBase = -1;
+        FileSectorExtent? grandparent = null;
+        string? grandparentPath = null;
+        string? parentEntryName = null;
         if (canonicalParent.Equals("/", StringComparison.Ordinal))
         {
             // Header base follows the layout: standard sector-32 images keep
             // HeaderOffset; rebuilt sector-0 images carry the header at offset 0.
-            long headerBase = layout.Volume.DiscLseek +
-                              ((long)layout.Volume.DescriptorSector * Constants.SectorSize);
-            PatchVolumeHeaderRoot(fs, headerBase, tableTarget, newTableSize);
+            headerBase = layout.Volume.DiscLseek +
+                         ((long)layout.Volume.DescriptorSector * Constants.SectorSize);
         }
         else
         {
-            string grandparentPath = canonicalParent[..canonicalParent.LastIndexOf('/')];
+            grandparentPath = canonicalParent[..canonicalParent.LastIndexOf('/')];
             if (grandparentPath.Length == 0)
                 grandparentPath = "/";
-            FileSectorExtent grandparent = FindDirExtent(layout, grandparentPath, internalPath);
-            string parentName = canonicalParent[(canonicalParent.LastIndexOf('/') + 1)..];
-            uint rounded = newTableSize +
-                           ((Constants.SectorSize - (newTableSize % Constants.SectorSize)) % Constants.SectorSize);
-            PatchEntryRecord(fs, discLseek, grandparent, parentName, tableTarget, rounded,
-                grandparentPath);
+            grandparent = FindDirExtent(layout, grandparentPath, internalPath);
+            parentEntryName = canonicalParent[(canonicalParent.LastIndexOf('/') + 1)..];
         }
 
-        if (moved && parent.SectorCount > 0)
-            WipeSectors(fs, discLseek, parent.StartSector, parent.SectorCount);
+        return new AddFilePlan(discLseek, parent, dataSector, dataSectors, tableBytes, newTableSize,
+            tableTarget, moved, headerBase, grandparent, grandparentPath, parentEntryName);
     }
 
-    private static uint AllocateOrThrow(SectorAllocator allocator, SectorLayout layout,
-        uint sectors, ulong bytes, string isoPath)
+    private static void AddFile(PatchTransaction tx, AddFilePlan plan, byte[] newData,
+        XisoPatchOptions options, string progressPath)
     {
-        try
+        if (newData.Length > 0)
         {
-            return allocator.AllocateContiguous(sectors);
+            EnterPatchPhase("data", options);
+            WriteSectorsWithProgress(tx, plan.DiscLseek, plan.DataSector, newData, plan.DataSectors,
+                options.Progress, progressPath);
         }
-        catch (InvalidOperationException ex)
+
+        EnterPatchPhase("table", options);
+        long tableAbs = plan.DiscLseek + ((long)plan.TableTarget * Constants.SectorSize);
+        tx.Write(tableAbs, plan.TableBytes);
+        if (!plan.TableMoved)
         {
-            ulong free = 0;
-            foreach (SectorRange range in layout.FreeRanges)
-                free += range.SectorCount;
+            // Same allocation, possibly fewer bytes: 0xFF-fill the stale tail.
+            tx.Wipe(tableAbs + plan.TableBytes.Length,
+                ((long)plan.Parent.SectorCount * Constants.SectorSize) - plan.TableBytes.Length,
+                Constants.PadByte);
+        }
+
+        EnterPatchPhase("header", options);
+        // Record the new table size even when the table stayed in place: every
+        // bounded walker trusts the recorded size, so a stale value would make
+        // the appended entry unreachable.
+        if (plan.HeaderBase >= 0)
+        {
+            PatchVolumeHeaderRoot(tx, plan.HeaderBase, plan.TableTarget, plan.NewTableSize);
+        }
+        else
+        {
+            uint rounded = plan.NewTableSize +
+                           ((Constants.SectorSize - (plan.NewTableSize % Constants.SectorSize)) % Constants.SectorSize);
+            PatchEntryRecord(tx, plan.DiscLseek, plan.Grandparent!, plan.ParentEntryName!,
+                plan.TableTarget, rounded, plan.GrandparentPath!);
+        }
+
+        if (plan.TableMoved && plan.Parent.SectorCount > 0)
+        {
+            EnterPatchPhase("wipe", options);
+            WipeSectors(tx, plan.DiscLseek, plan.Parent.StartSector, plan.Parent.SectorCount);
+        }
+    }
+
+    /// <summary>
+    /// Allocation tracker for one patch batch: starts from the image's used
+    /// ranges, can release extents freed within the same batch for reuse, and
+    /// optionally grows past the current partition end.
+    /// </summary>
+    private sealed class PatchSpace
+    {
+        private readonly List<(uint Start, uint Count)> _used = [];
+        private readonly bool _allowGrow;
+        private readonly long _initialTotalSectors;
+        private readonly string _isoPath;
+        private long _totalSectors;
+
+        internal PatchSpace(SectorLayout layout, bool allowGrow, string isoPath)
+        {
+            _allowGrow = allowGrow;
+            _isoPath = isoPath;
+            _initialTotalSectors = layout.TotalSectors;
+            _totalSectors = layout.TotalSectors;
+            foreach (SectorRange range in layout.UsedRanges)
+            {
+                if (range.SectorCount > 0)
+                    _used.Add((range.StartSector, range.SectorCount));
+            }
+
+            Normalize();
+        }
+
+        internal long TotalSectors => _totalSectors;
+
+        internal bool Grew => _totalSectors > _initialTotalSectors;
+
+        internal void Release(uint startSector, uint sectorCount)
+        {
+            if (sectorCount == 0)
+                return;
+
+            ulong releaseEnd = (ulong)startSector + sectorCount;
+            List<(uint Start, uint Count)> remaining = new(_used.Count + 1);
+            foreach ((uint start, uint count) in _used)
+            {
+                ulong end = (ulong)start + count;
+                if (end <= startSector || start >= releaseEnd)
+                {
+                    remaining.Add((start, count));
+                    continue;
+                }
+
+                if (start < startSector)
+                    remaining.Add((start, startSector - start));
+                if (end > releaseEnd)
+                    remaining.Add(((uint)releaseEnd, (uint)(end - releaseEnd)));
+            }
+
+            _used.Clear();
+            _used.AddRange(remaining);
+            Normalize();
+        }
+
+        internal uint AllocateOrThrow(uint sectors, ulong bytes)
+        {
+            if (TryAllocate(sectors, out uint start))
+                return start;
+
+            ulong free = FreeSectorCount();
             throw new InvalidDataException(
-                $"Not enough free space in '{isoPath}': need {sectors} sectors " +
-                $"({bytes} bytes) but only {free} sectors are free.", ex);
+                $"Not enough free space in '{_isoPath}': need {sectors} sectors " +
+                $"({bytes} bytes) but only {free} sectors are free.", new InvalidOperationException());
         }
+
+        private bool TryAllocate(uint sectors, out uint start)
+        {
+            if (sectors == 0)
+            {
+                start = Frontier();
+                return true;
+            }
+
+            ulong cursor = 0;
+            foreach ((uint usedStart, uint usedCount) in _used)
+            {
+                if (usedStart >= cursor + sectors)
+                {
+                    start = (uint)cursor;
+                    Insert(start, sectors);
+                    return true;
+                }
+
+                cursor = Math.Max(cursor, (ulong)usedStart + usedCount);
+            }
+
+            ulong end = cursor + sectors;
+            if (!_allowGrow && end > (ulong)_totalSectors)
+            {
+                start = 0;
+                return false;
+            }
+
+            if (end - 1 > uint.MaxValue)
+            {
+                throw new InvalidDataException(
+                    $"Cannot patch '{_isoPath}': allocation exceeds the 32-bit sector address range.");
+            }
+
+            start = (uint)cursor;
+            Insert(start, sectors);
+            if ((long)end > _totalSectors)
+                _totalSectors = (long)end;
+            return true;
+        }
+
+        private uint Frontier()
+        {
+            ulong max = 0;
+            foreach ((uint start, uint count) in _used)
+                max = Math.Max(max, (ulong)start + count);
+            return max > uint.MaxValue ? uint.MaxValue : (uint)max;
+        }
+
+        private ulong FreeSectorCount()
+        {
+            ulong used = 0;
+            foreach ((uint _, uint count) in _used)
+                used += count;
+            ulong total = _totalSectors > 0 ? (ulong)_totalSectors : 0;
+            return total > used ? total - used : 0;
+        }
+
+        private void Insert(uint start, uint count)
+        {
+            _used.Add((start, count));
+            Normalize();
+        }
+
+        private void Normalize()
+        {
+            if (_used.Count <= 1)
+                return;
+
+            _used.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+            List<(uint Start, uint Count)> merged = new(_used.Count);
+            foreach ((uint start, uint count) in _used)
+            {
+                if (merged.Count > 0)
+                {
+                    (uint lastStart, uint lastCount) = merged[^1];
+                    ulong lastEnd = (ulong)lastStart + lastCount;
+                    if (start <= lastEnd)
+                    {
+                        ulong end = Math.Max(lastEnd, (ulong)start + count);
+                        merged[^1] = (lastStart, (uint)(end - lastStart));
+                        continue;
+                    }
+                }
+
+                merged.Add((start, count));
+            }
+
+            _used.Clear();
+            _used.AddRange(merged);
+        }
+    }
+
+    private static long? ComputeGrownLength(PatchSpace space, VolumeInfo volInfo)
+    {
+        if (!space.Grew)
+            return null;
+
+        long discLseek = volInfo.DiscLseek;
+        long partitionBytes = checked(space.TotalSectors * Constants.SectorSize);
+        long absoluteBytes = checked(discLseek + partitionBytes);
+        long aligned = checked(((absoluteBytes + Constants.FileModulus - 1) / Constants.FileModulus) *
+                               Constants.FileModulus);
+        long totalSectors = aligned / Constants.SectorSize;
+        if (totalSectors > uint.MaxValue)
+        {
+            throw new InvalidDataException(
+                $"Cannot grow image: {totalSectors} sectors exceeds the 32-bit volume descriptor limit.");
+        }
+
+        return aligned;
+    }
+
+    private static void ApplyGrowDescriptors(PatchTransaction tx, VolumeInfo volInfo, long? finalLength,
+        XisoPatchOptions options)
+    {
+        if (finalLength is null)
+            return;
+
+        EnterPatchPhase("descriptors", options);
+        UpdateVolumeDescriptorsForGrow(tx, volInfo, finalLength);
+    }
+
+    private static void UpdateVolumeDescriptorsForGrow(PatchTransaction tx, VolumeInfo volInfo, long? finalLength)
+    {
+        if (finalLength is null)
+            return;
+
+        uint totalSectors = checked((uint)(finalLength.Value / Constants.SectorSize));
+        long pvdOffset = volInfo.DiscLseek + Constants.Ecma119DataAreaStart;
+        if (pvdOffset < 0 || pvdOffset + 7 > tx.Length)
+            return;
+
+        Span<byte> magic = stackalloc byte[7];
+        if (!tx.TryRead(pvdOffset, magic) ||
+            magic[0] != 0x01 ||
+            !magic[1..6].SequenceEqual("CD001"u8) ||
+            magic[6] != 0x01)
+        {
+            return;
+        }
+
+        Span<byte> size = stackalloc byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(size[..4], totalSectors);
+        BinaryPrimitives.WriteUInt32BigEndian(size[4..], totalSectors);
+        tx.Write(pvdOffset + 80, size);
     }
 
     private static FileSectorExtent FindDirExtent(SectorLayout layout, string dirPath,
@@ -415,67 +1145,65 @@ public static class XisoPatcher
         }
     }
 
-    private static void PatchEntryRecord(FileStream fs, long discLseek, FileSectorExtent table,
+    private static void PatchEntryRecord(PatchTransaction tx, long discLseek, FileSectorExtent table,
         string entryName, uint newStartSector, uint newFileSize, string contextPath)
     {
         long tableAbs = discLseek + ((long)table.StartSector * Constants.SectorSize);
-        long recordAbs = FindEntryRecordOffset(fs, tableAbs, entryName, contextPath);
+        long recordAbs = FindEntryRecordOffset(tx, tableAbs, entryName, contextPath);
         // StartSector field: record is lOffset(2) + rOffset(2) + StartSector(4) + FileSize(4) + ...
-        fs.Seek(recordAbs + 4, SeekOrigin.Begin);
         Span<byte> buf = stackalloc byte[8];
         BinaryPrimitives.WriteUInt32LittleEndian(buf[..4], newStartSector);
         BinaryPrimitives.WriteUInt32LittleEndian(buf[4..], newFileSize);
-        fs.Write(buf);
+        tx.Write(recordAbs + 4, buf);
     }
 
-    private static void PatchVolumeHeaderRoot(FileStream fs, long headerBase, uint rootSector,
+    private static void PatchVolumeHeaderRoot(PatchTransaction tx, long headerBase, uint rootSector,
         uint rootSize)
     {
         // Same field offsets the reader uses (volume header + 20/+ 24).
-        fs.Seek(headerBase + Constants.HeaderDataLength, SeekOrigin.Begin);
         Span<byte> buf = stackalloc byte[8];
         BinaryPrimitives.WriteUInt32LittleEndian(buf[..4], rootSector);
         BinaryPrimitives.WriteUInt32LittleEndian(buf[4..], rootSize);
-        fs.Write(buf);
+        tx.Write(headerBase + Constants.HeaderDataLength, buf);
     }
 
-    private static void WriteSectors(FileStream fs, long discLseek, uint startSector, byte[] data,
-        uint spanSectors)
+    private static void WriteSectorsWithProgress(PatchTransaction tx, long discLseek, uint startSector,
+        byte[] data, uint spanSectors, IProgress<ProgressInfo>? progress, string progressPath)
     {
         long spanBytes = (long)spanSectors * Constants.SectorSize;
         if (data.Length > spanBytes)
             throw new ArgumentException("Data does not fit the sector span.", nameof(data));
-        fs.Seek(discLseek + ((long)startSector * Constants.SectorSize), SeekOrigin.Begin);
-        if (data.Length > 0)
-            fs.Write(data, 0, data.Length);
-        WipeRange(fs, fs.Position, spanBytes - data.Length);
-    }
 
-    private static void WipeSectors(FileStream fs, long discLseek, uint startSector, uint sectors) =>
-        WipeRange(fs, discLseek + ((long)startSector * Constants.SectorSize),
-            (long)sectors * Constants.SectorSize);
-
-    private static void WipeRange(FileStream fs, long absStart, long length)
-    {
-        if (length <= 0)
-            return;
-        fs.Seek(absStart, SeekOrigin.Begin);
-        byte[] chunk = new byte[(int)Math.Min(length, 65536)];
-        Array.Fill(chunk, Constants.PadByte);
-        while (length > 0)
+        long baseOffset = discLseek + ((long)startSector * Constants.SectorSize);
+        int offset = 0;
+        while (offset < data.Length)
         {
-            int n = (int)Math.Min(length, chunk.Length);
-            fs.Write(chunk, 0, n);
-            length -= n;
+            // TX writes are chunked and cancellation-checked internally.
+            int count = Math.Min(65536, data.Length - offset);
+            tx.Write(baseOffset + offset, data.AsSpan(offset, count));
+            offset += count;
+            progress?.Report(new ProgressInfo(
+                ProgressInfoType.FileProgress,
+                Count: data.Length,
+                Path: progressPath,
+                Sector: startSector,
+                Size: offset));
         }
+
+        if (spanBytes > data.Length)
+            tx.Wipe(baseOffset + data.Length, spanBytes - data.Length, Constants.PadByte);
     }
 
-    private static long FindEntryRecordOffset(FileStream fs, long tableAbs,
+    private static void WipeSectors(PatchTransaction tx, long discLseek, uint startSector, uint sectors) =>
+        tx.Wipe(discLseek + ((long)startSector * Constants.SectorSize),
+            (long)sectors * Constants.SectorSize, Constants.PadByte);
+
+    private static long FindEntryRecordOffset(PatchTransaction tx, long tableAbs,
         string entryName, string contextPath)
     {
         // Preorder AVL walk identical to the reader's ReadDirectoryEntries
         // (right pushed before left; same sentinels and hardening), returning the
-        // absolute offset of the first case-insensitive name match — the same
+        // absolute offset of the first case-insensitive name match - the same
         // record GetEntryInfo resolves, so the patch hits the right entry.
         Stack<long> stack = new();
         stack.Push(0);
@@ -490,17 +1218,17 @@ public static class XisoPatcher
         {
             long offset = stack.Pop();
             long absOffset = tableAbs + offset;
-            if (absOffset < tableAbs || absOffset >= fs.Length)
+            if (absOffset < tableAbs || absOffset >= tx.Length)
             {
                 throw new XisoFormatException(
                     $"invalid TOC entry at '{contextPath}': child offset {offset} (seek {absOffset}) " +
-                    $"points outside the image (table at {tableAbs}, length {fs.Length}).");
+                    $"points outside the image (table at {tableAbs}, length {tx.Length}).");
             }
 
             if (!visited.Add(absOffset))
             {
                 throw new XisoFormatException(
-                    $"invalid TOC entry at '{contextPath}': directory cycle detected — entry at offset {absOffset} was already visited.");
+                    $"invalid TOC entry at '{contextPath}': directory cycle detected - entry at offset {absOffset} was already visited.");
             }
 
             if (visited.Count > Constants.MaxTocEntriesPerTable)
@@ -510,19 +1238,17 @@ public static class XisoPatcher
                     $"(>{Constants.MaxTocEntriesPerTable}, possible corrupt offset chain).");
             }
 
-            fs.Seek(absOffset, SeekOrigin.Begin);
-            ReadExact(fs, shortBuf);
+            tx.ReadExact(absOffset, shortBuf);
             ushort lOffset = BinaryPrimitives.ReadUInt16LittleEndian(shortBuf);
             if (lOffset == Constants.PadShort && offset == 0)
                 continue;
 
             if (lOffset == Constants.EmptyDirectorySentinel && offset == 0)
             {
-                long peekPos = fs.Position;
                 bool isAllZeros;
                 try
                 {
-                    ReadExact(fs, headerRest);
+                    tx.ReadExact(absOffset + 2, headerRest);
                     isAllZeros = headerRest[0] == 0 && headerRest[1] == 0 && headerRest[2] == 0 &&
                                  headerRest[3] == 0 && headerRest[4] == 0 && headerRest[5] == 0 &&
                                  headerRest[6] == 0 && headerRest[7] == 0 && headerRest[8] == 0 &&
@@ -533,21 +1259,20 @@ public static class XisoPatcher
                     isAllZeros = false;
                 }
 
-                fs.Seek(peekPos, SeekOrigin.Begin);
                 if (isAllZeros)
                     continue;
             }
 
-            ReadExact(fs, shortBuf);
+            tx.ReadExact(absOffset + 2, shortBuf);
             ushort rOffset = BinaryPrimitives.ReadUInt16LittleEndian(shortBuf);
-            ReadExact(fs, intBuf);
-            ReadExact(fs, intBuf);
-            ReadExact(fs, byteBuf);
-            ReadExact(fs, byteBuf);
+            tx.ReadExact(absOffset + 4, intBuf);
+            tx.ReadExact(absOffset + 8, intBuf);
+            tx.ReadExact(absOffset + 12, byteBuf);
+            tx.ReadExact(absOffset + 13, byteBuf);
             byte filenameLength = byteBuf[0];
 
             byte[] nameBuf = new byte[filenameLength];
-            ReadExact(fs, nameBuf);
+            tx.ReadExact(absOffset + 14, nameBuf);
             string filename = Latin1Encoding.Instance.GetString(nameBuf);
 
             if (!string.Equals(filename, ".", StringComparison.Ordinal) &&
@@ -567,26 +1292,14 @@ public static class XisoPatcher
             $"Cannot patch '{contextPath}': entry '{entryName}' not found in its directory table.");
     }
 
-    private static void ReadExact(FileStream fs, Span<byte> buffer)
-    {
-        int read = 0;
-        while (read < buffer.Length)
-        {
-            int n = fs.Read(buffer[read..]);
-            if (n <= 0)
-                throw new EndOfStreamException("Unexpected end of image while reading a directory table.");
-            read += n;
-        }
-    }
-
     private sealed class PatchNode
     {
-        public required string Name { get; init; }
+        public required string Name { get; set; }
         public bool IsDirectory { get; init; }
         public bool IsExisting { get; init; }
-        public required string CanonicalPath { get; init; }
-        public PatchNode? Parent { get; init; }
-        public byte Attributes { get; init; }
+        public required string CanonicalPath { get; set; }
+        public PatchNode? Parent { get; set; }
+        public byte Attributes { get; set; }
         public uint StartSector { get; set; }
         public uint FileSize { get; set; }
         public uint OriginalStartSector { get; init; }
@@ -597,6 +1310,202 @@ public static class XisoPatcher
         public string? HostFile { get; set; }
     }
 
+    private sealed record MutationTree(
+        string IsoPath,
+        VolumeInfo Volume,
+        SectorLayout Layout,
+        Dictionary<string, FileSectorExtent> DirExtents,
+        PatchNode Root);
+
+    private static MutationTree LoadMutationTree(string isoPath)
+    {
+        ValidatePatchableImage(isoPath);
+        VolumeInfo volume = XisoReader.GetVolumeInfo(isoPath);
+        if (!volume.IsValid)
+            throw new XisoFormatException($"Not a valid XISO: {isoPath}");
+        SectorLayout layout = XisoReader.GetSectorLayout(isoPath);
+        Dictionary<string, FileSectorExtent> dirExtents = layout.Entries
+            .Where(static e => e.IsDirectory)
+            .ToDictionary(static e => e.Path, StringComparer.Ordinal);
+        return new MutationTree(isoPath, volume, layout, dirExtents, LoadRootNode(layout));
+    }
+
+    private static PatchNode LoadParentForMutation(MutationTree tree, string[] parentSegments,
+        string contextPath)
+    {
+        PatchNode current = tree.Root;
+        LoadDirectoryChildren(tree.IsoPath, tree.DirExtents, current);
+        foreach (string segment in parentSegments)
+        {
+            if (!current.Children.TryGetValue(segment, out PatchNode? next))
+                throw new InvalidDataException($"Path not found in XISO: {contextPath}");
+            if (!next.IsDirectory)
+            {
+                throw new InvalidDataException(
+                    $"Path not found in XISO: {contextPath} ('{next.CanonicalPath}' is not a directory).");
+            }
+
+            LoadDirectoryChildren(tree.IsoPath, tree.DirExtents, next);
+            current = next;
+        }
+
+        return current;
+    }
+
+    private static void LoadSubtree(MutationTree tree, PatchNode node)
+    {
+        if (!node.IsDirectory || node.ChildrenLoaded)
+            return;
+        LoadDirectoryChildren(tree.IsoPath, tree.DirExtents, node);
+        foreach (PatchNode child in node.Children.Values)
+        {
+            if (child.IsDirectory)
+                LoadSubtree(tree, child);
+        }
+    }
+
+    private static void CollectRemovedExtents(PatchNode node, MutationTree tree, List<SectorRange> released)
+    {
+        if (node.IsDirectory)
+        {
+            LoadSubtree(tree, node);
+            foreach (PatchNode child in node.Children.Values)
+                CollectRemovedExtents(child, tree, released);
+        }
+
+        if (node.IsExisting && node.OriginalSectorCount > 0)
+            released.Add(new SectorRange(node.OriginalStartSector, node.OriginalSectorCount));
+    }
+
+    private static bool IsSelfOrDescendant(PatchNode candidate, PatchNode ancestor)
+    {
+        for (PatchNode? cursor = candidate; cursor is not null; cursor = cursor.Parent)
+        {
+            if (ReferenceEquals(cursor, ancestor))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static void UpdateCanonicalPaths(PatchNode node, string parentPath)
+    {
+        node.CanonicalPath = JoinPath(parentPath, node.Name);
+        if (!node.ChildrenLoaded)
+            return;
+        foreach (PatchNode child in node.Children.Values)
+        {
+            child.Parent = node;
+            UpdateCanonicalPaths(child, node.CanonicalPath);
+        }
+    }
+
+    private static byte NormalizeEntryAttributes(byte requested, bool isDirectory)
+    {
+        byte masked = Constants.MaskAttributes(requested);
+        if (isDirectory)
+            return (byte)(masked | Constants.AttributeDir);
+        masked = (byte)(masked & ~Constants.AttributeDir);
+        return masked == 0 ? Constants.AttributeNor : masked;
+    }
+
+    private static bool HasDirtyTable(PatchNode node)
+    {
+        if (node.TableDirty)
+            return true;
+        if (!node.ChildrenLoaded)
+            return false;
+        foreach (PatchNode child in node.Children.Values)
+        {
+            if (child.IsDirectory && HasDirtyTable(child))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static void CommitTreeMutation(MutationTree tree, XisoPatchOptions options,
+        IReadOnlyList<SectorRange> released)
+    {
+        options.CancellationToken.ThrowIfCancellationRequested();
+        if (!HasDirtyTable(tree.Root))
+            return;
+
+        PatchSpace space = new(tree.Layout, options.AllowGrow, tree.IsoPath);
+        foreach (SectorRange range in released)
+        {
+            if (range.SectorCount > 0)
+                space.Release(range.StartSector, range.SectorCount);
+        }
+
+        List<TableWritePlan> tableWrites = [];
+        List<SectorWipe> wipes = [];
+        foreach (SectorRange range in released)
+        {
+            if (range.SectorCount > 0)
+                wipes.Add(new SectorWipe(range.StartSector, range.SectorCount));
+        }
+
+        PlanDirectoryTables(tree.Root, space, tableWrites, wipes);
+        long? finalLength = ComputeGrownLength(space, tree.Volume);
+        if (options.DryRun)
+            return;
+
+        ExecuteTransactionalPatch(tree.IsoPath, options, finalLength, tx =>
+        {
+            long discLseek = tree.Layout.Volume.DiscLseek;
+            if (tableWrites.Count > 0)
+            {
+                EnterPatchPhase("table", options);
+                foreach (TableWritePlan table in tableWrites)
+                    WriteTablePlan(tx, discLseek, table, options.CancellationToken);
+            }
+
+            if (tree.Root.TableDirty)
+            {
+                EnterPatchPhase("header", options);
+                long headerBase = discLseek +
+                                  ((long)tree.Layout.Volume.DescriptorSector * Constants.SectorSize);
+                PatchVolumeHeaderRoot(tx, headerBase, tree.Root.StartSector, tree.Root.FileSize);
+            }
+
+            List<SectorRange> keptRanges = [];
+            foreach (TableWritePlan table in tableWrites)
+            {
+                uint writtenSectors = (uint)(table.Bytes.Length / Constants.SectorSize);
+                if (writtenSectors > 0)
+                    keptRanges.Add(new SectorRange(table.TargetSector, writtenSectors));
+            }
+
+            if (wipes.Count > 0)
+            {
+                EnterPatchPhase("wipe", options);
+                foreach (SectorWipe wipe in wipes)
+                {
+                    options.CancellationToken.ThrowIfCancellationRequested();
+                    WipeExcluding(tx, discLseek, wipe, keptRanges);
+                }
+            }
+
+            ApplyGrowDescriptors(tx, tree.Volume, finalLength, options);
+        });
+        options.Progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+    }
+
+    private static void WriteTablePlan(PatchTransaction tx, long discLseek, TableWritePlan table,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        long tableAbs = discLseek + ((long)table.TargetSector * Constants.SectorSize);
+        tx.Write(tableAbs, table.Bytes);
+        if (table.ReuseSpanSectors > 0)
+        {
+            tx.Wipe(tableAbs + table.Bytes.Length,
+                ((long)table.ReuseSpanSectors * Constants.SectorSize) - table.Bytes.Length,
+                Constants.PadByte);
+        }
+    }
+
     private sealed record FileWritePlan(PatchNode Node, string HostFile, uint TargetSector, uint SpanSectors);
 
     private sealed record TableWritePlan(byte[] Bytes, uint TargetSector, uint ReuseSpanSectors);
@@ -604,8 +1513,11 @@ public static class XisoPatcher
     private sealed record SectorWipe(uint StartSector, uint SectorCount);
 
     private static void CopyDirectoryIntoImage(string isoPath, string hostDirectory,
-        string internalPath, bool createBackup)
+        string internalPath, XisoPatchOptions options)
     {
+        CancellationToken cancellationToken = options.CancellationToken;
+        cancellationToken.ThrowIfCancellationRequested();
+
         VolumeInfo volInfo = XisoReader.GetVolumeInfo(isoPath);
         if (!volInfo.IsValid)
             throw new XisoFormatException($"Not a valid XISO: {isoPath}");
@@ -659,7 +1571,7 @@ public static class XisoPatcher
                     TableDirty = true,
                     ChildrenLoaded = true,
                 };
-                _ = ProcessHostDirectory(created, hostDirectory, isoPath, dirExtents);
+                _ = ProcessHostDirectory(created, hostDirectory, isoPath, dirExtents, options);
                 current.Children.Add(created.Name, created);
                 current.TableDirty = true;
                 MarkAncestorsDirty(current);
@@ -669,7 +1581,7 @@ public static class XisoPatcher
 
         // Existing targets may be unchanged (e.g. an empty host directory
         // merged into an existing directory); new targets were processed above.
-        if (target.IsExisting && ProcessHostDirectory(target, hostDirectory, isoPath, dirExtents))
+        if (target.IsExisting && ProcessHostDirectory(target, hostDirectory, isoPath, dirExtents, options))
         {
             target.TableDirty = true;
             MarkAncestorsDirty(target);
@@ -678,15 +1590,17 @@ public static class XisoPatcher
         if (!root.TableDirty)
             return;
 
-        SectorAllocator allocator = SectorAllocator.FromLayout(layout);
+        cancellationToken.ThrowIfCancellationRequested();
+        PatchSpace space = new(layout, options.AllowGrow, isoPath);
         List<FileWritePlan> fileWrites = new();
         List<TableWritePlan> tableWrites = new();
         List<SectorWipe> wipes = new();
-        PlanFileWrites(root, isoPath, layout, allocator, fileWrites, wipes);
-        PlanDirectoryTables(root, isoPath, layout, allocator, tableWrites, wipes);
+        PlanFileWrites(root, space, fileWrites, wipes);
+        PlanDirectoryTables(root, space, tableWrites, wipes);
 
         foreach (FileWritePlan write in fileWrites)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             FileInfo info = new(write.HostFile);
             if (!info.Exists)
                 throw new FileNotFoundException($"Host file not found: {write.HostFile}", write.HostFile);
@@ -698,59 +1612,171 @@ public static class XisoPatcher
             }
         }
 
-        if (createBackup)
-        {
-            string backupPath = isoPath + ".old";
-            if (!File.Exists(backupPath))
-                File.Copy(isoPath, backupPath);
-        }
+        long? finalLength = ComputeGrownLength(space, volInfo);
+        if (options.DryRun)
+            return;
 
-        long discLseek = layout.Volume.DiscLseek;
-        using FileStream fs = new(
-            isoPath,
-            new FileStreamOptions
+        ExecuteTransactionalPatch(isoPath, options, finalLength, tx =>
+        {
+            long discLseek = layout.Volume.DiscLseek;
+            if (fileWrites.Count > 0)
             {
-                Mode = FileMode.Open,
-                Access = FileAccess.ReadWrite,
-                Share = FileShare.None,
-                BufferSize = 65536,
-            });
+                EnterPatchPhase("data", options);
+                foreach (FileWritePlan write in fileWrites)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    WriteHostFile(tx, discLseek, write, cancellationToken, options.Progress);
+                    options.Progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                        Path: write.Node.CanonicalPath.Replace('\\', '/'),
+                        Sector: write.TargetSector,
+                        Size: write.Node.FileSize));
+                }
+            }
 
-        foreach (FileWritePlan write in fileWrites)
+            if (tableWrites.Count > 0)
+            {
+                EnterPatchPhase("table", options);
+                foreach (TableWritePlan table in tableWrites)
+                    WriteTablePlan(tx, discLseek, table, cancellationToken);
+            }
+
+            if (root.TableDirty)
+            {
+                EnterPatchPhase("header", options);
+                long headerBase = discLseek +
+                                  ((long)layout.Volume.DescriptorSector * Constants.SectorSize);
+                PatchVolumeHeaderRoot(tx, headerBase, root.StartSector, root.FileSize);
+            }
+
+            List<SectorRange> keptRanges = [];
+            foreach (FileWritePlan write in fileWrites)
+            {
+                if (write.SpanSectors > 0)
+                    keptRanges.Add(new SectorRange(write.TargetSector, write.SpanSectors));
+            }
+
+            foreach (TableWritePlan table in tableWrites)
+            {
+                uint writtenSectors = (uint)(table.Bytes.Length / Constants.SectorSize);
+                if (writtenSectors > 0)
+                    keptRanges.Add(new SectorRange(table.TargetSector, writtenSectors));
+            }
+
+            if (wipes.Count > 0)
+            {
+                EnterPatchPhase("wipe", options);
+                foreach (SectorWipe wipe in wipes)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    WipeExcluding(tx, discLseek, wipe, keptRanges);
+                }
+            }
+
+            ApplyGrowDescriptors(tx, volInfo, finalLength, options);
+        });
+        options.Progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+    }
+
+    private static void WriteHostFile(PatchTransaction tx, long discLseek, FileWritePlan write,
+        CancellationToken cancellationToken, IProgress<ProgressInfo>? progress)
+    {
+        uint spanSectors = write.SpanSectors;
+        long expected = write.Node.FileSize;
+        long spanBytes = (long)spanSectors * Constants.SectorSize;
+        if (expected == 0 && spanBytes == 0)
+            return;
+
+        bool isXbe = Logger.MediaEnable && write.Node.Name.Length >= 4 &&
+                     string.Equals(write.Node.Name[^4..], ".xbe", StringComparison.OrdinalIgnoreCase);
+        long targetOffset = discLseek + ((long)write.TargetSector * Constants.SectorSize);
+        if (isXbe)
         {
-            byte[] data = File.ReadAllBytes(write.HostFile);
-            if (data.Length != write.Node.FileSize)
+            byte[] data = ReadHostFileForPatch(write.HostFile, write.Node.Name, cancellationToken);
+            if (data.Length != expected)
             {
                 throw new IOException(
                     $"Host file '{write.HostFile}' changed size while copying into the image.");
             }
 
             ApplyXbeMediaPatch(write.Node.Name, data);
-            if (data.Length > 0 || write.SpanSectors > 0)
-                WriteSectors(fs, discLseek, write.TargetSector, data, write.SpanSectors);
+            WriteSectorsWithProgress(tx, discLseek, write.TargetSector, data, spanSectors,
+                progress, write.Node.CanonicalPath.Replace('\\', '/'));
+            return;
         }
 
-        foreach (TableWritePlan table in tableWrites)
+        byte[] buffer = new byte[65536];
+        long copied = 0;
+        string progressPath = write.Node.CanonicalPath.Replace('\\', '/');
+        using (FileStream input = new(write.HostFile, FileMode.Open, FileAccess.Read, FileShare.Read,
+                   bufferSize: 65536, FileOptions.SequentialScan))
         {
-            long tableAbs = discLseek + ((long)table.TargetSector * Constants.SectorSize);
-            fs.Seek(tableAbs, SeekOrigin.Begin);
-            fs.Write(table.Bytes, 0, table.Bytes.Length);
-            if (table.ReuseSpanSectors > 0)
+            if (input.Length != expected)
             {
-                WipeRange(fs, tableAbs + table.Bytes.Length,
-                    ((long)table.ReuseSpanSectors * Constants.SectorSize) - table.Bytes.Length);
+                throw new IOException(
+                    $"Host file '{write.HostFile}' changed size while copying into the image.");
+            }
+
+            while (copied < expected)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int toRead = (int)Math.Min(buffer.Length, expected - copied);
+                int read = input.Read(buffer, 0, toRead);
+                if (read <= 0)
+                {
+                    throw new IOException(
+                        $"Host file '{write.HostFile}' changed size while copying into the image.");
+                }
+
+                tx.Write(targetOffset + copied, buffer.AsSpan(0, read));
+                copied += read;
+                progress?.Report(new ProgressInfo(
+                    ProgressInfoType.FileProgress,
+                    Count: expected,
+                    Path: progressPath,
+                    Sector: write.TargetSector,
+                    Size: copied));
             }
         }
 
-        if (root.TableDirty)
+        if (spanBytes > copied)
+            tx.Wipe(targetOffset + copied, spanBytes - copied, Constants.PadByte);
+    }
+
+    private static void WipeExcluding(PatchTransaction tx, long discLseek, SectorWipe wipe,
+        IReadOnlyList<SectorRange> keptRanges)
+    {
+        if (wipe.SectorCount == 0)
+            return;
+
+        ulong wipeStart = wipe.StartSector;
+        ulong wipeEnd = wipeStart + wipe.SectorCount;
+        List<(ulong Start, ulong End)> kept = [];
+        foreach (SectorRange range in keptRanges)
         {
-            long headerBase = discLseek +
-                              ((long)layout.Volume.DescriptorSector * Constants.SectorSize);
-            PatchVolumeHeaderRoot(fs, headerBase, root.StartSector, root.FileSize);
+            ulong start = range.StartSector;
+            ulong end = start + range.SectorCount;
+            if (end <= wipeStart || start >= wipeEnd)
+                continue;
+            kept.Add((Math.Max(start, wipeStart), Math.Min(end, wipeEnd)));
         }
 
-        foreach (SectorWipe wipe in wipes)
-            WipeSectors(fs, discLseek, wipe.StartSector, wipe.SectorCount);
+        if (kept.Count == 0)
+        {
+            WipeSectors(tx, discLseek, wipe.StartSector, wipe.SectorCount);
+            return;
+        }
+
+        kept.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        ulong cursor = wipeStart;
+        foreach ((ulong start, ulong end) in kept)
+        {
+            if (start > cursor)
+                WipeSectors(tx, discLseek, (uint)cursor, (uint)(start - cursor));
+            cursor = Math.Max(cursor, end);
+        }
+
+        if (cursor < wipeEnd)
+            WipeSectors(tx, discLseek, (uint)cursor, (uint)(wipeEnd - cursor));
     }
 
     private static PatchNode LoadRootNode(SectorLayout layout)
@@ -841,8 +1867,9 @@ public static class XisoPatcher
     }
 
     private static bool ProcessHostDirectory(PatchNode node, string hostDirectory, string isoPath,
-        IReadOnlyDictionary<string, FileSectorExtent> dirExtents)
+        IReadOnlyDictionary<string, FileSectorExtent> dirExtents, XisoPatchOptions options)
     {
+        options.CancellationToken.ThrowIfCancellationRequested();
         string[] hostEntries = Directory.GetFileSystemEntries(hostDirectory);
         Array.Sort(hostEntries, StringComparer.Ordinal);
         HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
@@ -850,6 +1877,7 @@ public static class XisoPatcher
 
         foreach (string entryPath in hostEntries)
         {
+            options.CancellationToken.ThrowIfCancellationRequested();
             string name = Path.GetFileName(entryPath);
             if (string.IsNullOrEmpty(name))
                 continue;
@@ -865,10 +1893,30 @@ public static class XisoPatcher
             bool isDirectory = (attributes & FileAttributes.Directory) != FileAttributes.None;
             bool isLink = (attributes & FileAttributes.ReparsePoint) != FileAttributes.None;
 
+            if (isLink && options.SymlinkMode == SymlinkMode.Reject)
+            {
+                throw new InvalidDataException(
+                    $"Cannot copy link '{entryPath}': symlink mode is reject.");
+            }
+
             if (isDirectory && isLink)
             {
+                if (options.SymlinkMode == SymlinkMode.Skip)
+                {
+                    Logger.LogErr(
+                        $"warning: skipping directory link '{entryPath}' (symlink mode is skip).\n");
+                    continue;
+                }
+
                 Logger.LogErr(
                     $"warning: skipping directory link '{entryPath}' (links are not copied into images).\n");
+                continue;
+            }
+
+            if (!isDirectory && isLink && options.SymlinkMode == SymlinkMode.Skip)
+            {
+                Logger.LogErr(
+                    $"warning: skipping file link '{entryPath}' (symlink mode is skip).\n");
                 continue;
             }
 
@@ -883,7 +1931,7 @@ public static class XisoPatcher
                     }
 
                     LoadDirectoryChildren(isoPath, dirExtents, existing);
-                    if (ProcessHostDirectory(existing, entryPath, isoPath, dirExtents))
+                    if (ProcessHostDirectory(existing, entryPath, isoPath, dirExtents, options))
                     {
                         existing.TableDirty = true;
                         changed = true;
@@ -901,7 +1949,7 @@ public static class XisoPatcher
                         TableDirty = true,
                         ChildrenLoaded = true,
                     };
-                    _ = ProcessHostDirectory(created, entryPath, isoPath, dirExtents);
+                    _ = ProcessHostDirectory(created, entryPath, isoPath, dirExtents, options);
                     node.Children.Add(created.Name, created);
                     changed = true;
                 }
@@ -953,8 +2001,8 @@ public static class XisoPatcher
         return changed;
     }
 
-    private static void PlanFileWrites(PatchNode node, string isoPath, SectorLayout layout,
-        SectorAllocator allocator, List<FileWritePlan> writes, List<SectorWipe> wipes)
+    private static void PlanFileWrites(PatchNode node, PatchSpace space,
+        List<FileWritePlan> writes, List<SectorWipe> wipes)
     {
         if (node.IsDirectory)
         {
@@ -962,7 +2010,7 @@ public static class XisoPatcher
                 return;
 
             foreach (PatchNode child in node.Children.Values.OrderBy(static c => c.Name, StringComparer.Ordinal))
-                PlanFileWrites(child, isoPath, layout, allocator, writes, wipes);
+                PlanFileWrites(child, space, writes, wipes);
             return;
         }
 
@@ -972,7 +2020,7 @@ public static class XisoPatcher
         uint need = SectorAllocator.RequiredSectors(node.FileSize);
         if (!node.IsExisting)
         {
-            uint target = AllocateOrThrow(allocator, layout, need, node.FileSize, isoPath);
+            uint target = space.AllocateOrThrow(need, node.FileSize);
             node.StartSector = target;
             writes.Add(new FileWritePlan(node, node.HostFile, target, need));
             return;
@@ -981,11 +2029,17 @@ public static class XisoPatcher
         uint oldSectors = node.OriginalSectorCount;
         if (need > oldSectors)
         {
-            uint target = AllocateOrThrow(allocator, layout, need, node.FileSize, isoPath);
+            // Allocate before releasing the old extent so the replacement never
+            // lands on top of its own source; later entries in the same batch
+            // may reuse the freed extent.
+            uint target = space.AllocateOrThrow(need, node.FileSize);
             node.StartSector = target;
             writes.Add(new FileWritePlan(node, node.HostFile, target, need));
             if (oldSectors > 0)
+            {
+                space.Release(node.OriginalStartSector, oldSectors);
                 wipes.Add(new SectorWipe(node.OriginalStartSector, oldSectors));
+            }
         }
         else
         {
@@ -994,8 +2048,8 @@ public static class XisoPatcher
         }
     }
 
-    private static void PlanDirectoryTables(PatchNode node, string isoPath, SectorLayout layout,
-        SectorAllocator allocator, List<TableWritePlan> writes, List<SectorWipe> wipes)
+    private static void PlanDirectoryTables(PatchNode node, PatchSpace space,
+        List<TableWritePlan> writes, List<SectorWipe> wipes)
     {
         if (!node.IsDirectory)
             return;
@@ -1004,8 +2058,11 @@ public static class XisoPatcher
         {
             foreach (PatchNode child in node.Children.Values.OrderBy(static c => c.Name, StringComparer.Ordinal))
             {
-                if (child.IsDirectory && (child.TableDirty || !child.IsExisting))
-                    PlanDirectoryTables(child, isoPath, layout, allocator, writes, wipes);
+                if (child.IsDirectory &&
+                    (child.TableDirty || !child.IsExisting || HasDirtyTable(child)))
+                {
+                    PlanDirectoryTables(child, space, writes, wipes);
+                }
             }
         }
 
@@ -1045,9 +2102,12 @@ public static class XisoPatcher
         }
         else
         {
-            target = AllocateOrThrow(allocator, layout, sectors, (ulong)tableBytes.Length, isoPath);
+            target = space.AllocateOrThrow(sectors, (ulong)tableBytes.Length);
             if (node.IsExisting && node.OriginalSectorCount > 0)
+            {
+                space.Release(node.OriginalStartSector, node.OriginalSectorCount);
                 wipes.Add(new SectorWipe(node.OriginalStartSector, node.OriginalSectorCount));
+            }
         }
 
         node.StartSector = target;

@@ -17,6 +17,7 @@ using GodTitleInfo = StfsSharp.Models.GodTitleInfo;
 using GodVolumeInfo = StfsSharp.Models.GodVolumeInfo;
 using StfsEntry = StfsSharp.Models.StfsEntry;
 using StfsPackage = StfsSharp.StfsPackage;
+using StfsPackageInfo = StfsSharp.Models.StfsPackageInfo;
 using StfsPackageKind = StfsSharp.Models.StfsPackageKind;
 using StfsSharpExtractNamePolicy = StfsSharp.Models.ExtractNamePolicy;
 using StfsTitleInfo = StfsSharp.Models.StfsTitleInfo;
@@ -326,13 +327,23 @@ internal static class Program
         bool hashMode = false;
         bool copyOut = false;
         bool copyIn = false;
+        bool removeMode = false;
+        bool moveMode = false;
+        bool mkdirMode = false;
+        bool setAttrsMode = false;
+        bool mutationRecursive = false;
         bool copyInNoBackup = false;
+        bool copyInGrow = false;
         bool auditMode = false;
+        bool auditDeep = false;
+        bool auditDeepSpecified = false;
         bool validateMode = false;
         bool checksumFlagMode = false;
         bool checksumSilent = false;
         bool silentFlag = false;
         string? hashAlgo = null;
+        HashAlgorithmName petrifyHashAlgorithm = HashAlgorithmName.SHA1;
+        bool petrifyHashSpecified = false;
         bool xSeen = false;
         bool deleteOld = false;
         bool preserveAttrs = false;
@@ -481,10 +492,50 @@ internal static class Program
         {
             return RunTitleInfoMode(args, 1);
         }
+        else if (args.Length > 0 && (string.Equals(args[0], "xrd", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--xrd", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunXrdMode(args);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "stfs-info", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--stfs-info", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunStfsInfoMode(args, 1);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "god-info", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--god-info", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunGodInfoMode(args, 1);
+        }
         else if (args.Length > 0 && (string.Equals(args[0], "disc-info", StringComparison.OrdinalIgnoreCase) ||
                                      string.Equals(args[0], "--disc-info", StringComparison.OrdinalIgnoreCase)))
         {
             return RunDiscInfoMode(args, 1);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "dmi-info", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--dmi-info", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunDmiInfoMode(args, 1);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "ss-info", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--ss-info", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunSsInfoMode(args, 1);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "clean-ss", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--clean-ss", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunSsTransformMode(args, 1, SsTransformKind.Clean);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "repair-ss", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--repair-ss", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunSsTransformMode(args, 1, SsTransformKind.Repair);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "rebuild-ss", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--rebuild-ss", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunSsTransformMode(args, 1, SsTransformKind.Rebuild);
         }
         else if (args.Length > 0 && (string.Equals(args[0], "apply-skeleton", StringComparison.OrdinalIgnoreCase) ||
                                      Array.Exists(args, static a =>
@@ -708,6 +759,11 @@ internal static class Program
                         extract = false;
                         auditMode = true;
                         break;
+                    case "--deep":
+                    case "--verify-data":
+                        auditDeep = true;
+                        auditDeepSpecified = true;
+                        break;
                     case "validate":
                         if (xSeen || rewrite || createList.Count > 0)
                         {
@@ -763,8 +819,56 @@ internal static class Program
                         extract = false;
                         copyIn = true;
                         break;
+                    case "--remove":
+                        if (xSeen || rewrite || createList.Count > 0)
+                        {
+                            PrintUsage();
+                            return 1;
+                        }
+
+                        extract = false;
+                        removeMode = true;
+                        break;
+                    case "--move":
+                    case "--rename":
+                        if (xSeen || rewrite || createList.Count > 0)
+                        {
+                            PrintUsage();
+                            return 1;
+                        }
+
+                        extract = false;
+                        moveMode = true;
+                        break;
+                    case "--mkdir":
+                        if (xSeen || rewrite || createList.Count > 0)
+                        {
+                            PrintUsage();
+                            return 1;
+                        }
+
+                        extract = false;
+                        mkdirMode = true;
+                        break;
+                    case "--set-attrs":
+                        if (xSeen || rewrite || createList.Count > 0)
+                        {
+                            PrintUsage();
+                            return 1;
+                        }
+
+                        extract = false;
+                        setAttrsMode = true;
+                        break;
+                    case "--recursive":
+                        mutationRecursive = true;
+                        break;
                     case "--no-backup":
                         copyInNoBackup = true;
+                        break;
+                    case "--allow-grow":
+                    case "--grow":
+                        copyInGrow = true;
                         break;
                     case "--dry-run":
                         repairDryRun = true;
@@ -1012,6 +1116,18 @@ internal static class Program
                         extract = false;
                         petrifyMode = true;
                         break;
+                    case "--petrify-hash":
+                    case "--petrify-algorithm":
+                        if (i + 1 >= args.Length ||
+                            !TryParseHashAlgorithm(args[i + 1], out petrifyHashAlgorithm))
+                        {
+                            Logger.LogErr("Error: --petrify-hash must be sha1, sha256 or md5\n");
+                            return 1;
+                        }
+
+                        petrifyHashSpecified = true;
+                        i++;
+                        break;
                     case "--update":
                         if (xSeen || rewrite || createList.Count > 0)
                         {
@@ -1194,6 +1310,13 @@ internal static class Program
 
     parse_done:
 
+        bool mutationMode = removeMode || moveMode || mkdirMode || setAttrsMode;
+        if (mutationRecursive && !removeMode && !setAttrsMode)
+        {
+            Logger.LogErr("Error: --recursive is only valid with --remove or --set-attrs\n");
+            return 1;
+        }
+
         if (jsonMode)
         {
             bool readOnlyJsonMode = info || listMode || tree || checksumFlagMode || sectorLayoutMode ||
@@ -1224,7 +1347,7 @@ internal static class Program
         // reusing the existing create/rewrite machinery.
         if (TranslatePackInput(packInput, packName, batchDir, rewrite, info, lsMode, xexInfoMode, xbeInfoMode,
                 repairMode, salvageMode,
-                unpackMode, hashMode, copyOut, copyIn, auditMode, validateMode, tree, extract, checksumFlagMode,
+                unpackMode, hashMode, copyOut, copyIn, mutationMode, auditMode, validateMode, tree, extract, checksumFlagMode,
                 filetimeMode, setFiletimeMode, sectorLayoutMode, rangesMode, isOptimizedMode,
                 optind, args.Length, createList, ref rewrite, ref packIsoFile, ref path) != 0)
         {
@@ -1240,7 +1363,7 @@ internal static class Program
         }
 
         if (checksumFlagMode && (info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || tree ||
-                                 hashMode || copyOut || copyIn || auditMode ||
+                                 hashMode || copyOut || copyIn || mutationMode || auditMode ||
                                  validateMode || unpackMode || createList.Count > 0 || rewrite || filetimeMode ||
                                  setFiletimeMode || sectorLayoutMode || rangesMode || isOptimizedMode))
         {
@@ -1270,6 +1393,18 @@ internal static class Program
             return 1;
         }
 
+        if (petrifyHashSpecified && !petrifyMode)
+        {
+            Logger.LogErr("Error: --petrify-hash is only valid with --petrify\n");
+            return 1;
+        }
+
+        if (auditDeepSpecified && !auditMode)
+        {
+            Logger.LogErr("Error: --deep/--verify-data is only valid with -V (audit)\n");
+            return 1;
+        }
+
         if (strictNames && createList.Count == 0 && !copyIn && !petrifyMode)
         {
             Logger.LogErr(
@@ -1277,10 +1412,10 @@ internal static class Program
             return 1;
         }
 
-        if (symlinkModeSpecified && createList.Count == 0)
+        if (symlinkModeSpecified && createList.Count == 0 && !copyIn)
         {
             Logger.LogErr(
-                "Error: --symlink-mode is only used with -c (create mode), --pack, build-image or apply-skeleton\n");
+                "Error: --symlink-mode is only used with -c (create mode), --pack, --copy-in, build-image or apply-skeleton\n");
             return 1;
         }
 
@@ -1340,7 +1475,7 @@ internal static class Program
         }
 
         if (filetimeMode && (info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || tree ||
-                             hashMode || copyOut || copyIn || auditMode ||
+                             hashMode || copyOut || copyIn || mutationMode || auditMode ||
                              validateMode || unpackMode || createList.Count > 0 || rewrite || checksumFlagMode ||
                              setFiletimeMode || sectorLayoutMode || rangesMode || isOptimizedMode))
         {
@@ -1349,7 +1484,7 @@ internal static class Program
         }
 
         if (setFiletimeMode && (info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || tree ||
-                                hashMode || copyOut || copyIn || auditMode ||
+                                hashMode || copyOut || copyIn || mutationMode || auditMode ||
                                 validateMode || unpackMode || createList.Count > 0 || rewrite || checksumFlagMode ||
                                 filetimeMode || sectorLayoutMode || rangesMode || isOptimizedMode))
         {
@@ -1380,7 +1515,7 @@ internal static class Program
 
         if ((skipSectors.HasValue || prependSectors.HasValue) &&
             (info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || hashMode || copyOut ||
-             copyIn || auditMode || validateMode || validation.Requested || sectorLayoutMode || rangesMode ||
+             copyIn || mutationMode || auditMode || validateMode || validation.Requested || sectorLayoutMode || rangesMode ||
              // CLI-015: --skip-sectors is also ignored by the redump batch
              // (RunRedumpBatch takes no offset) and by --checksum
              // (ComputeImageChecksum takes no offset). --filetime/--set-filetime
@@ -1407,7 +1542,7 @@ internal static class Program
 
         if (batchDir != null && (createList.Count > 0 || info || lsMode || xexInfoMode || xbeInfoMode || repairMode ||
                                  salvageMode || unpackMode || hashMode ||
-                                 copyOut || copyIn || validateMode || checksumFlagMode || filetimeMode ||
+                                 copyOut || copyIn || mutationMode || validateMode || checksumFlagMode || filetimeMode ||
                                  setFiletimeMode || sectorLayoutMode || rangesMode || isOptimizedMode))
         {
             Logger.LogErr(
@@ -1440,15 +1575,21 @@ internal static class Program
             return 1;
         }
 
-        if (copyInNoBackup && !copyIn && !repairMode)
+        if (copyInNoBackup && !copyIn && !mutationMode && !repairMode)
         {
-            Logger.LogErr("Error: --no-backup requires --copy-in or --repair\n");
+            Logger.LogErr("Error: --no-backup requires --copy-in, a mutation verb or --repair\n");
             return 1;
         }
 
-        if (repairDryRun && !repairMode)
+        if (repairDryRun && !repairMode && !copyIn && !mutationMode)
         {
-            Logger.LogErr("Error: --dry-run requires --repair\n");
+            Logger.LogErr("Error: --dry-run requires --repair, --copy-in or a mutation verb\n");
+            return 1;
+        }
+
+        if (copyInGrow && !copyIn && !mutationMode)
+        {
+            Logger.LogErr("Error: --allow-grow/--grow requires --copy-in or a mutation verb\n");
             return 1;
         }
 
@@ -1459,7 +1600,7 @@ internal static class Program
         }
 
         if (unpackMode && (info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || tree ||
-                           hashMode || copyOut || copyIn || auditMode || validateMode ||
+                           hashMode || copyOut || copyIn || mutationMode || auditMode || validateMode ||
                            checksumFlagMode || filetimeMode || setFiletimeMode || sectorLayoutMode || rangesMode ||
                            isOptimizedMode))
         {
@@ -1473,12 +1614,13 @@ internal static class Program
         int classicModes = new[]
         {
             listMode, tree, info, lsMode, xexInfoMode, xbeInfoMode, repairMode, salvageMode, hashMode, copyOut,
-            copyIn, auditMode, validateMode, sectorLayoutMode, rangesMode, isOptimizedMode
+            copyIn, removeMode, moveMode, mkdirMode, setAttrsMode, auditMode, validateMode, sectorLayoutMode,
+            rangesMode, isOptimizedMode
         }.Count(b => b);
         if (classicModes > 1)
         {
             Logger.LogErr(
-                "Error: -l/-t/-i/--ls/--xex-info/--xbe-info/--repair/--salvage/--md5/--sha256/-V/validate/--copy-out/--copy-in/--sector-layout/--ranges/--is-optimized cannot be combined with other modes\n");
+                "Error: -l/-t/-i/--ls/--xex-info/--xbe-info/--repair/--salvage/--md5/--sha256/-V/validate/--copy-out/--copy-in/--remove/--move/--mkdir/--set-attrs/--sector-layout/--ranges/--is-optimized cannot be combined with other modes\n");
             return 1;
         }
 
@@ -1486,7 +1628,7 @@ internal static class Program
         bool anyRedumpMode = videoMode || randomMode || seedMode || wipeMode || trimMode || petrifyMode || updateMode ||
                              zarMode || allMode || bestMode || compressAlias;
         if (anyRedumpMode && (info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || tree ||
-                              hashMode || copyOut || copyIn || auditMode ||
+                              hashMode || copyOut || copyIn || mutationMode || auditMode ||
                               validateMode || unpackMode || createList.Count > 0 || rewrite || checksumFlagMode ||
                               filetimeMode || setFiletimeMode || sectorLayoutMode || rangesMode || isOptimizedMode))
         {
@@ -1687,6 +1829,14 @@ internal static class Program
             }
 
             string isoPath = args[optind];
+            if (IsZarPath(isoPath))
+            {
+                Logger.LogErr(
+                    "Error: ZArchive (.zar) files are not sector images; use XisoZarchive.ListZar/ExtractZar/ConvertZarToIso " +
+                    "or the CLI's list/extract/checksum/validate/convert verbs.\n");
+                return 1;
+            }
+
             try
             {
                 SectorLayout layout = XisoReader.GetSectorLayout(isoPath);
@@ -1955,7 +2105,7 @@ internal static class Program
 
             return RunRedumpBatch(isoFiles, videoMode, randomMode, seedMode, wipeMode, trimMode, petrifyMode,
                 updateMode, zarMode, outputName, assumeYes, assumeNo, jobs, zarPolicy, zarLevel, strictNames,
-                validation);
+                validation, petrifyHashAlgorithm);
         }
 
         if (createList.Count > 0)
@@ -2282,8 +2432,13 @@ internal static class Program
                 Logger.Log(
                     $"  Media types:       0x{xex.AllowedMediaTypes:X8}{FormatXexMediaTypes(xex.AllowedMediaTypes)}\n");
                 Logger.Log($"  Media ID:          0x{xex.MediaId:X8}\n");
+                if (!string.IsNullOrEmpty(xex.CertificateMediaId))
+                    Logger.Log($"  Certificate Media: {xex.CertificateMediaId}\n");
+                Logger.Log($"  Region names:      {xex.RegionNames}\n");
                 Logger.Log($"  Title ID:          0x{xex.TitleId:X8}\n");
                 Logger.Log($"  Version:           0x{xex.Version:X8}\n");
+                Logger.Log($"  Base version:      0x{xex.BaseVersion:X8}\n");
+                Logger.Log($"  Savegame ID:       0x{xex.SavegameId:X8}\n");
                 Logger.Log($"  Platform:          0x{xex.Platform:X2}\n");
                 Logger.Log($"  Disc:              {xex.DiscNumber}/{xex.DiscCount}\n");
                 Logger.Log($"  Encryption:        {xex.EncryptionType} ({FormatXexEncryption(xex.EncryptionType)})\n");
@@ -2331,7 +2486,11 @@ internal static class Program
                         xexTitle?.Developer,
                         xexTitle?.Genre,
                         xexTitle?.Description,
-                        xexTitle?.HasThumbnail));
+                        xexTitle?.HasThumbnail,
+                        xex.CertificateMediaId,
+                        xex.RegionNames,
+                        xex.BaseVersion,
+                        xex.SavegameId));
                 }
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -2382,9 +2541,13 @@ internal static class Program
                 Logger.Log($"  Entry point:     0x{xbe.EntryPoint:X8}\n");
                 Logger.Log($"  Sections:        {xbe.SectionCount}\n");
                 Logger.Log($"  Init flags:      0x{xbe.InitFlags:X8}\n");
+                Logger.Log($"  Header size:     0x{xbe.HeaderSize:X8}\n");
+                Logger.Log($"  XBE timestamp:   0x{xbe.XbeTimestamp:X8}\n");
+                Logger.Log($"  Cert offset:     0x{xbe.CertificateOffset:X8}" +
+                           $"{(xbe.CertificateOffsetMatchesHeaderSize ? "" : " (does not match header size)")}\n");
                 Logger.Log($"  Cert size:       {xbe.CertSize} bytes\n");
                 Logger.Log($"  Cert timestamp:  0x{xbe.CertTimeDate:X8}\n");
-                Logger.Log($"  Title ID:        0x{xbe.TitleId:X8}\n");
+                Logger.Log($"  Title ID:        0x{xbe.TitleId:X8} ({xbe.TitleIdDisplay})\n");
                 Logger.Log($"  Title name:      {xbe.TitleName}\n");
                 Logger.Log($"  Media:           0x{xbe.AllowedMedia:X8}{FormatXbeMedia(xbe.AllowedMedia)}\n");
                 Logger.Log($"  Region:          0x{xbe.GameRegion:X8}{FormatXbeRegion(xbe.GameRegion)}\n");
@@ -2415,7 +2578,12 @@ internal static class Program
                         xbe.Version,
                         xbe.HasLogoBitmap,
                         xbe.HasTitleImage,
-                        xbe.HasSaveImage));
+                        xbe.HasSaveImage,
+                        xbe.XbeTimestamp,
+                        xbe.HeaderSize,
+                        xbe.CertificateOffset,
+                        xbe.CertificateOffsetMatchesHeaderSize,
+                        xbe.TitleIdDisplay));
                 }
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -2762,20 +2930,111 @@ internal static class Program
             bool hadBackup = File.Exists(backupPath);
             try
             {
-                XisoReader.CopyIn(xisoPath, hostPath, internalPath, createBackup: !copyInNoBackup);
-                if (!copyInNoBackup)
+                XisoReader.CopyIn(xisoPath, hostPath, internalPath, new XisoPatchOptions
                 {
-                    Logger.Log(hadBackup
-                        ? $"Backup of pre-patch image replaced at {backupPath}\n"
-                        : $"Backup of pre-patch image written to {backupPath}\n");
+                    CreateBackup = !copyInNoBackup,
+                    AllowGrow = copyInGrow,
+                    DryRun = repairDryRun,
+                    SymlinkMode = symlinkMode,
+                });
+                if (repairDryRun)
+                {
+                    Logger.Log($"Dry run: validated copy of {hostPath} into {xisoPath}:{internalPath} (no changes written)\n");
                 }
+                else
+                {
+                    if (!copyInNoBackup)
+                    {
+                        Logger.Log(hadBackup
+                            ? $"Backup of pre-patch image replaced at {backupPath}\n"
+                            : $"Backup of pre-patch image written to {backupPath}\n");
+                    }
 
-                Logger.Log($"Copied {hostPath} into {xisoPath}:{internalPath}\n");
+                    Logger.Log($"Copied {hostPath} into {xisoPath}:{internalPath}\n");
+                }
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
                                            or ExtractErrorException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "copying into the image", xisoPath)}\n");
+                return 1;
+            }
+
+            return 0;
+        }
+
+        if (mutationMode)
+        {
+            string modeName = removeMode ? "--remove" : moveMode ? "--move" :
+                mkdirMode ? "--mkdir" : "--set-attrs";
+            if (RejectIgnoredOutputFlags(modeName))
+                return 1;
+
+            int expectedPositionals = removeMode || mkdirMode ? 2 : 3;
+            if (optind + expectedPositionals > args.Length)
+            {
+                PrintUsage();
+                return 1;
+            }
+
+            if (optind + expectedPositionals < args.Length)
+            {
+                Logger.LogErr($"Error: {modeName} takes exactly {expectedPositionals} arguments\n");
+                return 1;
+            }
+
+            string xisoPath = args[optind];
+            string firstPath = args[optind + 1];
+            XisoPatchOptions patchOptions = new()
+            {
+                CreateBackup = !copyInNoBackup,
+                AllowGrow = copyInGrow,
+                DryRun = repairDryRun,
+            };
+            try
+            {
+                if (removeMode)
+                {
+                    XisoPatcher.Remove(xisoPath, firstPath, mutationRecursive, patchOptions);
+                    Logger.Log(repairDryRun
+                        ? $"Dry run: would remove {firstPath} from {xisoPath} (no changes written)\n"
+                        : $"Removed {firstPath} from {xisoPath}\n");
+                }
+                else if (moveMode)
+                {
+                    string destinationPath = args[optind + 2];
+                    XisoPatcher.Move(xisoPath, firstPath, destinationPath, patchOptions);
+                    Logger.Log(repairDryRun
+                        ? $"Dry run: would move {firstPath} to {destinationPath} in {xisoPath} (no changes written)\n"
+                        : $"Moved {firstPath} to {destinationPath} in {xisoPath}\n");
+                }
+                else if (mkdirMode)
+                {
+                    XisoPatcher.CreateDirectory(xisoPath, firstPath, patchOptions);
+                    Logger.Log(repairDryRun
+                        ? $"Dry run: would create directory {firstPath} in {xisoPath} (no changes written)\n"
+                        : $"Created directory {firstPath} in {xisoPath}\n");
+                }
+                else
+                {
+                    string attributeText = args[optind + 2];
+                    if (!TryParseAttributeValue(attributeText, out byte attributes))
+                    {
+                        Logger.LogErr(
+                            $"Error: invalid attribute list '{attributeText}' (use comma-separated ro,hid,sys,arc,nor,directory or a hex byte)\n");
+                        return 1;
+                    }
+
+                    XisoPatcher.SetAttributes(xisoPath, firstPath, attributes, mutationRecursive, patchOptions);
+                    Logger.Log(repairDryRun
+                        ? $"Dry run: would set attributes 0x{attributes:X2} on {firstPath} in {xisoPath} (no changes written)\n"
+                        : $"Set attributes 0x{attributes:X2} on {firstPath} in {xisoPath}\n");
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
+                                           or XisoFormatException or XisoFileTooLargeException)
+            {
+                Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "patching the image", xisoPath)}\n");
                 return 1;
             }
 
@@ -2795,8 +3054,9 @@ internal static class Program
             }
 
             bool allValid = true;
+            bool verifyData = auditDeep;
             IReadOnlyList<CollectionJobResult<bool>> runs =
-                RunOrderedParallel(isoFiles, jobs, static (xisoPath, _) => AuditOne(xisoPath));
+                RunOrderedParallel(isoFiles, jobs, (xisoPath, _) => AuditOne(xisoPath, verifyData));
             foreach (CollectionJobResult<bool> run in runs)
             {
                 run.Replay();
@@ -2808,7 +3068,7 @@ internal static class Program
 
             return allValid ? 0 : 1;
 
-            static bool AuditOne(string xisoPath)
+            static bool AuditOne(string xisoPath, bool deep)
             {
                 try
                 {
@@ -2841,11 +3101,29 @@ internal static class Program
                     // Integrity audit: a missing optimized tag is reported through
                     // IsOptimized but does not fail the audit, so raw (unconverted)
                     // images pass. Use --is-optimized to require the tag.
-                    AuditResult result = XisoReader.AuditXiso(xisoPath, requireOptimizedTag: false);
+                    AuditResult result = XisoReader.AuditXiso(xisoPath, new XisoAuditOptions
+                    {
+                        RequireOptimizedTag = false,
+                        VerifyData = deep,
+                        HashAlgorithm = HashAlgorithmName.SHA256,
+                        CancellationToken = CollectionToken,
+                    });
                     Logger.Log($"Auditing {xisoPath}:\n\n");
                     Logger.Log($"  Files checked:  {result.FilesChecked}\n");
                     Logger.Log($"  Dirs checked:   {result.DirsChecked}\n");
                     Logger.Log($"  Optimized:      {(result.IsOptimized ? "yes" : "no")}\n");
+                    if (result.DataVerified)
+                    {
+                        Logger.Log($"  Data verified:  yes ({result.BytesChecked} bytes)\n");
+                        if (result.FileHashes is not null)
+                        {
+                            foreach ((string path, string hash) in result.FileHashes
+                                         .OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase))
+                            {
+                                Logger.Log($"    {hash} {path}\n");
+                            }
+                        }
+                    }
 
                     if (result.Issues.Count == 0)
                     {
@@ -3053,6 +3331,7 @@ internal static class Program
                         Logger.Log($"extracting {Path.GetFileName(xisoPath)}:\n\n");
                         XisoZarchive.ExtractZar(xisoPath, destination, namePolicy,
                             skipExisting: unpackOptions?.SkipExisting ?? false,
+                            removeUpdate: Logger.RemoveSystemUpdate,
                             ct: CollectionToken);
                     }
                     else if (localListings != null)
@@ -3060,7 +3339,7 @@ internal static class Program
                         List<JsonEntry> entries = [];
                         int fileCount = 0;
                         long totalBytes = 0;
-                        foreach (ZarEntry entry in XisoZarchive.ListZar(xisoPath))
+                        foreach (ZarEntry entry in XisoZarchive.ListZar(xisoPath, Logger.RemoveSystemUpdate))
                         {
                             entries.Add(new JsonEntry(
                                 entry.Path,
@@ -3080,7 +3359,7 @@ internal static class Program
                     }
                     else
                     {
-                        PrintZarEntries(xisoPath, tree);
+                        PrintZarEntries(xisoPath, tree, Logger.RemoveSystemUpdate);
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -3356,8 +3635,8 @@ internal static class Program
         bool ClassicModeSelected()
         {
             return listMode || tree || info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode ||
-                   hashMode || copyOut || copyIn || auditMode || validateMode || sectorLayoutMode || rangesMode ||
-                   isOptimizedMode;
+                   hashMode || copyOut || copyIn || removeMode || moveMode || mkdirMode || setAttrsMode ||
+                   auditMode || validateMode || sectorLayoutMode || rangesMode || isOptimizedMode;
         }
 
         // CLI-017: -d (path), -o (outputName) and -D (deleteOld) are consumed by
@@ -3568,14 +3847,8 @@ internal static class Program
         {
             if (IsZarPath(xisoPath))
             {
-                if (jobs > 1)
-                {
-                    Logger.LogErr("Error: --jobs is not supported for ZArchive extraction\n");
-                    return 1;
-                }
-
                 XisoZarchive.ExtractZar(xisoPath, destPath ?? DeriveZarExtractDirectory(xisoPath),
-                    namePolicy, skipExisting, ct: CollectionToken);
+                    namePolicy, skipExisting, Logger.RemoveSystemUpdate, ct: CollectionToken);
                 return 0;
             }
 
@@ -3648,6 +3921,9 @@ internal static class Program
         string? secPath = securitySectorsPath;
         bool assumeYes = false;
         bool assumeNo = false;
+        bool allowMissingFiller = false;
+        bool allowMissingSecuritySectors = false;
+        bool allowMissingVideo = false;
         CliValidationFlags validation = new();
         List<string> positionals = new();
         for (int i = optind; i < args.Length; i++)
@@ -3674,6 +3950,52 @@ internal static class Program
                 }
 
                 secPath = args[++i];
+            }
+            else if (string.Equals(a, "--allow-missing-filler", StringComparison.OrdinalIgnoreCase))
+            {
+                allowMissingFiller = true;
+            }
+            else if (string.Equals(a, "--allow-missing-security-sectors",
+                         StringComparison.OrdinalIgnoreCase))
+            {
+                allowMissingSecuritySectors = true;
+            }
+            else if (string.Equals(a, "--allow-missing-video", StringComparison.OrdinalIgnoreCase))
+            {
+                allowMissingVideo = true;
+            }
+            else if (string.Equals(a, "--rebuild-mode", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: --rebuild-mode requires strict or playable\n");
+                    return 1;
+                }
+
+                string mode = args[++i];
+                if (string.Equals(mode, "playable", StringComparison.OrdinalIgnoreCase))
+                {
+                    allowMissingFiller = true;
+                    allowMissingSecuritySectors = true;
+                    allowMissingVideo = true;
+                }
+                else if (string.Equals(mode, "strict", StringComparison.OrdinalIgnoreCase))
+                {
+                    allowMissingFiller = false;
+                    allowMissingSecuritySectors = false;
+                    allowMissingVideo = false;
+                }
+                else
+                {
+                    Logger.LogErr("Error: --rebuild-mode requires strict or playable\n");
+                    return 1;
+                }
+            }
+            else if (string.Equals(a, "--playable", StringComparison.OrdinalIgnoreCase))
+            {
+                allowMissingFiller = true;
+                allowMissingSecuritySectors = true;
+                allowMissingVideo = true;
             }
             else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
             {
@@ -3768,10 +4090,24 @@ internal static class Program
 
         if (videoPath == null)
         {
-            Logger.LogErr(
-                $"Error: no video partition found beside {xisoPath} (looked for <name>.video.iso); pass [video.iso] explicitly\n");
-            return 1;
+            if (allowMissingVideo)
+            {
+                videoPath = string.Empty;
+            }
+            else
+            {
+                Logger.LogErr(
+                    $"Error: no video partition found beside {xisoPath} (looked for <name>.video.iso); pass [video.iso] explicitly\n");
+                return 1;
+            }
         }
+
+        XisoRebuildOptions rebuildOptions = new()
+        {
+            AllowMissingFiller = allowMissingFiller,
+            AllowMissingSecuritySectors = allowMissingSecuritySectors,
+            AllowMissingVideo = allowMissingVideo,
+        };
 
         string outRedump = outRebuild ?? DeriveRedumpPath(xisoPath);
 
@@ -3790,11 +4126,17 @@ internal static class Program
         try
         {
             bool ok = XisoRedump.RebuildRedump(xisoPath, videoPath, fillerOrSeed, updatePath, outRedump, secPath,
-                quiet: Logger.Quiet);
+                quiet: Logger.Quiet, cancellationToken: default, rebuildOptions);
             if (!ok)
             {
                 Logger.LogErr($"[ERROR] Rebuild failed for {xisoPath}\n");
                 return 1;
+            }
+
+            if (allowMissingFiller)
+            {
+                Logger.LogErr(
+                    "Warning: playable/lossy rebuild output is not Redump-verified; missing filler/security sectors were zero-filled\n");
             }
 
             Logger.Log($"Rebuilt {outRedump} ({new FileInfo(outRedump).Length} bytes)\n");
@@ -4290,6 +4632,8 @@ internal static class Program
         bool cisoVersionSpecified = false;
         bool cisoSplitSpecified = false;
         bool cciSplitSpecified = false;
+        ulong? createFileTime = null;
+        bool deterministic = false;
         CliValidationFlags validation = new();
         BatchOptions batch = new();
         List<string> positionals = new();
@@ -4432,6 +4776,25 @@ internal static class Program
                 cciSplitBytes = sb == 0 ? null : sb;
                 i++;
             }
+            else if (string.Equals(a, "--file-time", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length &&
+                    FileTimeHelper.TryParseFileTime(args[i + 1], out ulong raw, out _))
+                {
+                    createFileTime = raw;
+                    i++;
+                }
+                else
+                {
+                    Logger.LogErr(
+                        "Error: --file-time requires a value (ISO-8601, decimal raw, 0x hex, 'now', or '0' for deterministic images)\n");
+                    return 1;
+                }
+            }
+            else if (string.Equals(a, "--deterministic", StringComparison.OrdinalIgnoreCase))
+            {
+                deterministic = true;
+            }
             else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
             {
                 if (validationError != null)
@@ -4487,6 +4850,15 @@ internal static class Program
             Logger.LogErr("[ERROR] Cannot use both --no (-n) and --yes (-y)\n");
             return 1;
         }
+
+        if (deterministic && createFileTime.HasValue && createFileTime.Value != 0)
+        {
+            Logger.LogErr("Error: --deterministic conflicts with an explicit non-zero --file-time\n");
+            return 1;
+        }
+
+        if (deterministic)
+            createFileTime = 0;
 
         bool cci = string.Equals(format, "cci", StringComparison.OrdinalIgnoreCase);
         int jobs = batch.JobsSpecified ? batch.Jobs : 1;
@@ -4544,7 +4916,8 @@ internal static class Program
 
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunCompressBatch(batch, cci, level, cisoSplitBytes, cciSplitBytes, version, validation);
+            return RunCompressBatch(batch, cci, level, cisoSplitBytes, cciSplitBytes, version, validation,
+                createFileTime);
         }
 
         if (positionals.Count < 1 || positionals.Count > 2)
@@ -4565,6 +4938,11 @@ internal static class Program
         string source = positionals[0];
         string? outPath = positionals.Count == 2 ? positionals[1] : output;
         long? effectiveSplit = cci ? cciSplitBytes : cisoSplitBytes;
+        if (createFileTime.HasValue && !Directory.Exists(source))
+        {
+            Logger.LogErr("Error: --file-time/--deterministic only applies when compress packs a directory source\n");
+            return 1;
+        }
 
         if (StfsPackage.IsStfsPackage(source))
         {
@@ -4642,8 +5020,9 @@ internal static class Program
             Logger.Log(Constants.Banner);
             int compressRc = cci
                 ? XisoCci.CompressToCci(source, outPath, level, cciSplitBytes ?? 0,
-                    overwrite: true, jobs: jobs)
-                : CisoWriter.CompressToCso(source, outPath, level, cisoSplitBytes, version, jobs);
+                    overwrite: true, jobs: jobs, fileTime: createFileTime)
+                : CisoWriter.CompressToCso(source, outPath, level, cisoSplitBytes, version, jobs,
+                    fileTime: createFileTime);
             if (compressRc != 0 || !validation.Requested)
             {
                 return compressRc;
@@ -4741,7 +5120,8 @@ internal static class Program
         long? cisoSplitBytes,
         long? cciSplitBytes,
         byte version,
-        CliValidationFlags validation)
+        CliValidationFlags validation,
+        ulong? fileTime)
     {
         string format = cci ? "cci" : "cso";
         bool split = cci ? cciSplitBytes.HasValue : cisoSplitBytes.HasValue;
@@ -4786,8 +5166,10 @@ internal static class Program
                 }
 
                 return cci
-                    ? XisoCci.CompressToCci(source, output, level, cciSplitBytes ?? 0, overwrite: true)
-                    : CisoWriter.CompressToCso(source, output, level, cisoSplitBytes, version);
+                    ? XisoCci.CompressToCci(source, output, level, cciSplitBytes ?? 0, overwrite: true,
+                        jobs: 1, fileTime: fileTime)
+                    : CisoWriter.CompressToCso(source, output, level, cisoSplitBytes, version, jobs: 1,
+                        fileTime: fileTime);
             },
             (source, output) =>
             {
@@ -5328,9 +5710,9 @@ internal static class Program
         Logger.Log($"\n{package.Info.FileCount} files in {name} total {package.Info.TotalFileSize} bytes\n");
     }
 
-    private static void PrintZarEntries(string zarPath, bool tree)
+    private static void PrintZarEntries(string zarPath, bool tree, bool removeUpdate)
     {
-        IReadOnlyList<ZarEntry> entries = XisoZarchive.ListZar(zarPath);
+        IReadOnlyList<ZarEntry> entries = XisoZarchive.ListZar(zarPath, removeUpdate);
         string name = Path.GetFileName(zarPath);
         Logger.Log($"{(tree ? "tree" : "listing")} {name}:\n\n");
 
@@ -5857,6 +6239,64 @@ internal static class Program
         }
     }
 
+    /// <summary>
+    /// Parses a <c>--set-attrs</c> value: a hex/decimal byte or comma/plus/pipe
+    /// separated attribute names (<c>ro</c>, <c>hid</c>, <c>sys</c>, <c>arc</c>,
+    /// <c>nor</c>, <c>dir</c>).
+    /// </summary>
+    private static bool TryParseAttributeValue(string text, out byte attributes)
+    {
+        attributes = 0;
+        if (string.IsNullOrWhiteSpace(text))
+            return false;
+        string trimmed = text.Trim();
+        if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase) &&
+            byte.TryParse(trimmed[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte hex))
+        {
+            attributes = hex;
+            return true;
+        }
+
+        if (byte.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out byte dec))
+        {
+            attributes = dec;
+            return true;
+        }
+
+        foreach (string rawToken in trimmed.Split([',', '+', '|', ' '], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string token = rawToken.Trim();
+            if (string.Equals(token, "ro", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(token, "readonly", StringComparison.OrdinalIgnoreCase))
+                attributes |= Constants.AttributeRo;
+            else if (string.Equals(token, "hid", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(token, "hidden", StringComparison.OrdinalIgnoreCase))
+                attributes |= Constants.AttributeHid;
+            else if (string.Equals(token, "sys", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(token, "system", StringComparison.OrdinalIgnoreCase))
+                attributes |= Constants.AttributeSys;
+            else if (string.Equals(token, "dir", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(token, "directory", StringComparison.OrdinalIgnoreCase))
+                attributes |= Constants.AttributeDir;
+            else if (string.Equals(token, "arc", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(token, "archive", StringComparison.OrdinalIgnoreCase))
+                attributes |= Constants.AttributeArc;
+            else if (string.Equals(token, "nor", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(token, "normal", StringComparison.OrdinalIgnoreCase))
+                attributes |= Constants.AttributeNor;
+            else if (string.Equals(token, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                // Leaves attributes unchanged (zero unless other tokens follow).
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     private static bool TryParseHashAlgorithm(string text, out HashAlgorithmName algorithm)
     {
         if (string.Equals(text, "sha1", StringComparison.OrdinalIgnoreCase) ||
@@ -5992,6 +6432,7 @@ internal static class Program
     private static int RunVerifyDatMode(string[] args, int optind)
     {
         bool json = false;
+        bool recursive = false;
         List<string> positionals = [];
         for (int i = optind; i < args.Length; i++)
         {
@@ -5999,6 +6440,12 @@ internal static class Program
             if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
             {
                 json = true;
+            }
+            else if (string.Equals(a, "-r", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--recursive", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--batch", StringComparison.OrdinalIgnoreCase))
+            {
+                recursive = true;
             }
             else if (string.Equals(a, "-q", StringComparison.Ordinal))
             {
@@ -6041,7 +6488,23 @@ internal static class Program
         }
 
         string datPath = positionals[0];
-        List<string> images = positionals.Skip(1).ToList();
+        List<string> images;
+        try
+        {
+            images = XisoDat.ExpandImageInputs(positionals.Skip(1).ToList(), recursive).ToList();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Logger.LogErr($"Error expanding image inputs: {ex.Message}\n");
+            return 1;
+        }
+
+        if (images.Count == 0)
+        {
+            Logger.LogErr("Error: verify-dat found no image files to verify\n");
+            return 1;
+        }
+
         try
         {
             DatVerificationResult result = XisoDat.Verify(datPath, images, CollectionToken);
@@ -6303,6 +6766,441 @@ internal static class Program
     }
 
     /// <summary>
+    /// <c>stfs-info &lt;package&gt; [--validate] [--json]</c>: reports
+    /// <c>StfsPackageInfo</c> layout fields, XContent title metadata and an
+    /// optional structured <c>StfsValidationReport</c>.
+    /// </summary>
+    private static int RunStfsInfoMode(string[] args, int optind)
+    {
+        bool json = false;
+        bool validate = false;
+        List<string> positionals = [];
+        for (int i = optind; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            {
+                json = true;
+            }
+            else if (string.Equals(a, "--validate", StringComparison.OrdinalIgnoreCase))
+            {
+                validate = true;
+            }
+            else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
+            {
+                PrintUsage();
+                return 0;
+            }
+            else if (a.StartsWith('-'))
+            {
+                Logger.LogErr($"Error: unknown option for stfs-info: {a}\n");
+                return 1;
+            }
+            else
+            {
+                positionals.Add(a);
+            }
+        }
+
+        if (positionals.Count != 1)
+        {
+            Logger.LogErr("Error: stfs-info requires exactly one STFS package path\n");
+            PrintUsage();
+            return 1;
+        }
+
+        string source = positionals[0];
+        try
+        {
+            if (!StfsPackage.IsStfsPackage(source))
+            {
+                Logger.LogErr($"Error: {source} is not an STFS package (use god-info for a GOD/SVOD container)\n");
+                return 1;
+            }
+
+            using StfsPackage package = StfsPackage.Open(source);
+            StfsPackageInfo info = package.Info;
+            StfsValidationReport? report = validate ? package.Validate(CollectionToken) : null;
+            string kind = info.Kind == StfsPackageKind.Xbla ? "xbla" : "xblig";
+
+            if (json)
+            {
+                WriteJson(new JsonStfsInfo(
+                    1, "stfs-info", source, kind, info.PackagePath,
+                    info.TitleName, info.TitleId, info.TitleIdHex,
+                    info.DiscNumber, info.DiscCount, info.ContentType,
+                    info.PackageLength, info.HeaderSize, info.FirstBlockOffset,
+                    info.TotalBlockCount, info.FreeBlockCount,
+                    info.FileTableBlockCount, info.FileTableBlockNumber, info.IsReadOnlyFormat,
+                    info.FileCount, info.DirectoryCount, info.TotalFileSize,
+                    report is null ? null : ToJsonStfsValidation(report)));
+            }
+            else
+            {
+                Logger.Log($"STFS package:   {source}\n");
+                Logger.Log($"Kind:           {kind.ToUpperInvariant()}\n");
+                Logger.Log($"Title:          {info.TitleName}\n");
+                Logger.Log($"Title ID:       {info.TitleIdHex}\n");
+                Logger.Log($"Disc number:    {info.DiscNumber}/{info.DiscCount}\n");
+                Logger.Log($"Content type:   0x{info.ContentType:X8}\n");
+                Logger.Log($"Package path:   {info.PackagePath}\n");
+                Logger.Log($"Package size:   {info.PackageLength}\n");
+                Logger.Log($"Header size:    {info.HeaderSize}\n");
+                Logger.Log($"First block:    {info.FirstBlockOffset}\n");
+                Logger.Log($"Blocks:         {info.TotalBlockCount} total, {info.FreeBlockCount} free\n");
+                Logger.Log($"File table:     block {info.FileTableBlockNumber}, {info.FileTableBlockCount} block(s)\n");
+                Logger.Log($"Read-only format: {(info.IsReadOnlyFormat ? "yes" : "no")}\n");
+                Logger.Log($"Files/directories: {info.FileCount} file(s), {info.DirectoryCount} directory(ies)\n");
+                Logger.Log($"Total file size: {info.TotalFileSize}\n");
+                if (report is not null)
+                {
+                    PrintStfsValidation(report);
+                }
+            }
+
+            return report?.IsValid == false ? 1 : 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+                                       ArgumentException or NotSupportedException)
+        {
+            Logger.LogErr($"Error reading STFS layout from {source}: {ex.Message}\n");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// <c>god-info &lt;header-or-data-dir&gt; [--json]</c>: reports
+    /// <c>GodVolumeInfo</c> layout fields, fragment list and optional
+    /// <c>GodTitleInfo</c> metadata.
+    /// </summary>
+    private static int RunGodInfoMode(string[] args, int optind)
+    {
+        bool json = false;
+        List<string> positionals = [];
+        for (int i = optind; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            {
+                json = true;
+            }
+            else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
+            {
+                PrintUsage();
+                return 0;
+            }
+            else if (a.StartsWith('-'))
+            {
+                Logger.LogErr($"Error: unknown option for god-info: {a}\n");
+                return 1;
+            }
+            else
+            {
+                positionals.Add(a);
+            }
+        }
+
+        if (positionals.Count != 1)
+        {
+            Logger.LogErr("Error: god-info requires exactly one GOD/SVOD header or .data directory\n");
+            PrintUsage();
+            return 1;
+        }
+
+        string source = positionals[0];
+        try
+        {
+            if (!GodHeader.TryReadVolume(source, out GodVolumeInfo? volume))
+            {
+                Logger.LogErr($"Error: {source} is not a GOD/SVOD container\n");
+                return 1;
+            }
+
+            GodTitleInfo? title = GodHeader.TryReadTitle(volume.HeaderPath, out GodTitleInfo? parsedTitle)
+                ? parsedTitle
+                : null;
+            List<string> parts = volume.Parts.ToList();
+            if (json)
+            {
+                WriteJson(new JsonGodInfo(
+                    1, "god-info", source, volume.HeaderPath, volume.DataDirectory,
+                    volume.DataFileCount, volume.StartingBlock, volume.DataBlockCount,
+                    volume.EnhancedGdf, volume.Length, parts,
+                    title is null
+                        ? null
+                        : new JsonGodVolumeTitle(title.HeaderPath, title.TitleName, title.TitleId,
+                            title.TitleIdHex, title.DiscNumber, title.DiscCount)));
+            }
+            else
+            {
+                Logger.Log($"GOD header:     {volume.HeaderPath}\n");
+                Logger.Log($"Data directory: {volume.DataDirectory}\n");
+                Logger.Log($"Data files:     {volume.DataFileCount}\n");
+                Logger.Log($"Starting block: {volume.StartingBlock}\n");
+                Logger.Log($"Data blocks:    {volume.DataBlockCount}\n");
+                Logger.Log($"Enhanced GDF:   {(volume.EnhancedGdf ? "yes" : "no")}\n");
+                Logger.Log($"Length:         {volume.Length} bytes\n");
+                Logger.Log($"Parts:          {parts.Count}\n");
+                foreach (string part in parts)
+                {
+                    Logger.Log($"  {part}\n");
+                }
+
+                if (title is not null)
+                {
+                    Logger.Log($"Title:          {title.TitleName}\n");
+                    Logger.Log($"Title ID:       {title.TitleIdHex}\n");
+                    Logger.Log($"Disc number:    {title.DiscNumber}/{title.DiscCount}\n");
+                }
+            }
+
+            return 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+                                       ArgumentException or NotSupportedException)
+        {
+            Logger.LogErr($"Error reading GOD layout from {source}: {ex.Message}\n");
+            return 1;
+        }
+    }
+
+    /// <summary>
+    /// <c>xrd &lt;image&gt; [-o &lt;out.xrd&gt;] [--json] [--validate]</c> or
+    /// <c>--xrd &lt;out.xrd&gt; &lt;image&gt;</c>: generates SabreTools-compatible
+    /// XRD metadata from an Xbox/Xbox 360 image.
+    /// </summary>
+    private static int RunXrdMode(string[] args)
+    {
+        bool json = false;
+        bool validate = false;
+        bool assumeYes = false;
+        bool assumeNo = false;
+        string? output = null;
+        List<string> inputs = [];
+        int start = 1;
+        if (string.Equals(args[0], "--xrd", StringComparison.OrdinalIgnoreCase))
+        {
+            if (args.Length < 2)
+            {
+                Logger.LogErr("Error: --xrd requires <out.xrd> <image>\n");
+                PrintUsage();
+                return 1;
+            }
+
+            output = args[1];
+            start = 2;
+        }
+
+        for (int i = start; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (string.Equals(a, "-o", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "--output", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: xrd -o requires an output path\n");
+                    return 1;
+                }
+
+                output = args[++i];
+            }
+            else if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            {
+                json = true;
+            }
+            else if (string.Equals(a, "--validate", StringComparison.OrdinalIgnoreCase))
+            {
+                validate = true;
+            }
+            else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
+            {
+                assumeYes = true;
+            }
+            else if (string.Equals(a, "-n", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--no", StringComparison.OrdinalIgnoreCase))
+            {
+                assumeNo = true;
+            }
+            else if (string.Equals(a, "-q", StringComparison.OrdinalIgnoreCase))
+            {
+                Logger.Quiet = true;
+            }
+            else if (string.Equals(a, "-Q", StringComparison.OrdinalIgnoreCase))
+            {
+                Logger.Quiet = Logger.RealQuiet = true;
+            }
+            else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
+            {
+                PrintUsage();
+                return 0;
+            }
+            else if (a.StartsWith('-'))
+            {
+                Logger.LogErr($"Error: unknown option for xrd: {a}\n");
+                PrintUsage();
+                return 1;
+            }
+            else
+            {
+                inputs.Add(a);
+            }
+        }
+
+        if (inputs.Count == 0)
+        {
+            Logger.LogErr("Error: xrd requires at least one image\n");
+            PrintUsage();
+            return 1;
+        }
+
+        if (output != null && inputs.Count != 1)
+        {
+            Logger.LogErr("Error: -o/--output with xrd requires exactly one input image\n");
+            return 1;
+        }
+
+        if (assumeYes && assumeNo)
+        {
+            Logger.LogErr("[ERROR] Cannot use both --no (-n) and --yes (-y)\n");
+            return 1;
+        }
+
+        int exit = 0;
+        foreach (string input in inputs)
+        {
+            string outPath = output ?? XisoImageSource.StripImageSuffix(input) + ".xrd";
+            if (XisoPaths.AreSamePath(input, outPath))
+            {
+                Logger.LogErr($"Error: XRD output {outPath} is the same file as the input; choose another name\n");
+                exit = 1;
+                continue;
+            }
+
+            if (!OverwritePrompt.ConfirmOverwrite(outPath, assumeYes, assumeNo))
+            {
+                exit = 1;
+                continue;
+            }
+
+            try
+            {
+                XisoXrdDocument document = XisoXrd.Build(input, new XisoXrdOptions
+                {
+                    CancellationToken = CollectionToken,
+                });
+                byte[] bytes = XisoXrd.Serialize(document);
+                XisoXrdValidationResult validation = XisoXrd.Validate(bytes);
+                if (validate && !validation.IsValid)
+                {
+                    Logger.LogErr(
+                        $"Error: generated XRD failed validation: {string.Join("; ", validation.Issues)}\n");
+                    exit = 1;
+                    continue;
+                }
+
+                string? directory = Path.GetDirectoryName(Path.GetFullPath(outPath));
+                if (!string.IsNullOrEmpty(directory))
+                    Directory.CreateDirectory(directory);
+                string temp = outPath + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(temp, bytes);
+                    File.Move(temp, outPath, overwrite: true);
+                }
+                catch
+                {
+                    try
+                    {
+                        if (File.Exists(temp)) File.Delete(temp);
+                    }
+                    catch
+                    {
+                        // Best effort cleanup.
+                    }
+
+                    throw;
+                }
+
+                if (json)
+                {
+                    WriteJson(new JsonXrd(
+                        1,
+                        "xrd",
+                        input,
+                        outPath,
+                        document.IsRedumpDump,
+                        document.Version,
+                        document.XgdType,
+                        document.XgdTypeName,
+                        document.XgdSubtype,
+                        document.XgdSubtypeName,
+                        document.Ringcode,
+                        document.Files.Count,
+                        document.Directories.Count,
+                        document.VideoFiles.Count,
+                        ToJsonXrdDigest(document.Redump),
+                        ToJsonXrdDigest(document.RawXiso),
+                        ToJsonXrdDigest(document.CookedXiso),
+                        ToJsonXrdDigest(document.VideoIso),
+                        document.WipedVideoIso is null ? null : ToJsonXrdDigest(document.WipedVideoIso),
+                        ToJsonXrdDigest(document.Filler),
+                        document.XboxCertificate?.TitleName,
+                        document.XboxCertificate?.TitleId,
+                        document.Xbox360Certificate?.MediaId is { Length: 16 } mediaId
+                            ? Convert.ToHexString(mediaId)
+                            : null,
+                        validation.IsValid,
+                        document.Warnings.ToList()));
+                }
+                else
+                {
+                    foreach (string warning in document.Warnings)
+                        Logger.LogErr($"warning: {warning}\n");
+                    Logger.Log(
+                        $"Wrote XRD metadata to {outPath} ({bytes.Length} bytes, {document.XgdTypeName} " +
+                        $"{document.XgdSubtypeName}, {document.Files.Count} file(s), " +
+                        $"{document.Directories.Count} director(ies))\n");
+                }
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or
+                                           NotSupportedException or ArgumentException or XisoFormatException)
+            {
+                Logger.LogErr($"Error generating XRD for {input}: {ex.Message}\n");
+                exit = 1;
+            }
+        }
+
+        return exit;
+    }
+
+    private static JsonXrdDigest ToJsonXrdDigest(XisoXrdImageDigest digest) =>
+        new(digest.Size, digest.Crc32, digest.Md5, digest.Sha1);
+
+    private static JsonStfsValidation ToJsonStfsValidation(StfsValidationReport report) =>
+        new(report.IsValid, report.FilesChecked, report.BlocksChecked,
+            report.HashTablesChecked, report.BytesChecked,
+            report.Issues.Select(static issue =>
+                new JsonStfsValidationIssue(issue.Area, issue.Reason)).ToList());
+
+    private static void PrintStfsValidation(StfsValidationReport report)
+    {
+        Logger.Log($"Validation:     {(report.IsValid ? "PASS" : "FAIL")}\n");
+        Logger.Log($"  Files checked:  {report.FilesChecked}\n");
+        Logger.Log($"  Blocks checked: {report.BlocksChecked}\n");
+        Logger.Log($"  Hash tables:    {report.HashTablesChecked}\n");
+        Logger.Log($"  Bytes checked:  {report.BytesChecked}\n");
+        foreach (StfsValidationIssue issue in report.Issues)
+        {
+            Logger.LogErr($"  - {issue.Area}: {issue.Reason}\n");
+        }
+    }
+
+    /// <summary>
     /// Reads the root <c>default.xex</c> metadata from a GOD container through
     /// its logical stream. Returns <c>null</c> when the container has no
     /// readable XEX (for example an original-Xbox title).
@@ -6388,6 +7286,9 @@ internal static class Program
     {
         bool json = false;
         string? securitySectors = null;
+        string? dmiPath = null;
+        string? ssPath = null;
+        string? exportSectors = null;
         int? skipSectors = null;
         List<string> positionals = new();
         for (int i = optind; i < args.Length; i++)
@@ -6407,6 +7308,36 @@ internal static class Program
                 }
 
                 securitySectors = args[++i];
+            }
+            else if (string.Equals(a, "--dmi", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: --dmi requires a DMI.bin path\n");
+                    return 1;
+                }
+
+                dmiPath = args[++i];
+            }
+            else if (string.Equals(a, "--ss", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: --ss requires a security-sector (SS.bin) path\n");
+                    return 1;
+                }
+
+                ssPath = args[++i];
+            }
+            else if (string.Equals(a, "--export-sectors", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: --export-sectors requires an output path\n");
+                    return 1;
+                }
+
+                exportSectors = args[++i];
             }
             else if (string.Equals(a, "--skip-sectors", StringComparison.OrdinalIgnoreCase))
             {
@@ -6449,7 +7380,17 @@ internal static class Program
         string source = positionals[0];
         try
         {
-            XisoDiscLayout info = XisoDiscInfo.Read(source, securitySectors, skipSectors);
+            XisoDiscLayout info = XisoDiscInfo.Read(source, securitySectors, skipSectors, quiet: false,
+                dmiPath, ssPath);
+            if (exportSectors != null)
+            {
+                string text = info.SecuritySectors.Count == 0
+                    ? string.Empty
+                    : string.Join("\n", info.SecuritySectors.Select(static r =>
+                        $"{r.StartSector.ToString(CultureInfo.InvariantCulture)}-{r.EndSector.ToString(CultureInfo.InvariantCulture)}")) + "\n";
+                File.WriteAllText(exportSectors, text);
+            }
+
             if (json)
             {
                 WriteJson(new JsonDiscInfo(
@@ -6491,7 +7432,9 @@ internal static class Program
                         range.StartSector,
                         range.EndSector,
                         range.SectorCount)).ToList(),
-                    info.Warnings.ToList()));
+                    info.Warnings.ToList(),
+                    info.Dmi is null ? null : ToJsonDmiInfo(source, info.Dmi),
+                    info.SecuritySector is null ? null : ToJsonSsInfo(source, info.SecuritySector)));
                 return 0;
             }
 
@@ -6553,6 +7496,20 @@ internal static class Program
                 }
             }
 
+            if (info.Dmi is { } dmi)
+            {
+                Logger.Log(
+                    $"DMI:             {dmi.SystemName}, PFI CRC {(dmi.PfiCrc ?? "unknown")}, " +
+                    $"signature {(dmi.XboxSignatureValid == true ? "valid" : "invalid/absent")}\n");
+            }
+
+            if (info.SecuritySector is { } ss)
+            {
+                Logger.Log(
+                    $"SS:              {ss.System} ({ss.Profile}), SS CRC {ss.SsCrc32}, " +
+                    $"{ss.SecuritySectorRanges.Count} range(s)\n");
+            }
+
             if (info.Warnings.Count == 0)
             {
                 Logger.Log("Warnings:        none\n");
@@ -6574,6 +7531,533 @@ internal static class Program
             return 1;
         }
     }
+
+    private enum SsTransformKind
+    {
+        Clean,
+        Repair,
+        Rebuild,
+    }
+
+    private static int RunDmiInfoMode(string[] args, int optind) => RunMetadataInfoMode(args, optind, ss: false);
+
+    private static int RunSsInfoMode(string[] args, int optind) => RunMetadataInfoMode(args, optind, ss: true);
+
+    private static int RunMetadataInfoMode(string[] args, int optind, bool ss)
+    {
+        bool json = false;
+        bool recursive = false;
+        string? sectorsOut = null;
+        List<string> inputs = [];
+        for (int i = optind; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            {
+                json = true;
+            }
+            else if (string.Equals(a, "--sectors-out", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!ss)
+                {
+                    Logger.LogErr("Error: --sectors-out is only valid for ss-info\n");
+                    return 1;
+                }
+
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: --sectors-out requires an output path\n");
+                    return 1;
+                }
+
+                sectorsOut = args[++i];
+            }
+            else if (string.Equals(a, "-r", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--recursive", StringComparison.OrdinalIgnoreCase))
+            {
+                recursive = true;
+            }
+            else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
+            {
+                PrintUsage();
+                return 0;
+            }
+            else if (a.StartsWith('-'))
+            {
+                Logger.LogErr($"Error: unknown option for {(ss ? "ss-info" : "dmi-info")}: {a}\n");
+                return 1;
+            }
+            else
+            {
+                inputs.Add(a);
+            }
+        }
+
+        if (inputs.Count == 0)
+        {
+            Logger.LogErr($"Error: {(ss ? "ss-info" : "dmi-info")} requires at least one file or directory\n");
+            return 1;
+        }
+
+        List<string> files;
+        try
+        {
+            files = ExpandMetadataInputs(inputs, recursive);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.LogErr($"Error scanning metadata inputs: {ex.Message}\n");
+            return 1;
+        }
+
+        if (files.Count == 0)
+        {
+            Logger.LogErr("Error: no files found for metadata inspection\n");
+            return 1;
+        }
+
+        if (sectorsOut != null && files.Count != 1)
+        {
+            Logger.LogErr("Error: --sectors-out requires exactly one input file\n");
+            return 1;
+        }
+
+        bool allValid = true;
+        foreach (string file in files)
+        {
+            try
+            {
+                if (ss)
+                {
+                    SecuritySectorInfo info = XisoSecuritySector.ParseFile(file);
+                    allValid &= info.IsValid;
+                    if (sectorsOut != null)
+                    {
+                        File.WriteAllText(sectorsOut, info.ToSectorsTxt());
+                    }
+
+                    if (json)
+                    {
+                        WriteJson(ToJsonSsInfo(file, info));
+                    }
+                    else
+                    {
+                        PrintSsInfo(file, info);
+                    }
+                }
+                else
+                {
+                    DiscManufacturingInfo info = XisoDmi.ParseFile(file);
+                    allValid &= info.IsValid;
+                    if (json)
+                    {
+                        WriteJson(ToJsonDmiInfo(file, info));
+                    }
+                    else
+                    {
+                        PrintDmiInfo(file, info);
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Logger.LogErr($"Error reading {file}: {ex.Message}\n");
+                allValid = false;
+            }
+        }
+
+        return allValid ? 0 : 1;
+    }
+
+    private static int RunSsTransformMode(string[] args, int optind, SsTransformKind kind)
+    {
+        string verb = kind switch
+        {
+            SsTransformKind.Clean => "clean-ss",
+            SsTransformKind.Repair => "repair-ss",
+            _ => "rebuild-ss",
+        };
+        string? output = null;
+        bool ssv2 = false;
+        bool fix = false;
+        bool dryRun = false;
+        bool noBackup = false;
+        bool assumeNo = false;
+        bool json = false;
+        bool recursive = false;
+        List<string> inputs = [];
+        for (int i = optind; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (string.Equals(a, "-o", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a, "--output", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr($"Error: {verb} {a} requires an output path\n");
+                    return 1;
+                }
+
+                output = args[++i];
+            }
+            else if (string.Equals(a, "--ssv2", StringComparison.OrdinalIgnoreCase))
+            {
+                if (kind != SsTransformKind.Clean)
+                {
+                    Logger.LogErr($"Error: --ssv2 is only valid for {verb}\n");
+                    return 1;
+                }
+
+                ssv2 = true;
+            }
+            else if (string.Equals(a, "--fix", StringComparison.OrdinalIgnoreCase))
+            {
+                if (kind != SsTransformKind.Clean)
+                {
+                    Logger.LogErr($"Error: --fix is only valid for {verb}\n");
+                    return 1;
+                }
+
+                fix = true;
+            }
+            else if (string.Equals(a, "--dry-run", StringComparison.OrdinalIgnoreCase))
+            {
+                dryRun = true;
+            }
+            else if (string.Equals(a, "--no-backup", StringComparison.OrdinalIgnoreCase))
+            {
+                noBackup = true;
+            }
+            else if (string.Equals(a, "-n", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--no", StringComparison.OrdinalIgnoreCase))
+            {
+                assumeNo = true;
+            }
+            else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
+            {
+                // Accepted for symmetry with other overwrite-aware verbs.
+            }
+            else if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            {
+                json = true;
+            }
+            else if (string.Equals(a, "-r", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--recursive", StringComparison.OrdinalIgnoreCase))
+            {
+                recursive = true;
+            }
+            else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
+            {
+                PrintUsage();
+                return 0;
+            }
+            else if (a.StartsWith('-'))
+            {
+                Logger.LogErr($"Error: unknown option for {verb}: {a}\n");
+                return 1;
+            }
+            else
+            {
+                inputs.Add(a);
+            }
+        }
+
+        if (inputs.Count == 0)
+        {
+            Logger.LogErr($"Error: {verb} requires at least one file\n");
+            return 1;
+        }
+
+        List<string> files;
+        try
+        {
+            files = ExpandMetadataInputs(inputs, recursive);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.LogErr($"Error scanning inputs: {ex.Message}\n");
+            return 1;
+        }
+
+        if (output != null && files.Count != 1)
+        {
+            Logger.LogErr($"Error: -o/--output with {verb} requires exactly one input file\n");
+            return 1;
+        }
+
+        if (files.Count == 0)
+        {
+            Logger.LogErr("Error: no files found\n");
+            return 1;
+        }
+
+        bool ok = true;
+        foreach (string input in files)
+        {
+            string target = output ?? input;
+            try
+            {
+                byte[] original = File.ReadAllBytes(input);
+                byte[] transformed = kind switch
+                {
+                    SsTransformKind.Clean => XisoSecuritySector.Clean(original, ssv2, fix),
+                    SsTransformKind.Repair => XisoSecuritySector.Repair(original),
+                    _ => XisoSecuritySector.Rebuild(original),
+                };
+
+                if (json)
+                {
+                    WriteJson(new JsonSsTransform(1, verb, input, dryRun ? null : target, dryRun,
+                        Written: !dryRun, original.Length, transformed.Length));
+                }
+
+                if (dryRun)
+                {
+                    if (!json)
+                    {
+                        Logger.Log($"Dry run: would {verb} {input} -> {target} ({original.Length} -> {transformed.Length} bytes)\n");
+                    }
+
+                    continue;
+                }
+
+                bool inPlace = string.Equals(Path.GetFullPath(input), Path.GetFullPath(target),
+                    OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+                if (!inPlace && File.Exists(target) && assumeNo)
+                {
+                    Logger.LogErr($"Error: output already exists: {target}\n");
+                    ok = false;
+                    continue;
+                }
+
+                string? backup = null;
+                if (inPlace && !noBackup)
+                {
+                    backup = input + ".old";
+                    if (!File.Exists(backup))
+                        File.Copy(input, backup);
+                    else
+                        backup = null;
+                }
+
+                string temp = target + ".tmp";
+                try
+                {
+                    File.WriteAllBytes(temp, transformed);
+                    File.Move(temp, target, overwrite: true);
+                }
+                catch
+                {
+                    try
+                    {
+                        if (File.Exists(temp)) File.Delete(temp);
+                    }
+                    catch (Exception cleanupEx) when (cleanupEx is IOException or UnauthorizedAccessException)
+                    {
+                        // Best-effort temp cleanup.
+                    }
+
+                    throw;
+                }
+
+                if (!json)
+                {
+                    Logger.Log(
+                        $"{verb}: {input} -> {target} ({original.Length} -> {transformed.Length} bytes)" +
+                        (backup is null ? "" : $", backup {backup}") + "\n");
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                Logger.LogErr($"Error: {verb} failed for {input}: {ex.Message}\n");
+                ok = false;
+            }
+        }
+
+        return ok ? 0 : 1;
+    }
+
+    private static List<string> ExpandMetadataInputs(IReadOnlyList<string> inputs, bool recursive)
+    {
+        List<string> files = [];
+        foreach (string input in inputs)
+        {
+            if (File.Exists(input))
+            {
+                files.Add(input);
+            }
+            else if (Directory.Exists(input))
+            {
+                SearchOption option = recursive ? SearchOption.AllDirectories : SearchOption.TopDirectoryOnly;
+                files.AddRange(Directory.EnumerateFiles(input, "*", option)
+                    .Order(StringComparer.OrdinalIgnoreCase));
+            }
+            else
+            {
+                Logger.LogErr($"Error: path not found: {input}\n");
+            }
+        }
+
+        return files;
+    }
+
+    private static void PrintDmiInfo(string source, DiscManufacturingInfo info)
+    {
+        Logger.Log($"DMI:             {source}\n");
+        Logger.Log($"System:          {info.SystemName}\n");
+        if (info.XgdGeneration == 1)
+        {
+            Logger.Log($"XMID:            {info.Xmid}\n");
+            if (info.FileTime is { } time)
+                Logger.Log($"DMI Datetime:    {time.UtcDateTime:yyyy-MM-dd HH:mm:ss.fffffff}\n");
+        }
+        else if (info.XgdGeneration == 2)
+        {
+            if (info.FileTime is { } time)
+                Logger.Log($"DMI Date:        {time.UtcDateTime:yyyy-MM-dd HH:mm:ss}\n");
+            Logger.Log($"XOR Key:         {info.XorKeyName ?? info.XorKeyId?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}\n");
+            Logger.Log($"Media ID:        {info.MediaId}\n");
+            Logger.Log($"XeMID:           {info.XeMid}\n");
+        }
+
+        Logger.Log($"PFI CRC:         {info.PfiCrc ?? "Unknown"}\n");
+        if (info.XboxSignatureValid is { } valid)
+            Logger.Log($"Xbox Signature:  {(valid ? "Valid" : "Invalid")}\n");
+        if (info.FinalChecksum is { } checksum)
+            Logger.Log($"Final Checksum:  {checksum:X16}\n");
+        foreach (string warning in info.Warnings)
+            Logger.LogErr($"warning: {warning}\n");
+    }
+
+    private static void PrintSsInfo(string source, SecuritySectorInfo info)
+    {
+        Logger.Log($"SS:              {source}\n");
+        Logger.Log($"System:          {info.System}\n");
+        Logger.Log($"Profile:         {info.Profile}\n");
+        Logger.Log($"SS Hash:         {info.SsCrc32}\n");
+        if (info.RedumpCrc32 != null) Logger.Log($"Redump SS Hash:  {info.RedumpCrc32}\n");
+        if (info.FixedAnglesCrc32 != null) Logger.Log($"Fixed angles:    {info.FixedAnglesCrc32}\n");
+        if (info.InternalCrc32 != null) Logger.Log($"Internal SS Hash:{info.InternalCrc32}\n");
+        if (info.AbgxFilename != null) Logger.Log($"abgx360 filename:{info.AbgxFilename}\n");
+        if (info.Pfi is { } pfi)
+        {
+            Logger.Log($"LBA Data Start:  {pfi.LbaDataStart}\n");
+            Logger.Log($"LBA Layerbreak:  {pfi.LbaLayerBreak}\n");
+            Logger.Log($"LBA Data Final:  {pfi.LbaDataFinal}\n");
+        }
+
+        if (info.XgdType != 1 && info.Unknown1 != 0)
+            Logger.Log($"Unknown1 Value:  {info.Unknown1:X8}\n");
+        if (info.XgdType != 1 && info.Unknown2 != 0)
+            Logger.Log($"Unknown2 Value:  {info.Unknown2:X8}\n");
+        Logger.Log($"CPR_MAI Key:     {info.CprMaiHex}\n");
+        Logger.Log($"CCRT:            version {info.CcrtVersion}, count {info.CcrtCount}, encrypted {info.EncryptedChallengeCount}\n");
+        if (info.MediaId != null) Logger.Log($"Media ID:        {info.MediaId}\n");
+        if (info.CreationTime is { } creation) Logger.Log($"Creation:        {creation.UtcDateTime:yyyy-MM-dd HH:mm:ss}\n");
+        if (info.AuthoringTime is { } authoring) Logger.Log($"Authoring:       {authoring.UtcDateTime:yyyy-MM-dd HH:mm:ss}\n");
+        if (info.CertificateTime is { } cert) Logger.Log($"Certificate:     {cert.UtcDateTime:yyyy-MM-dd HH:mm:ss}\n");
+        if (info.MasteringTime is { } mastering) Logger.Log($"Mastering:       {mastering.UtcDateTime:yyyy-MM-dd HH:mm:ss}\n");
+        foreach (SecuritySectorRangeEntry range in info.Ranges)
+        {
+            if (range.StartPsn == 0 && range.EndPsn == 0)
+                continue;
+            Logger.Log(
+                $"SS Range #{range.Index:D2}:   LBA {range.StartLba}-{range.EndLba} " +
+                $"(PSN 0x{range.StartPsn:X6}-0x{range.EndPsn:X6})\n");
+        }
+
+        Logger.Log($"Encrypted challenges: {info.Xgd1Challenges.Count + info.Challenges.Count}, " +
+                   $"responses: {info.ResponseEntries.Count}\n");
+        foreach (string warning in info.Warnings)
+            Logger.LogErr($"warning: {warning}\n");
+    }
+
+    private static JsonDmiInfo ToJsonDmiInfo(string source, DiscManufacturingInfo info, string command = "dmi-info") =>
+        new(
+            1,
+            command,
+            source,
+            info.IsValid,
+            info.SystemName,
+            info.SystemByte,
+            info.XgdGeneration,
+            info.Xmid,
+            info.FileTimeRaw,
+            info.FileTime?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            info.XorKeyId,
+            info.XorKeyName,
+            info.MediaId,
+            info.XeMid,
+            info.HasTrailer,
+            info.PfiCrc,
+            info.PfiCrcKey,
+            info.XboxSignatureValid,
+            info.FinalChecksum,
+            info.Warnings.ToList());
+
+    private static JsonSsInfo ToJsonSsInfo(string source, SecuritySectorInfo info, string command = "ss-info") =>
+        new(
+            1,
+            command,
+            source,
+            info.IsValid,
+            info.XgdType,
+            info.System,
+            info.Profile,
+            info.IsXgd3Ssv2,
+            info.LayerBreakRaw,
+            info.RangeCount,
+            info.Pfi is null
+                ? null
+                : new JsonSsPfi(
+                    info.Pfi.Version,
+                    info.Pfi.BookType,
+                    info.Pfi.MaximumRate,
+                    info.Pfi.DiscSize,
+                    info.Pfi.LayerType,
+                    info.Pfi.Path,
+                    info.Pfi.LayerCount,
+                    info.Pfi.Reserved,
+                    info.Pfi.TrackDensity,
+                    info.Pfi.LinearDensity,
+                    info.Pfi.BcaReserved,
+                    info.Pfi.Bca,
+                    info.Pfi.LbaDataStart,
+                    info.Pfi.LbaLayerBreak,
+                    info.Pfi.LbaDataFinal),
+            info.Unknown1,
+            info.Unknown2,
+            Convert.ToHexString(info.Sha1Unknown),
+            info.CprMaiHex,
+            info.CcrtVersion,
+            info.CcrtCount,
+            info.EncryptedChallengeCount,
+            info.Xgd1Challenges.Count + info.Challenges.Count,
+            info.ResponseEntries.Count,
+            info.Ranges
+                .Where(static r => r.StartPsn != 0 || r.EndPsn != 0)
+                .Select(static r => new JsonSsRange(r.Index, r.StartPsn, r.EndPsn, r.StartLba, r.EndLba,
+                    r.Layer1StartLba, r.Layer1EndLba))
+                .ToList(),
+            info.DuplicateRangesMatch,
+            info.SsCrc32,
+            info.RedumpCrc32,
+            info.FixedAnglesCrc32,
+            info.InternalCrc32,
+            info.AbgxFilename,
+            info.MediaId,
+            info.Marker49E,
+            info.Marker4Ba,
+            info.Marker5Fa,
+            info.Marker65F,
+            info.CreationTime?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            info.AuthoringTime?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            info.MasteringTime?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            info.CertificateTime?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+            info.Warnings.ToList());
 
     private static JsonDiscRange? ToJsonDiscRange(DiscPartition? range) => range is null
         ? null
@@ -7068,6 +8552,7 @@ internal static class Program
     {
         bool assumeYes = false;
         bool assumeNo = false;
+        bool removeUpdate = false;
         string? format = null;
         int zarLevel = 6;
         CliValidationFlags validation = new();
@@ -7130,6 +8615,11 @@ internal static class Program
                 }
 
                 i++;
+            }
+            else if (string.Equals(a, "--remove-update", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "-s", StringComparison.OrdinalIgnoreCase))
+            {
+                removeUpdate = true;
             }
             else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
             {
@@ -7194,7 +8684,7 @@ internal static class Program
 
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunConvertBatch(batch, format ?? "zar", zarLevel, validation);
+            return RunConvertBatch(batch, format ?? "zar", zarLevel, validation, removeUpdate);
         }
 
         if (format != null)
@@ -7290,7 +8780,8 @@ internal static class Program
             bool outputZar = IsZarPath(output);
             if (sourceZar && !outputZar)
             {
-                return Finish(XisoZarchive.ConvertZarToIso(source, output, overwrite: true), source, output);
+                return Finish(XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate),
+                    source, output);
             }
 
             if (!sourceZar && outputZar)
@@ -7301,8 +8792,19 @@ internal static class Program
                     return 1;
                 }
 
-                bool created = XisoZarchive.CreateZar(source, output,
-                    compressor: CreateZarCompressor(zarLevel));
+                bool created;
+                if (removeUpdate)
+                {
+                    using FileStream isoFs = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+                    created = XisoZarchive.CreateZar(isoFs, 0, output, removeUpdate: true, quiet: Logger.Quiet,
+                        compressor: CreateZarCompressor(zarLevel));
+                }
+                else
+                {
+                    created = XisoZarchive.CreateZar(source, output,
+                        compressor: CreateZarCompressor(zarLevel));
+                }
+
                 return Finish(created ? 0 : 1, source, output);
             }
 
@@ -7323,7 +8825,7 @@ internal static class Program
     /// ZArchive back to a plain ISO.
     /// </summary>
     private static int RunConvertBatch(BatchOptions batch, string format, int zarLevel,
-        CliValidationFlags validation)
+        CliValidationFlags validation, bool removeUpdate = false)
     {
         bool toZar = string.Equals(format, "zar", StringComparison.OrdinalIgnoreCase);
 
@@ -7353,10 +8855,23 @@ internal static class Program
             sources,
             source => BatchConversion.OutputPath(source, batch.OutputName, format, appendExtension: true),
             (_, output) => [output],
-            (source, output) => toZar
-                ? (XisoZarchive.CreateZar(source, output,
-                    compressor: CreateZarCompressor(zarLevel)) ? 0 : 1)
-                : XisoZarchive.ConvertZarToIso(source, output, overwrite: true),
+            (source, output) =>
+            {
+                if (toZar)
+                {
+                    if (!removeUpdate)
+                    {
+                        return XisoZarchive.CreateZar(source, output,
+                            compressor: CreateZarCompressor(zarLevel)) ? 0 : 1;
+                    }
+
+                    using FileStream isoFs = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+                    return XisoZarchive.CreateZar(isoFs, 0, output, removeUpdate: true, quiet: Logger.Quiet,
+                        compressor: CreateZarCompressor(zarLevel)) ? 0 : 1;
+                }
+
+                return XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate);
+            },
             CliOutputGuard.CheckImageOutput,
             validation.Requested
                 ? (source, output) => CliValidation.Run(validation, source, output)
@@ -7891,7 +9406,8 @@ internal static class Program
     private static int RunRedumpBatch(List<string> isoFiles, bool video, bool random, bool seed, bool wipe, bool trim,
         bool petrify, bool update, bool zar, string? outputName,
         bool assumeYes, bool assumeNo, int jobs = 1, ZarCollisionPolicy? policy = null, int zarLevel = 6,
-        bool strictNames = false, CliValidationFlags? validation = null)
+        bool strictNames = false, CliValidationFlags? validation = null,
+        HashAlgorithmName petrifyHashAlgorithm = default)
     {
         validation ??= new CliValidationFlags();
         // Single-output guard
@@ -8328,7 +9844,9 @@ internal static class Program
                     // Skipped by user choice (-n refusal already failed this file above).
                 }
                 else if (!XisoSkeleton.Petrify(iso, outSkel, outHash, isRedump ? isoOffset : 0,
-                             isRedump ? xisoLen : null, Logger.Quiet))
+                             isRedump ? xisoLen : null, Logger.Quiet, CollectionToken,
+                             petrifyHashAlgorithm == default ? HashAlgorithmName.SHA1 : petrifyHashAlgorithm,
+                             progress: null))
                 {
                     Logger.LogErr($"[ERROR] Failed petrifying {iso}\n");
                     exit = 1;
@@ -8567,6 +10085,7 @@ internal static class Program
         bool hashMode,
         bool copyOut,
         bool copyIn,
+        bool mutationMode,
         bool auditMode,
         bool validateMode,
         bool tree,
@@ -8590,7 +10109,7 @@ internal static class Program
         }
 
         if (rewrite || info || lsMode || xexInfoMode || xbeInfoMode || repairMode || salvageMode || unpackMode ||
-            hashMode || copyOut || copyIn || auditMode ||
+            hashMode || copyOut || copyIn || mutationMode || auditMode ||
             validateMode || tree || !extract || checksumFlagMode || filetimeMode || setFiletimeMode ||
             sectorLayoutMode || rangesMode || isOptimizedMode)
         {
@@ -9003,7 +10522,20 @@ internal static class Program
                                                       --copy-in <iso> <host> <path>  Copy a host file or directory into
                                                                             an xiso (replace/add; directories merge
                                                                             recursively; writes <iso>.old backup
-                                                                            unless --no-backup).
+                                                                            unless --no-backup). Use --allow-grow
+                                                                            to append sectors when data/tables do
+                                                                            not fit, --dry-run to validate only,
+                                                                            and --symlink-mode for link handling.
+                                                     --remove <iso> <path> [--recursive]  Remove a file, empty directory
+                                                                            or (with --recursive) a directory subtree.
+                                                     --move <iso> <src> <dst>  Rename or move a file/directory inside an
+                                                                            image (--rename alias; destination parent
+                                                                            must exist; collisions are rejected).
+                                                     --mkdir <iso> <path>  Create an empty directory in the image.
+                                                     --set-attrs <iso> <path> <attrs> [--recursive]
+                                                                            Set attributes (ro,hid,sys,arc,nor,directory
+                                                                            or a hex byte); reserved bits are masked and
+                                                                            the directory bit follows the entry type.
                                                      -i <file> [path]    Show volume info and directory entry metadata.
                                                      --ls <file> [path]   List the entries of a directory (default root)
                                                                            without recursion. Mirrors 'ls' on the image.
@@ -9021,17 +10553,49 @@ internal static class Program
                                                      --xex-image <file> <path> --type thumbnail -o <out.png>
                                                                            Export the XDBF 0x8000 thumbnail as PNG
                                                                            (a single loose .xex is accepted too).
-                                                     disc-info <image> [--json] [--sectors <sectors.txt>]
+                                                     disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--export-sectors <out.txt>]
                                                                            Report XGD type/wave, video/game partition
                                                                            ranges, PFI layer break, security-sector
                                                                            ranges and Redump-size consistency warnings.
+                                                                           Sibling DMI.bin / SS.bin sidecars are parsed
+                                                                           automatically when present.
+                                                     dmi-info <file>... [--json] [--recursive]
+                                                                           Parse Xbox DMI metadata (XGD1/XGD2/3, media ID,
+                                                                           PFI CRC, signature, checksum, warnings).
+                                                     ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>]
+                                                                           Parse a full Xbox security sector (XGD1/XGD2/XGD3,
+                                                                           SSv2, ranges, challenges, hashes, warnings);
+                                                                           --sectors-out exports ranges as sectors.txt.
+                                                     clean-ss <file> [-o <out>] [--ssv2] [--fix] [--dry-run] [--no-backup]
+                                                                           Fixed-angle clean an SS file (in place with .old
+                                                                           backup unless -o/--no-backup).
+                                                     repair-ss <file> [-o <out>] [--dry-run] [--no-backup]
+                                                                           Repair an XGD2/XGD3 SS from its decrypted
+                                                                           challenge table (rejects unsafe layouts).
+                                                     rebuild-ss <raw2064> [-o <out>] [--dry-run] [--no-backup]
+                                                                           Rebuild a 2048-byte Redump-style SS from a raw
+                                                                           2064-byte lead-out sector (descramble/repair/clean).
                                                      apply-skeleton <skeleton.xiso> <source-dir> -o <out.iso> [--hash <file>]
                                                                            Restore file data into a skeleton image
                                                                            (the inverse of --petrify). Missing/extra
                                                                            files and hash mismatches are named errors.
+                                                     stfs-info <package> [--validate] [--json]
+                                                                           Report STFS package layout (blocks, file table,
+                                                                           size), XContent title fields and an optional
+                                                                           structured validation report.
+                                                     god-info <header|.data> [--json]
+                                                                           Report GOD/SVOD volume layout, data fragments
+                                                                           and XContent title metadata.
                                                      file-hashes <image> [-o <file>] [--algorithm sha1|sha256|md5] [--json]
                                                                            Generate a per-file hash sidecar for any
                                                                            supported container; verified by verify-hashes.
+                                                     xrd <image> [-o <out.xrd>] [--json] [--validate]
+                                                                           Generate SabreTools-compatible Xbox XRD
+                                                                           metadata (XGD type/wave, ringcode, XBE/XEX
+                                                                           certificate, Redump/raw/cooked/video/filler
+                                                                           hashes, file/directory tables). --validate
+                                                                           checks the trailing XRDSize/XRDSHA1.
+                                                                           Flag form: --xrd <out.xrd> <image>.
                                                      -l                  List files in xiso(s).
                                                      --md5 <file> [path] Compute MD5 hash of file(s) in xiso.
                                                      -r                  Rewrite xiso(s) as optimized xiso(s).
@@ -9042,13 +10606,22 @@ internal static class Program
                                                                            is reported but not required (see
                                                                            --is-optimized). An XBLA/XBLIG STFS
                                                                            package is audited through its block
-                                                                           hash tree instead.
+                                                                           hash tree instead. Add --deep/--verify-data
+                                                                           to read every file extent, check overlaps and
+                                                                           print per-file SHA-256 hashes.
                                                      --repair <file>     Repair fixable issues in place (reserved
                                                                            attribute bits, missing optimized tag,
                                                                            separators in names); writes <file>.old
                                                                            backup unless --no-backup.
-                                                      --dry-run           With --repair, preview fixes without changing
-                                                                            anything (rejected without --repair).
+                                                      --dry-run           With --repair, --copy-in or mutation verbs
+                                                                            (--remove/--move/--mkdir/--set-attrs),
+                                                                            validate/preview without changing anything.
+                                                      --allow-grow, --grow  With --copy-in or mutation verbs, append
+                                                                            sectors when data/tables exceed existing
+                                                                            free ranges and update volume descriptors.
+                                                      --recursive         With --remove (remove a non-empty directory
+                                                                            subtree) or --set-attrs (apply to all
+                                                                            descendants).
                                                       --salvage <file>    Rebuild a readable image from a corrupt
                                                                             one: carry every reachable entry into
                                                                             <file> named after the game plus
@@ -9089,6 +10662,12 @@ internal static class Program
 
                                                       rebuild <xiso|game.zar> [video.iso] [filler|seed] [su...] -o <redump.iso>
                                                                             Rebuild a Redump ISO from its components.
+                                                                            --rebuild-mode strict|playable (or
+                                                                            --allow-missing-filler / --playable):
+                                                                            playable zero-fills missing filler/security
+                                                                            sectors and warns that output is not Redump-
+                                                                            verified; --allow-missing-video writes the
+                                                                            game-partition XISO when no video is present.
                                                                             <xiso> may be a .zar sidecar (single embedded
                                                                             XISO used verbatim, else tree repacked).
                                                                             Auto-detects XGD type by size; video type via
@@ -9100,7 +10679,8 @@ internal static class Program
                                                      --seed <iso> -o <seed.bin>  Extract XGD1 PRNG seed (brute-force, 4 bytes).
                                                      --wipe <iso> -o <wiped.xiso>  Write XISO with filler zeroed.
                                                      --trim <iso> -o <trimmed.xiso>  Trim XISO after last file extent.
-                                                     --petrify <iso> [-o <skeleton.xiso>]  Zero file data, emit SHA1 hashes (.hash alongside).
+                                                     --petrify <iso> [-o <skeleton.xiso>]  Zero file data, emit hashes (.hash alongside).
+                                                     --petrify-hash <sha1|sha256|md5>  Sidecar digest algorithm for --petrify (default sha1).
                                                      --update <video.iso|redump.iso> [-o <update>]  Extract su20076000_00000000 (XGD3) and zero it in video.
                                                      --zar <iso> -o <out.zar>   Create ZArchive (zstd blocks, raw fallback; trimmable).
                                                                                 -o is only valid with exactly one mode and
@@ -9126,7 +10706,7 @@ internal static class Program
                                                       compress|cso|cci [--validate*] <sourceDir|image> [output] [--format cso|cci]
                                                                [--ciso-level 0..9] [--ciso-version 1|2|auto] [--ciso-split bytes]
                                                                [--cci-level 0..12] [--cci-split bytes] [--batch <dir>]
-                                                               [--jobs <n>]
+                                                               [--jobs <n>] [--file-time <value>|--deterministic]
                                                                             Pack and compress to CISO/CSO (default) or CCI.
                                                                             Source may be a directory (packed then compressed),
                                                                             an ISO, or a split ISO/CISO/CCI image (decompressed
@@ -9139,6 +10719,8 @@ internal static class Program
                                                                             version 1 writes classic DEFLATE sectors.
                                                                             --jobs 1..64 compresses CISO or CCI sectors in parallel
                                                                             (default 1; output is byte-identical).
+                                                                            --file-time/--deterministic set the volume FILETIME
+                                                                            when packing a directory source (0 = deterministic).
                                                                             Like xdvdfs, CISO output is split at 0xffbf6000
                                                                             (~4 GiB) into .1.cso/.2.cso parts; --ciso-split bytes
                                                                             overrides the point, --ciso-split 0 writes a single .cso.
@@ -9156,15 +10738,17 @@ internal static class Program
                                                        verify-hashes <image> <hash-file> [--ignore-extra] [--json]
                                                                              Verify a --petrify/XboxKit .hash sidecar against the image;
                                                                              MD5 (32), SHA-1 (40) and SHA-256 (64) line lengths are detected.
-                                                       verify-dat <dat> <image> [images...] [--json]
+                                                       verify-dat <dat> <image|dir>... [--recursive|--batch] [--json]
                                                                              Match whole images against a Redump-style XML DAT
-                                                                             (size + MD5/SHA-1/CRC32); report verified, ambiguous,
-                                                                             not-in-DAT and missing entries.
+                                                                             (plain/gzip/zip; game/machine/software rom/disk/file
+                                                                             entries; size + MD5/SHA-1/CRC32); report verified,
+                                                                             ambiguous, not-in-DAT and missing entries. Directories
+                                                                             scan supported images deterministically with --recursive.
                                                        title-info <image> [--json]  Find the root default.xbe/default.xex (or a GOD/STFS package) and report title name, title ID, region, disc, version. GOD/STFS packages also merge embedded default.xex XDBF/XSRC publisher, developer, genre, description and thumbnail fields.
                                                        split <image> [images...] [--size <bytes|half>] [--output <base>] [--batch <dir>]  Split ISO into sector-aligned
                                                                              .1.iso/.2.iso… parts (default 0xFF000000 = 4 GiB − 16 MiB FATX cap; 'half' splits in two).
                                                        join <first.1.iso> [...] [--output <file>]  Reassemble split parts (output validated as XISO).
-                                                       convert [--validate*] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso>  Convert ZArchive to ISO (extract + repack),
+                                                       convert [--validate*] [--remove-update] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso>  Convert ZArchive to ISO,
                                                                              ISO to ZArchive, a GOD container to ISO/CCI/CISO, or an
                                                                              STFS package to ISO. Existing outputs follow -y/-n.
                                                                              --batch <dir> --format iso|zar converts a whole
@@ -9252,6 +10836,8 @@ internal static class Program
                                                                            Latin-1; the default warns and packs.
                                                      --zar-level <n>      zstd level 1..22 for --zar, --compress and
                                                                            convert --format zar (default 6).
+                                                     --no-backup         With --copy-in, --repair or mutation verbs, skip
+                                                                           writing the <image>.old backup.
                                                      --skip-existing      In extract, --unpack, and --copy-out modes,
                                                                           skip files already on disk with matching
                                                                           sizes (logged as "skip: <path>") instead of
@@ -9279,7 +10865,7 @@ internal static class Program
                                                                           and FileAdded progress stays in entry order).
                                                                           Multi-image checksum/hash/-V and batch
                                                                           extract/list/tree/rewrite also parallelize.
-                                                     --symlink-mode <m>   Create-time link policy for -c/--pack/
+                                                     --symlink-mode <m>   Link policy for -c/--pack/--copy-in/
                                                                           build-image/apply-skeleton: follow (default),
                                                                           skip or reject.
                                                     -q                  Run quiet (suppress all non-error output).

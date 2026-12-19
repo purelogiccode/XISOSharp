@@ -118,4 +118,15 @@ public sealed record XisoDiscLayout(
     DiscPhysicalFormatInfo? Pfi,
     string? SecuritySectorsSource,
     IReadOnlyList<DiscSecuritySectorRange> SecuritySectors,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings)
+{
+    /// <summary>Parsed DMI sidecar metadata when supplied/discovered, or <c>null</c>.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers and CLI JSON output read the sidecar data.")]
+    public DiscManufacturingInfo? Dmi { get; init; }
+
+    /// <summary>Parsed security-sector sidecar metadata when supplied/discovered, or <c>null</c>.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers and CLI JSON output read the sidecar data.")]
+    public SecuritySectorInfo? SecuritySector { get; init; }
+}

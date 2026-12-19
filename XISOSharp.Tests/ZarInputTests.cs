@@ -1,3 +1,4 @@
+using XISOSharp.BlockDevice;
 using XISOSharp.Cli;
 using XISOSharp.Models;
 using ZArchiveSharp;
@@ -129,7 +130,7 @@ public sealed class ZarInputTests : IDisposable
     }
 
     [Fact]
-    public void ImageSource_ClassifiesZarButRefusesSectorOpen()
+    public void ImageSource_ClassifiesZarAndOpensVirtualSectorView()
     {
         string work = CreateTempDir("xiso_zar");
         string iso = CreateIso(work);
@@ -138,7 +139,13 @@ public sealed class ZarInputTests : IDisposable
         Assert.True(XisoImageSource.TryDetect(zar, out XisoImageSourceInfo? info));
         Assert.NotNull(info);
         Assert.Equal(XisoImageFormat.Zar, info.Format);
-        Assert.Throws<NotSupportedException>(() => XisoImageSource.OpenRead(zar));
+
+        using Stream stream = XisoImageSource.OpenRead(zar);
+        VolumeInfo volume = XisoReader.GetVolumeInfo(stream, "game.zar");
+        Assert.True(volume.IsValid);
+        Assert.True(volume.DescriptorSector == Constants.HeaderOffset / Constants.SectorSize);
+        using ZarBlockDevice device = new(zar);
+        Assert.Equal(device.Length, stream.Length);
     }
 
     [Fact]

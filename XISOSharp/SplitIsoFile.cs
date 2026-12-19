@@ -1,10 +1,8 @@
-using System.Globalization;
-
 namespace XISOSharp;
 
 /// <summary>
 /// Split plain-ISO naming and part discovery for <c>game.1.iso</c>,
-/// <c>game.2.iso</c>, … sets produced by <see cref="XisoSplitter"/>.
+/// <c>game.2.iso</c>, . sets produced by <see cref="XisoSplitter"/>.
 /// </summary>
 internal static class SplitIsoFile
 {
@@ -19,7 +17,7 @@ internal static class SplitIsoFile
     internal static string BaseName(string firstPartPath) => firstPartPath[..^PartSuffixLength];
 
     /// <summary>
-    /// Enumerates consecutive existing parts (<c>.1.iso</c>, <c>.2.iso</c>, …),
+    /// Enumerates consecutive existing parts (<c>.1.iso</c>, <c>.2.iso</c>, .),
     /// including multi-digit indices. Stops at the first missing part; an
     /// empty list means the first part does not exist.
     /// </summary>
@@ -29,20 +27,10 @@ internal static class SplitIsoFile
     /// </exception>
     internal static List<string> DiscoverPartPaths(string firstPartPath)
     {
-        List<string> parts = new();
-        if (!IsSplitPath(firstPartPath)) return parts;
-
+        if (!IsSplitPath(firstPartPath)) return [];
         string baseName = BaseName(firstPartPath);
         string extension = firstPartPath[^4..];
-        for (int index = 1; ; index++)
-        {
-            string candidate = $"{baseName}.{index}{extension}";
-            if (!File.Exists(candidate)) break;
-            parts.Add(candidate);
-        }
-
-        ThrowIfPartGap(baseName, parts.Count);
-        return parts;
+        return SplitPartDiscovery.DiscoverContiguous(baseName, extension, "Split ISO");
     }
 
     /// <summary>Computes the combined length of every part in a split set.</summary>
@@ -57,34 +45,31 @@ internal static class SplitIsoFile
         return length;
     }
 
-    private static void ThrowIfPartGap(string baseName, int contiguousCount)
+    /// <summary>
+    /// Validates plain split-set part shapes: every part is non-empty and every
+    /// non-final part is sector-aligned (as produced by <see cref="XisoSplitter"/>).
+    /// </summary>
+    /// <exception cref="InvalidDataException">
+    /// A part is empty or a non-final part is not sector-aligned (missing,
+    /// truncated or mixed split parts).
+    /// </exception>
+    internal static void ValidatePartSizes(IReadOnlyList<string> parts)
     {
-        string directory = Path.GetDirectoryName(baseName) ?? string.Empty;
-        if (directory.Length == 0) directory = ".";
-        string stem = Path.GetFileName(baseName);
-        if (stem.Length == 0) return;
-
-        string prefix = stem + ".";
-        try
+        for (int index = 0; index < parts.Count; index++)
         {
-            foreach (string candidate in Directory.EnumerateFiles(directory))
+            FileInfo info = new(parts[index]);
+            if (info.Length <= 0)
             {
-                string name = Path.GetFileName(candidate);
-                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
-                if (!name.EndsWith(".iso", StringComparison.OrdinalIgnoreCase)) continue;
-
-                string digits = name[prefix.Length..^4];
-                if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int index)) continue;
-                if (index > contiguousCount)
-                {
-                    throw new InvalidDataException(
-                        $"Split ISO part {index} exists but part {contiguousCount + 1} is missing: {candidate}");
-                }
+                throw new InvalidDataException(
+                    $"Split ISO part {index + 1} is empty (missing, truncated or mixed split parts?): '{parts[index]}'.");
             }
-        }
-        catch (DirectoryNotFoundException)
-        {
-            // The first part is missing; the caller reports not-found.
+
+            if (index < parts.Count - 1 && info.Length % Constants.SectorSize != 0)
+            {
+                throw new InvalidDataException(
+                    $"Split ISO part {index + 1} length {info.Length} is not sector-aligned " +
+                    $"(corrupt or mixed split parts): '{parts[index]}'.");
+            }
         }
     }
 }

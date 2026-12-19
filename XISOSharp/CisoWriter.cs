@@ -102,7 +102,25 @@ public static class CisoWriter
     /// </exception>
     public static int CompressToCso(string sourcePath, string? outputCsoPath, int level,
         long? splitBytes, byte version, int jobs,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        CompressToCsoCore(sourcePath, outputCsoPath, level, splitBytes, version, jobs, progress, ct,
+            fileTime: null);
+
+    /// <summary>
+    /// <see cref="CompressToCso(string, string?, int, long?, byte, int, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// with an explicit volume descriptor FILETIME used when
+    /// <paramref name="sourcePath"/> is a directory that must be packed before
+    /// compression. Ignored for image inputs.
+    /// </summary>
+    public static int CompressToCso(string sourcePath, string? outputCsoPath, int level,
+        long? splitBytes, byte version, int jobs, ulong? fileTime,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        CompressToCsoCore(sourcePath, outputCsoPath, level, splitBytes, version, jobs, progress, ct,
+            fileTime);
+
+    private static int CompressToCsoCore(string sourcePath, string? outputCsoPath, int level,
+        long? splitBytes, byte version, int jobs,
+        IProgress<ProgressInfo>? progress, CancellationToken ct, ulong? fileTime)
     {
         ct.ThrowIfCancellationRequested();
 
@@ -164,7 +182,7 @@ public static class CisoWriter
                 // Pack directory to temp XISO then compress. Mirrors xdvdfs cmd_compress path for is_dir.
                 tempIso = Path.Combine(Path.GetTempPath(), $"xisosh-temp-{Guid.NewGuid():N}.iso");
                 // Use PackFromDirectory (1:1 mapping). Exclude none.
-                int rc = XisoWriterInternal.PackFromDirectoryForCiso(sourcePath, tempIso, ct);
+                int rc = XisoWriterInternal.PackFromDirectoryForCiso(sourcePath, tempIso, ct, fileTime);
                 if (rc != 0)
                     throw new IOException($"Failed to pack directory {sourcePath} to temp ISO");
                 sourceFile = tempIso;
@@ -783,15 +801,18 @@ public static class CisoWriter
         /// <param name="sourceDirectory">Source directory whose contents are packed.</param>
         /// <param name="outputIsoPath">Exact destination ISO path.</param>
         /// <param name="ct">Cancellation token.</param>
+        /// <param name="fileTime">Optional fixed volume FILETIME.</param>
         /// <returns>0 on success, 1 on error.</returns>
-        internal static int PackFromDirectoryForCiso(string sourceDirectory, string outputIsoPath, CancellationToken ct)
+        internal static int PackFromDirectoryForCiso(string sourceDirectory, string outputIsoPath,
+            CancellationToken ct, ulong? fileTime)
         {
             // Use XisoWriter.CreateXiso directly with explicit output name to avoid extra .iso
             string dir = Path.GetDirectoryName(Path.GetFullPath(outputIsoPath)) ?? Directory.GetCurrentDirectory();
             Directory.CreateDirectory(dir);
             // CreateXiso expects rootDirectory + outputDirectory + inName; we want exact path
             // Use PackFromDirectory with outputIsoPath
-            return XisoWriter.PackFromDirectory(sourceDirectory, outputIsoPath, cancellationToken: ct);
+            return XisoWriter.PackFromDirectory(sourceDirectory, outputIsoPath, cancellationToken: ct,
+                fileTime: fileTime);
         }
     }
 }

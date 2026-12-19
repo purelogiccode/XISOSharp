@@ -441,6 +441,11 @@ public static void CopyIn(string isoPath, string hostFile, string internalPath,
 // same behavior via XisoPatcher.CopyIntoImage(isoPath, hostFile, internalPath, createBackup)
 ```
 
+Every write batch runs inside an undo journal: host I/O failures and
+cancellation restore changed byte ranges and truncate any growth, even when
+`createBackup` is false. Progress reports per-chunk `FileProgress`, per-file
+`FileAdded` and final `FinishedPacking`.
+
 Copies one host file or directory **into** the image, modifying it in place -
 the reverse of `CopyOut` (xdvdfs #165, TODO #5). A host file replaces
 `internalPath` when it exists, or adds a new file when only its parent exists.

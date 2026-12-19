@@ -164,17 +164,22 @@ accepts these sources through `XisoReader.OpenImageStream`:
 |---|---|
 | `.iso`, `.xiso`, `.img` | Opened directly. |
 | `game.1.iso` … | Split plain ISO, concatenated and seekable; a missing middle part throws. |
-| `.cso`, `.1.cso` | CISO v1/v2, single or split, decompressed on demand (`CisoBlockDevice`). |
-| `.cci`, `.N.cci` | CCI/CCIM via [CCISharp](https://github.com/purelogiccode/CCISharp), single or split (`CciBlockDevice`); reader discovery accepts multi-digit parts such as `.10.cci`. |
+| `.cso`, `.1.cso` | CISO v1/v2, single or split, decompressed on demand (`CisoBlockDevice`); missing middle/higher parts and non-increasing split part lengths are rejected during detection. |
+| `.cci`, `.N.cci` | CCI/CCIM via [CCISharp](https://github.com/purelogiccode/CCISharp), single or split (`CciBlockDevice`); reader discovery accepts multi-digit parts such as `.10.cci`, and gaps or mixed/invalid part headers report the offending part. |
 | GOD header or `<header>.data` | GOD/SVOD sector input: `DataNNNN` fragments are mapped to the logical image through `StfsSharp.GodVolume` (read-only). |
-| `.zar` | ZArchive name tree: list/extract/checksum/validate/convert (`XisoZarchive`), not a sector image. |
+| `.zar` | ZArchive name tree: list/extract/checksum/validate/convert (`XisoZarchive`), random-access entry streams (`XisoZarchive.Open`/`OpenEntryStream`), and a virtual XISO sector view (`ZarBlockDevice`, `XisoImageSource.OpenRead`/`OpenBlockDevice`, `XisoImage.Open`). |
 
 Detection is extension-led with a `CISO`/`CCIM` magic sniff fallback, so renamed
 containers (including the CLI rewrite backup `game.cso.old`) still resolve.
 Compressed and split inputs are read through the decompressed view; output names
 strip the container suffix and `.N` part marker (`game.1.cci` → `game`).
-In-place operations (`Repair`, `CopyIntoImage`, `SetFileTime`) refuse compressed
-containers and require decompressing first.
+`XisoCci.CompressStream`/`DecompressStream` cover single-container stream
+compression/decompression, and `XisoCci.EncodingProfiles`/`GetEncodingProfile`
+expose the explicit level capability table (store, fast LZ4, managed LZ4-HC and
+reference byte-parity expectations).
+In-place operations (`Repair`, `CopyIntoImage`, structural `XisoPatcher`
+mutations, `SetFileTime`) refuse compressed containers and require decompressing
+first.
 
 ---
 
@@ -399,7 +404,10 @@ plain-ISO counterpart to CSO `--ciso-split`). Parts are a pure byte partition
 at sector-aligned cut points (`<base>.1.iso`, `<base>.2.iso`, …), so
 concatenation restores the image bit-for-bit. Inputs are pre-validated, the
 joined output is post-validated, existing targets are refused, and partial
-outputs are removed on failure/cancel.
+outputs are removed on failure/cancel. Join (and `XisoImageSource` detection)
+shares gap validation with CISO/CCI sets, supports multi-digit part indices, and
+rejects missing middle/higher parts or empty/non-sector-aligned parts with a
+clear `InvalidDataException`.
 
 ```csharp
 public static class XisoSplitter
@@ -443,8 +451,9 @@ container; names are sanitised for FATX and fall back to the hex title ID.
 `GodVolume` parses the SVOD descriptor and fragment list and exposes the sector
 mapping as a seekable reader. XISOSharp's `XisoImageSource` detects a GOD
 header or its `.data` folder internally, so every read verb accepts a GOD
-container. In-place `Repair`, `CopyIntoImage`, `SetFileTime`, rewrite and split
-refuse GOD and ask for `decompress` first.
+container. In-place `Repair`, `CopyIntoImage`, structural `XisoPatcher`
+mutations, `SetFileTime`, rewrite and split refuse GOD and ask for `decompress`
+first.
 
 #### Single-file STFS packages (`StfsSharp.StfsPackage`)
 
@@ -584,6 +593,35 @@ public static void CopyOut(string isoPath, string internalPath, string destPath)
 - `InvalidDataException` — path does not exist in the XISO
 - `IOException` — read or write errors
 
+#### `XisoPatcher` structural mutations
+
+`XisoPatcher` also edits an existing image in place without a host source:
+
+```csharp
+XisoPatcher.Remove(isoPath, "/old.txt", new XisoPatchOptions { CreateBackup = false });
+XisoPatcher.Remove(isoPath, "/old-dir", recursive: true);
+XisoPatcher.Move(isoPath, "/a.txt", "/sub/a-renamed.txt");
+XisoPatcher.CreateDirectory(isoPath, "/empty-dir");
+XisoPatcher.SetAttributes(isoPath, "/sub", Constants.AttributeRo, recursive: true);
+```
+
+All mutations share `XisoPatchOptions` (`CreateBackup`, `AllowGrow`, `DryRun`,
+`CancellationToken`, `Progress`, `Log`). Non-empty directory removal requires
+`recursive: true`; destination collisions, root moves, missing parents, and
+moving a directory into its own subtree are rejected before writing. Extended
+parent/ancestor directory tables are re-serialized through the same AVL table
+writer as `CopyIntoImage` (including root-table relocation and header updates),
+new empty directories use the standard `0xFF` table, removed extents are wiped
+with `0xFF` and become free for later patches, and `SetAttributes` masks
+reserved bits while enforcing the directory bit for the entry type. Every
+write batch is transactional: changed byte ranges are journaled to a temp undo
+file and restored in reverse on I/O failure or cancellation (with grown images
+truncated back), even when `CreateBackup` is false. `.old` backups are created
+via a temp sibling and rename so a failed/cancelled copy never leaves a partial
+backup. Progress reports byte-level `FileProgress`, per-file `FileAdded` and a
+final `FinishedPacking`; cancellation is checked between phases and inside
+copy/wipe chunks.
+
 #### `CopyIn`
 
 Copies a host file or directory into an XISO image, modifying it in place: a file replaces the entry at `internalPath` when it exists, or adds a new file when only its parent directory exists; a directory merges recursively (existing subdirectories merge, existing files are replaced, new files and empty directories are added). A `.old` backup of the pre-patch image is written first (an existing backup is kept) unless `createBackup` is false.
@@ -701,14 +739,17 @@ Performs a deep integrity audit of an XISO image. Validates the header, walks th
 ```csharp
 public static AuditResult AuditXiso(string isoPath)
 public static AuditResult AuditXiso(string isoPath, bool requireOptimizedTag)
+public static AuditResult AuditXiso(string isoPath, XisoAuditOptions options)
+public static AuditResult AuditXiso(IBlockDevice dev, string isoName, XisoAuditOptions options)
 ```
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `isoPath` | `string` | Path to the XISO file to audit. |
 | `requireOptimizedTag` | `bool` | When `false`, a missing optimized tag is not an audit issue (default `true`). |
+| `options` | `XisoAuditOptions` | `RequireOptimizedTag`, `VerifyData`, `HashAlgorithm` (SHA-256 default; MD5/SHA-1 accepted), `Progress`, `CancellationToken`. `VerifyData` reads every file extent end-to-end, reports truncation/unreadable data and sector-extent overlaps, and populates per-file hashes. |
 
-**Returns**: An `AuditResult` record with `IsValid`, `FilesChecked`, `DirsChecked`, `Issues`, and `IsOptimized`.
+**Returns**: An `AuditResult` record with `IsValid`, `FilesChecked`, `DirsChecked`, `Issues`, `IsOptimized`, `DataVerified`, `BytesChecked`, and `FileHashes` (lowercase hex keyed by image path).
 
 **Exceptions**:
 - `FileNotFoundException` — input file does not exist
@@ -875,6 +916,18 @@ XisoWriter.PackFromDirectory("game_dir", "repacked.iso", fileTime: 0, layout: sp
   apply the same placement to remapped trees; the CLI also exposes `-c --layout`
   and `--pack <dir> --layout`.
 
+### Disc metadata (`XisoDmi`, `XisoSecuritySector`)
+
+`XisoDmi.Parse`/`ParseFile` parses 2048-byte DMI sectors (XGD1/XGD2-3 system,
+XMID/XeMID, FILETIME, XOR key, Media ID, PFI CRC table, Xbox signature, final
+checksum, warnings). `XisoSecuritySector.Parse`/`ParseFile` parses full 2048-byte
+security sectors (PFI/LBA geometry, CPR_MAI, CCRT/challenge/response tables,
+timestamps/GUIDs, duplicated range tables, CRC32/Redump/abgx hashes and
+warnings). `XisoSecuritySector.Clean`, `.Repair` and `.Rebuild` provide the
+clean-room fixed-angle cleaning, challenge-table repair and raw 2064-byte
+lead-out sector rebuild paths; `XisoDiscInfo.Read` parses and cross-validates
+explicit or sibling `DMI.bin`/`SS.bin` sidecars.
+
 ### Disc layout (`XisoDiscInfo`)
 
 ```csharp
@@ -898,8 +951,12 @@ Console.WriteLine($"{result.Verified} verified, {result.Ambiguous} ambiguous, {r
 ```
 
 Parses Redump-style XML DATs (`datafile`/`datfile` → `game`/`machine` → `rom`)
-and matches whole images by declared size plus MD5/SHA-1/CRC32. Size-only
-entries are ignored because they cannot verify content.
+from plain, `.gz` or `.zip` files, streams or text (`Parse`, `ParseText`,
+`Verify` overloads), including namespaces and `software`/`disk`/`file`
+variants; DTDs and custom entities are rejected. Matches whole images by
+declared size plus MD5/SHA-1/CRC32. Size-only entries are ignored because they
+cannot verify content. `ExpandImageInputs`/`verify-dat --recursive`
+deterministically scans directories for supported image extensions.
 
 ### Name rules and host-I/O diagnostics
 
@@ -914,6 +971,25 @@ storage. `HostIoDiagnostics` turns permission-denied, long-path, sharing,
 existing-destination, illegal-name and full-disk failures into actionable
 path/operation/fix messages.
 
+### XRD archival metadata (`XisoXrd`)
+
+```csharp
+XisoXrdDocument doc = XisoXrd.Build("game.iso");
+byte[] xrd = XisoXrd.Serialize(doc);          // or XisoXrd.Generate("game.iso")
+XisoXrdValidationResult check = XisoXrd.Validate(xrd);
+```
+
+`XisoXrd` writes the SabreTools-compatible Xbox Rebuild/Recovery/Redump Data
+binary format (`XRD\xFF\x00`): format version, XGD type/subtype/wave, ringcode
+derived from the root XBE/XEX certificate, XBE and Xbox 360 certificate fields,
+Redump/raw/cooked/video/wiped-video/filler sizes + CRC32/MD5/SHA-1, security
+sector starts, per-file SHA-1 table, raw XDVDFS volume/layout descriptors and
+directory records. Non-Redump, trimmed or container inputs emit explicit
+unknown markers (`0xFF` XGD type/subtype, zeroed unavailable digest blocks) and
+`Warnings`; `XisoXrdOptions.ComputeImageHashes`/`IncludeFileHashes` allow
+skipping expensive passes. `Validate` checks magic/version and the trailing
+`XRDSize`/`XRDSHA1`.
+
 ### Skeleton overlay (`XisoSkeleton.Apply`)
 
 ```csharp
@@ -921,14 +997,18 @@ int files = XisoSkeleton.Apply("game.skeleton.xiso", "./game_files", "restored.i
 ```
 
 Restores file data into a `XisoSkeleton.Petrify` skeleton, verifies the optional
-SHA-1 `.hash` while writing, and reproduces the original image byte-for-byte.
-When `Logger.MediaEnable` is enabled, `.xbe` source files are written through
-the same deterministic media-enable patch as packed images, and a supplied
-`.hash` sidecar must contain an entry for every skeleton file (missing or empty
-entries are rejected before writing). Missing/extra source files, size
-mismatches and hash mismatches are named exceptions before the destination is
-replaced. `symlinkMode` and `strictNames` apply the same create-time policies
-as `XisoWriter`.
+`.hash` while writing (MD5, SHA-1 and SHA-256 digests are detected by length),
+and reproduces the original image byte-for-byte. `Petrify` supports selecting
+the sidecar algorithm (`HashAlgorithmName`), writing to streams
+(`Petrify(Stream, Stream, TextWriter?, ...)`), `PetrifyAsync`, and structured
+progress; `Apply`/`ApplyAsync` and `VerifyHashes` accept progress and
+cancellation. When `Logger.MediaEnable` is enabled, `.xbe` source files are
+written through the same deterministic media-enable patch as packed images, and
+a supplied `.hash` sidecar must contain an entry for every skeleton file
+(missing or empty entries are rejected before writing). Missing/extra source
+files, size mismatches and hash mismatches are named exceptions before the
+destination is replaced. `symlinkMode` and `strictNames` apply the same
+create-time policies as `XisoWriter`.
 
 ### `GlobMatcher`
 

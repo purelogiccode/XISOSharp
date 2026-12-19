@@ -50,4 +50,40 @@ public sealed record XbeInfo(
 
     /// <summary>Whether the executable has a <c>$$XSIMAGE</c> section.</summary>
     public bool HasSaveImage { get; init; }
+
+    /// <summary>XBE header timestamp (Unix seconds at header offset <c>0x114</c>).</summary>
+    public uint XbeTimestamp { get; init; }
+
+    /// <summary>XBE header size field (header offset <c>0x110</c>).</summary>
+    public uint HeaderSize { get; init; }
+
+    /// <summary>Certificate file offset derived from <c>certAddress - baseAddress</c>.</summary>
+    public uint CertificateOffset { get; init; }
+
+    /// <summary>Whether the certificate file offset equals the header size field.</summary>
+    public bool CertificateOffsetMatchesHeaderSize { get; init; }
+
+    /// <summary>
+    /// Title ID rendered in the ParseXboxMetadata style (<c>MS-133</c>): the
+    /// two high bytes as printable prefix characters and the low 16 bits as a
+    /// decimal serial.
+    /// </summary>
+    public string TitleIdDisplay
+    {
+        get
+        {
+            byte b0 = (byte)(TitleId & 0xFF);
+            byte b1 = (byte)((TitleId >> 8) & 0xFF);
+            byte b2 = (byte)((TitleId >> 16) & 0xFF);
+            byte b3 = (byte)((TitleId >> 24) & 0xFF);
+            string prefix = $"{FormatTitleChar(b3)}{FormatTitleChar(b2)}";
+            int serial = b0 | (b1 << 8);
+            return $"{prefix}-{serial:D3}";
+        }
+    }
+
+    private static string FormatTitleChar(byte value) =>
+        value is >= (byte)'A' and <= (byte)'Z' or >= (byte)'0' and <= (byte)'9'
+            ? ((char)value).ToString()
+            : $"\\x{value:X2}";
 }

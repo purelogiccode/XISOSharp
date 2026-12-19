@@ -44,4 +44,58 @@ public sealed record XexInfo(
     byte DiscNumber,
     byte DiscCount,
     ushort EncryptionType,
-    ushort CompressionType);
+    ushort CompressionType)
+{
+    /// <summary>Execution-info base version (offset <c>+0x08</c>, 0 when absent).</summary>
+    public uint BaseVersion { get; init; }
+
+    /// <summary>Execution-info savegame id (offset <c>+0x14</c>, 0 when absent).</summary>
+    public uint SavegameId { get; init; }
+
+    /// <summary>16-byte certificate Media ID from <c>security + 0x140</c> (12-byte hex + <c>-</c> + 4-byte hex).</summary>
+    public string? CertificateMediaId { get; init; }
+
+    /// <summary>Full ParseXEX-style region bitmask expansion.</summary>
+    public string RegionNames => FormatRegionNames(Region);
+
+    /// <summary>Formats an XEX region bitmask using the full reference expansion.</summary>
+    public static string FormatRegionNames(uint region)
+    {
+        if (region == 0xFFFFFFFF)
+            return "Region Free";
+
+        List<string> matches = [];
+        if ((region & 0x000000FF) == 0x000000FF)
+            matches.Add("NTSC/U");
+        if ((region & 0x00FF0000) == 0x00FF0000)
+        {
+            matches.Add("PAL");
+        }
+        else
+        {
+            if ((region & 0x00FE0000) == 0x00FE0000) matches.Add("Europe");
+            if ((region & 0x00010000) == 0x00010000) matches.Add("Oceania");
+        }
+
+        if ((region & 0x0000FF00) == 0x0000FF00)
+        {
+            matches.Add("NTSC/J");
+        }
+        else if ((region & 0x0000FD00) == 0x0000FD00)
+        {
+            matches.Add("NTSC/J, Excluding China");
+        }
+        else if ((region & 0x0000F900) == 0x0000F900)
+        {
+            matches.Add("NTSC/J, Unknown 0xF9");
+        }
+        else
+        {
+            if ((region & 0x0000F800) == 0x0000F800) matches.Add("Other Asia");
+            if ((region & 0x00000200) == 0x00000200) matches.Add("China");
+            if ((region & 0x00000100) == 0x00000100) matches.Add("Japan");
+        }
+
+        return matches.Count == 0 ? "Unknown Region" : string.Join(", ", matches);
+    }
+}
