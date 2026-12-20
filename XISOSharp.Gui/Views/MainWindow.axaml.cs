@@ -1175,6 +1175,78 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void BrowseCrLayout_ClickAsync(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            MainViewModel vm = Vm;
+            string? picked = await PickSingleFileAsync([], "Select sector-layout file").ConfigureAwait(false);
+            if (picked is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => vm.CrLayout = picked);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Browse layout file failed");
+            LogGuiMessage($"[GUI] Browse failed: {ex.Message}");
+        }
+    }
+
+    private async void BrowseCsReport_ClickAsync(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            MainViewModel vm = Vm;
+            string? picked = await PickSaveAsync("Checksum report", "checksums.json").ConfigureAwait(false);
+            if (picked is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => vm.CsReport = picked);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Browse checksum report failed");
+            LogGuiMessage($"[GUI] Browse failed: {ex.Message}");
+        }
+    }
+
+    private async void BrowseFhOutput_ClickAsync(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            MainViewModel vm = Vm;
+            string? picked = await PickSaveAsync("File hashes output", "game.hash").ConfigureAwait(false);
+            if (picked is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => vm.FhOutput = picked);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Browse file hashes output failed");
+            LogGuiMessage($"[GUI] Browse failed: {ex.Message}");
+        }
+    }
+
+    private async void BrowseFhReport_ClickAsync(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            MainViewModel vm = Vm;
+            string? picked = await PickSaveAsync("File hashes report", "file-hashes.json").ConfigureAwait(false);
+            if (picked is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => vm.FhReport = picked);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Browse file hashes report failed");
+            LogGuiMessage($"[GUI] Browse failed: {ex.Message}");
+        }
+    }
+
     private async void BrowseCliPath_ClickAsync(object? sender, RoutedEventArgs e)
     {
         try

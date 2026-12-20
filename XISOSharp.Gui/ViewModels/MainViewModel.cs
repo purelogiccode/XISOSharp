@@ -59,6 +59,7 @@ internal sealed partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RunDecompressCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunValidateCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunChecksumCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunFileHashesCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunBatchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunXboxListCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunXboxTreeCommand))]
@@ -114,6 +115,21 @@ internal sealed partial class MainViewModel : ObservableObject
     /// <summary>Gets or sets extraction workers for the Extract tab (1..64).</summary>
     [ObservableProperty]
     public partial int ExJobs { get; set; } = 1;
+
+    /// <summary>Gets or sets whether Extract/Unpack passes <c>--skip-existing</c> to resume.</summary>
+    [ObservableProperty]
+    public partial bool ExSkipExisting { get; set; }
+
+    /// <summary>Gets or sets whether Extract/Unpack passes <c>--continue-on-error</c>.</summary>
+    [ObservableProperty]
+    public partial bool ExContinueOnError { get; set; }
+
+    /// <summary>Gets or sets the extraction name policy (<c>Reject</c>/<c>Sanitize</c>/<c>Skip</c>).</summary>
+    [ObservableProperty]
+    public partial string ExNamePolicy { get; set; } = "Reject";
+
+    /// <summary>Gets the extraction name policies offered in the UI.</summary>
+    internal IReadOnlyList<string> ExtractNamePolicies { get; } = ["Reject", "Sanitize", "Skip"];
 
     // Xbox 360 tab
     /// <summary>Gets or sets the GOD/SVOD, STFS, XISO or compressed image path.</summary>
@@ -196,6 +212,36 @@ internal sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial bool CrDisableXbePatch { get; set; }
 
+    /// <summary>Gets or sets whether to pass <c>--strict-names</c> on create.</summary>
+    [ObservableProperty]
+    public partial bool CrStrictNames { get; set; }
+
+    /// <summary>Gets or sets whether to pass <c>--deterministic</c> on create (<c>--file-time 0</c>).</summary>
+    [ObservableProperty]
+    public partial bool CrDeterministic { get; set; }
+
+    /// <summary>Gets or sets the create symlink mode (<c>Follow</c>/<c>Skip</c>/<c>Reject</c>).</summary>
+    [ObservableProperty]
+    public partial string CrSymlinkMode { get; set; } = "Follow";
+
+    /// <summary>Gets or sets the optional <c>--layout</c> sector-layout file path.</summary>
+    [ObservableProperty]
+    public partial string CrLayout { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional <c>--file-time</c> value.</summary>
+    [ObservableProperty]
+    public partial string CrFileTime { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the create name policy (<c>Warn</c>/<c>Sanitize</c>/<c>Auto-rename</c>).</summary>
+    [ObservableProperty]
+    public partial string CrNamePolicy { get; set; } = "Warn";
+
+    /// <summary>Gets the create name policies offered in the UI.</summary>
+    internal IReadOnlyList<string> CreateNamePolicies { get; } = ["Warn", "Sanitize", "Auto-rename"];
+
+    /// <summary>Gets the symlink policy choices offered in the UI.</summary>
+    internal IReadOnlyList<string> SymlinkModes { get; } = ["Follow", "Skip", "Reject"];
+
     // Rewrite tab (+ wipe/trim helpers)
     /// <summary>Gets or sets the newline-separated image list for rewrite.</summary>
     [ObservableProperty]
@@ -233,6 +279,10 @@ internal sealed partial class MainViewModel : ObservableObject
     /// <summary>Gets or sets the optional <c>--validate-report</c> path for rewrite.</summary>
     [ObservableProperty]
     public partial string RwReport { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether to pass <c>--deterministic</c> for rewrite.</summary>
+    [ObservableProperty]
+    public partial bool RwDeterministic { get; set; }
 
     /// <summary>Gets or sets the wipe/trim source image path.</summary>
     [ObservableProperty]
@@ -289,6 +339,14 @@ internal sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial int CpJobs { get; set; } = 1;
 
+    /// <summary>Gets or sets whether to pass <c>--deterministic</c> when compressing a directory.</summary>
+    [ObservableProperty]
+    public partial bool CpDeterministic { get; set; }
+
+    /// <summary>Gets or sets the optional <c>--file-time</c> value for directory compression.</summary>
+    [ObservableProperty]
+    public partial string CpFileTime { get; set; } = string.Empty;
+
     // ZAR tab
     /// <summary>
     /// Gets or sets the ZAR source: an ISO/XISO/Redump image to pack into a
@@ -341,6 +399,7 @@ internal sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RunValidateCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunChecksumCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunFileHashesCommand))]
     public partial string VaSource { get; set; } = string.Empty;
 
     /// <summary>Gets or sets the validate output ISO path.</summary>
@@ -352,6 +411,10 @@ internal sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial bool VaChecksums { get; set; }
 
+    /// <summary>Gets or sets whether validate passes <c>--validate-strict</c>.</summary>
+    [ObservableProperty]
+    public partial bool VaStrict { get; set; }
+
     /// <summary>Gets or sets the optional validate <c>--validate-report</c> path.</summary>
     [ObservableProperty]
     public partial string VaReport { get; set; } = string.Empty;
@@ -359,11 +422,52 @@ internal sealed partial class MainViewModel : ObservableObject
     /// <summary>Gets or sets the newline-separated image list for checksum (falls back to validate source).</summary>
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(RunChecksumCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunFileHashesCommand))]
     public partial string CsImages { get; set; } = string.Empty;
 
     /// <summary>Gets or sets whether checksum passes <c>--silent</c>.</summary>
     [ObservableProperty]
     public partial bool CsSilent { get; set; }
+
+    /// <summary>Gets or sets checksum hashing workers (1..64).</summary>
+    [ObservableProperty]
+    public partial int CsJobs { get; set; } = 1;
+
+    /// <summary>Gets or sets the optional checksum <c>--report-json</c> path.</summary>
+    [ObservableProperty]
+    public partial string CsReport { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the newline-separated image list for file-hashes (falls back to validate source).</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunFileHashesCommand))]
+    public partial string FhImages { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the sidecar digest algorithm (<c>sha1</c>/<c>sha256</c>/<c>md5</c>).</summary>
+    [ObservableProperty]
+    public partial string FhAlgorithm { get; set; } = "sha1";
+
+    /// <summary>Gets or sets the optional sidecar output path (<c>-o</c>).</summary>
+    [ObservableProperty]
+    public partial string FhOutput { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether file-hashes passes <c>--skip-existing</c>.</summary>
+    [ObservableProperty]
+    public partial bool FhSkipExisting { get; set; }
+
+    /// <summary>Gets or sets whether file-hashes passes <c>--continue-on-error</c>.</summary>
+    [ObservableProperty]
+    public partial bool FhContinueOnError { get; set; }
+
+    /// <summary>Gets or sets file-hashes hashing workers (1..64).</summary>
+    [ObservableProperty]
+    public partial int FhJobs { get; set; } = 1;
+
+    /// <summary>Gets or sets the optional file-hashes <c>--report-json</c> path.</summary>
+    [ObservableProperty]
+    public partial string FhReport { get; set; } = string.Empty;
+
+    /// <summary>Gets the file-hashes digest algorithms offered in the UI.</summary>
+    internal IReadOnlyList<string> HashAlgorithms { get; } = ["sha1", "sha256", "md5"];
 
     // Batch tab
     /// <summary>Gets or sets the batch scan directory.</summary>
@@ -545,6 +649,9 @@ internal sealed partial class MainViewModel : ObservableObject
     private bool CanRunChecksum() =>
         !IsRunning && (!string.IsNullOrWhiteSpace(CsImages) || !string.IsNullOrWhiteSpace(VaSource));
 
+    private bool CanRunFileHashes() =>
+        !IsRunning && (!string.IsNullOrWhiteSpace(FhImages) || !string.IsNullOrWhiteSpace(VaSource));
+
     private bool CanRunBatch() => !IsRunning && !string.IsNullOrWhiteSpace(BaDir);
 
     private bool CanRunXbox() => !IsRunning && !string.IsNullOrWhiteSpace(XbSource);
@@ -558,7 +665,7 @@ internal sealed partial class MainViewModel : ObservableObject
     private Task RunExtractAsync() =>
         GuardedAsync(() => RunSingleImageAsync("extract", ExImage,
             CliCommands.Extract(RequireOne(ExImage, "image"), NullIfEmpty(ExDest), OverwriteExisting,
-                ExJobs)));
+                ExJobs, ExSkipExisting, ExContinueOnError, ExtractNamePolicyArgument(ExNamePolicy))));
 
     [RelayCommand(CanExecute = nameof(CanRunList))]
     private Task RunListAsync() =>
@@ -578,7 +685,8 @@ internal sealed partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanRunUnpack))]
     private Task RunUnpackAsync() =>
         GuardedAsync(() => RunSingleImageAsync("unpack", ExImage,
-            CliCommands.Unpack(RequireValue(ExImage, "image"), NullIfEmpty(ExDest), ExJobs)));
+            CliCommands.Unpack(RequireValue(ExImage, "image"), NullIfEmpty(ExDest), ExJobs,
+                ExSkipExisting, ExContinueOnError, ExtractNamePolicyArgument(ExNamePolicy))));
 
     [RelayCommand(CanExecute = nameof(CanRunCopyOut))]
     private Task RunCopyOutAsync() =>
@@ -592,8 +700,18 @@ internal sealed partial class MainViewModel : ObservableObject
         {
             string source = RequireValue(CrSource, "source directory");
             List<string> excludes = SplitLines(CrExcludes);
+            string? fileTime = NullIfEmpty(CrFileTime);
+            ValidateDeterministicAndFileTime(CrDeterministic, fileTime, "create");
+            string? namePolicy = CreateNamePolicyArgument(CrNamePolicy);
+            if (CrStrictNames && namePolicy is not null)
+            {
+                throw new InvalidOperationException(
+                    "Strict names cannot be combined with the sanitize or auto-rename name policy.");
+            }
+
             return RunJobAsync("create", CliCommands.Create(source, NullIfEmpty(CrName), excludes,
-                CrSkipSystemUpdate, CrDisableXbePatch, OverwriteExisting));
+                CrSkipSystemUpdate, CrDisableXbePatch, OverwriteExisting, CrStrictNames, CrDeterministic,
+                SymlinkModeArgument(CrSymlinkMode), NullIfEmpty(CrLayout), fileTime, namePolicy));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunRewrite))]
@@ -604,7 +722,7 @@ internal sealed partial class MainViewModel : ObservableObject
             ThrowIfRewriteCollision(NullIfEmpty(RwOutput), images);
             return RunJobAsync("rewrite", CliCommands.Rewrite(images, NullIfEmpty(RwOutput), NullIfEmpty(RwWorkDir),
                 RwDeleteOld, RwDisableXbePatch, RwValidate, RwChecksums, RwStrict, NullIfEmpty(RwReport),
-                OverwriteExisting));
+                OverwriteExisting, RwDeterministic));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunWipe))]
@@ -645,11 +763,13 @@ internal sealed partial class MainViewModel : ObservableObject
         {
             string source = RequireValue(CpSource, "source directory or image");
             bool cci = string.Equals(CpFormat, "CCI", StringComparison.OrdinalIgnoreCase);
+            string? fileTime = NullIfEmpty(CpFileTime);
+            ValidateDeterministicAndFileTime(CpDeterministic, fileTime, "compress");
             ThrowIfCompressCollision(source, NullIfEmpty(CpOutput), NullIfEmpty(CpSplit), cci);
             return RunJobAsync("compress", CliCommands.Compress(source, NullIfEmpty(CpOutput),
                 Math.Clamp(CpLevel, 0, cci ? 12 : 9),
                 string.Equals(CpVersion, "1", StringComparison.Ordinal) ? 1 : 2,
-                NullIfEmpty(CpSplit), OverwriteExisting, cci ? "cci" : "cso", CpJobs));
+                NullIfEmpty(CpSplit), OverwriteExisting, cci ? "cci" : "cso", CpJobs, CpDeterministic, fileTime));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunZar))]
@@ -702,7 +822,8 @@ internal sealed partial class MainViewModel : ObservableObject
         {
             string source = RequireValue(VaSource, "source ISO");
             string output = RequireValue(VaOutput, "output ISO");
-            return RunJobAsync("validate", CliCommands.Validate(source, output, VaChecksums, NullIfEmpty(VaReport)));
+            return RunJobAsync("validate", CliCommands.Validate(source, output, VaChecksums, NullIfEmpty(VaReport),
+                VaStrict));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunChecksum))]
@@ -710,7 +831,16 @@ internal sealed partial class MainViewModel : ObservableObject
         GuardedAsync(() =>
         {
             List<string> images = RequireLines(string.IsNullOrWhiteSpace(CsImages) ? VaSource : CsImages, "image");
-            return RunJobAsync("checksum", CliCommands.Checksum(images, CsSilent));
+            return RunJobAsync("checksum", CliCommands.Checksum(images, CsSilent, CsJobs, NullIfEmpty(CsReport)));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunFileHashes))]
+    private Task RunFileHashesAsync() =>
+        GuardedAsync(() =>
+        {
+            List<string> images = RequireLines(string.IsNullOrWhiteSpace(FhImages) ? VaSource : FhImages, "image");
+            return RunJobAsync("file-hashes", CliCommands.FileHashes(images, FhAlgorithm, NullIfEmpty(FhOutput),
+                FhSkipExisting, FhContinueOnError, FhJobs, NullIfEmpty(FhReport)));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunBatch))]
@@ -1373,6 +1503,51 @@ internal sealed partial class MainViewModel : ObservableObject
         string escaped = arg.Replace("\\", @"\\", StringComparison.Ordinal)
             .Replace("\"", "\\\"", StringComparison.Ordinal);
         return $"\"{escaped}\"";
+    }
+
+    /// <summary>Maps an Extract-tab name policy label to the CLI argument, or null for the default reject policy.</summary>
+    internal static string? ExtractNamePolicyArgument(string? policy) =>
+        policy?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "reject" => null,
+            "sanitize" => "sanitize",
+            "skip" => "skip",
+            _ => throw new InvalidOperationException($"Unknown extraction name policy '{policy}'."),
+        };
+
+    /// <summary>Maps a Create-tab name policy label to the CLI argument, or null for the default warn policy.</summary>
+    internal static string? CreateNamePolicyArgument(string? policy) =>
+        policy?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "warn" => null,
+            "sanitize" => "sanitize",
+            "auto-rename" => "auto-rename",
+            _ => throw new InvalidOperationException($"Unknown create name policy '{policy}'."),
+        };
+
+    /// <summary>Maps a symlink mode label to the CLI argument, or null for the default follow policy.</summary>
+    internal static string? SymlinkModeArgument(string? mode) =>
+        mode?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "follow" => null,
+            "skip" => "skip",
+            "reject" => "reject",
+            _ => throw new InvalidOperationException($"Unknown symlink mode '{mode}'."),
+        };
+
+    /// <summary>
+    /// Rejects a deterministic request combined with a non-zero explicit
+    /// FILETIME; <c>0</c> is the same timestamp and stays valid.
+    /// </summary>
+    internal static void ValidateDeterministicAndFileTime(bool deterministic, string? fileTime, string operation)
+    {
+        string? value = string.IsNullOrWhiteSpace(fileTime) ? null : fileTime.Trim();
+        if (deterministic && value is not null && !string.Equals(value, "0", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"{operation}: deterministic output conflicts with a non-zero file time; " +
+                "clear the file-time field or uncheck deterministic.");
+        }
     }
 
     private static List<string> RequireOne(string value, string what) => [RequireValue(value, what)];

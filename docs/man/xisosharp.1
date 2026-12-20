@@ -27,7 +27,7 @@ xisosharp \- create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc im
 \fBcompress\fR|\fBcso\fR|\fBcci\fR \fIsource\fR [\fIoutput\fR] [\fIoptions\fR]
 .br
 .B XISOSharp
-\fBdecompress\fR|\fBuncso\fR|\fBdecso\fR|\fBuncci\fR \fIcontainer\fR [\fIoutput.iso\fR]
+\fBdecompress\fR|\fBuncso\fR|\fBdecso\fR|\fBuncci\fR [\fB\-\-file-time\fR \fIvalue\fR|\fB\-\-deterministic\fR] \fIcontainer\fR [\fIoutput.iso\fR]
 .br
 .B XISOSharp
 \fBchecksum\fR [\fB\-\-batch\fR \fIdir\fR [\fB\-\-batch-recursive\fR]] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-silent\fR] \fIimage\fR [\fIimages\fR ...] [\fB\-\-json\fR]
@@ -85,7 +85,7 @@ xisosharp \- create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc im
 \fBjoin\fR [\fB\-\-output\fR \fIfile\fR] \fIfirst.1.iso\fR [...]
 .br
 .B XISOSharp
-\fBconvert\fR \fIsource\fR \fIoutput\fR [\fB\-y\fR|\fB\-n\fR]
+\fBconvert\fR [\fB\-\-file-time\fR \fIvalue\fR|\fB\-\-deterministic\fR] \fIsource\fR \fIoutput\fR [\fB\-y\fR|\fB\-n\fR]
 .SH DESCRIPTION
 .B XISOSharp
 is a pure managed .NET tool for Xbox disc images. It is a port of
@@ -167,10 +167,14 @@ Build an image from ordered \fBwax\fR remap rules; reads a
 Generate an xdvdfs TOML spec from map rules.
 .TP
 .B compress\fR|\fBcso\fR|\fBcci\fR \fIsource\fR [\fIoutput\fR]
-Compress to CISO or CCI. Use \fB\-\-format\fR to choose the container.
+Compress to CISO or CCI. Use \fB\-\-format\fR to choose the container. Image
+inputs preserve the source volume FILETIME; \fB\-\-file-time\fR and
+\fB\-\-deterministic\fR apply when packing a directory source.
 .TP
 .B decompress\fR|\fBuncso\fR|\fBdecso\fR|\fBuncci\fR \fIcontainer\fR [\fIoutput.iso\fR]
-Decompress CISO, CCI or a GOD container to a plain ISO.
+Decompress CISO, CCI or a GOD container to a plain ISO. The source volume
+FILETIME is preserved unless \fB\-\-file-time\fR or \fB\-\-deterministic\fR
+overrides the output (also applied per output with \fB\-\-batch\fR).
 .TP
 .B checksum [\fB\-\-silent\fR] \fIimage\fR ...
 Compute the SHA3-256 tree checksum (xdvdfs compatible). ISO, split ISO,
@@ -254,7 +258,11 @@ Reassemble split parts and validate the result.
 .B convert \fIsource\fR \fIoutput\fR
 Convert between ISO and ZAR, decompress a GOD container to ISO/CISO/CCI, or
 convert an XBLA/XBLIG STFS package to an optimized ISO (extract and repack;
-the package is not modified).
+the package is not modified). Image conversions preserve the source volume
+FILETIME where the format carries it (ZAR synthesizes deterministic \fI0\fR);
+\fB\-\-file-time\fR/\fB\-\-deterministic\fR apply when writing a plain
+\fI.iso\fR output (including \fB\-\-batch \-\-format iso\fR) and are rejected
+for ZAR/CCI/CISO outputs.
 .SH OPTIONS
 .SS General
 .TP
@@ -412,12 +420,12 @@ Rewrite mode: keep the source dirent attribute bits instead of the
 extract-xiso parity defaults.
 .TP
 .B \-\-file-time \fIvalue\fR
-Fixed FILETIME for create, pack, build-image and directory compress
-(ISO-8601, raw, hex, \fInow\fR or \fI0\fR).
+Fixed FILETIME for create, pack, build-image, directory compress, decompress
+and plain-\fI.iso\fR convert outputs (ISO-8601, raw, hex, \fInow\fR or \fI0\fR).
 .TP
 .B \-\-deterministic
-Alias for \fB\-\-file-time 0\fR; also accepted for rewrite and directory
-compress.
+Alias for \fB\-\-file-time 0\fR; also accepted for rewrite, directory
+compress, decompress and convert to \fI.iso\fR.
 .TP
 .B \-\-strict-names
 Fail before writing when a path component exceeds the Xbox 42-character limit

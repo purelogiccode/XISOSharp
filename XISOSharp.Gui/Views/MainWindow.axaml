@@ -193,6 +193,18 @@
                              HorizontalAlignment="Left" Width="120"
                              ToolTip.Tip="Copy independent files with 1..64 workers; output is byte-identical" />
             </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Name policy" VerticalAlignment="Center" ToolTip.Tip="How unsafe entry names are handled (--name-policy)" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding ExtractNamePolicies}" SelectedItem="{Binding ExNamePolicy}"
+                        HorizontalAlignment="Left" Width="150"
+                        ToolTip.Tip="Reject (default), sanitize unsafe characters, or skip unsafe entries" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,10,0,0">
+              <CheckBox Content="Skip existing (--skip-existing)" IsChecked="{Binding ExSkipExisting}"
+                        ToolTip.Tip="Resume an interrupted extract: skip files already on disk with matching sizes" />
+              <CheckBox Content="Continue on error (--continue-on-error)" IsChecked="{Binding ExContinueOnError}"
+                        ToolTip.Tip="Log per-file failures and continue with the remaining entries" />
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
               <Button Classes="accent" Content="Extract" Command="{Binding RunExtractCommand}" IsEnabled="{Binding CanRun}"
                       ToolTip.Tip="Extract every file from the image" />
@@ -201,7 +213,7 @@
               <Button Content="Tree" Command="{Binding RunTreeCommand}" IsEnabled="{Binding CanRun}"
                       ToolTip.Tip="Print the directory tree (extract-xiso -t)" />
               <Button Content="Unpack" Command="{Binding RunUnpackCommand}" IsEnabled="{Binding CanRun}"
-                      ToolTip.Tip="Extract with resume support: files already on disk are skipped" />
+                      ToolTip.Tip="Extract with resume/name-policy options; files already on disk are skipped when selected" />
             </StackPanel>
             <TextBlock Classes="section" Text="Inspect" ToolTip.Tip="Read one in-image path without extracting" />
             <Grid Classes="row" ColumnDefinitions="150,*,Auto">
@@ -246,11 +258,41 @@
                        ToolTip.Tip="Patterns of files to exclude from the image" />
             <TextBox Text="{Binding CrExcludes}" AcceptsReturn="True" Height="70" PlaceholderText="*.tmp&#x0a;screenshots/**"
                      ToolTip.Tip="One glob per line, e.g. *.tmp or screenshots/**" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Name policy" VerticalAlignment="Center" ToolTip.Tip="Create-time name handling (--name-policy)" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding CreateNamePolicies}" SelectedItem="{Binding CrNamePolicy}"
+                        HorizontalAlignment="Left" Width="150"
+                        ToolTip.Tip="Warn (default), sanitize unsupported names, or auto-rename collisions" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Symlink mode" VerticalAlignment="Center" ToolTip.Tip="Link handling policy (--symlink-mode)" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding SymlinkModes}" SelectedItem="{Binding CrSymlinkMode}"
+                        HorizontalAlignment="Left" Width="150"
+                        ToolTip.Tip="Follow (default), skip links, or reject links with a named error" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Layout file (--layout)" VerticalAlignment="Center" ToolTip.Tip="Optional sector-layout JSON or path=sector spec" />
+              <TextBox Grid.Column="1" Text="{Binding CrLayout}" PlaceholderText="(optional) layout.json"
+                       ToolTip.Tip="Pack matching entries at fixed sectors from a --sector-layout --json file or text spec" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseCrLayout_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the sector-layout file" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="File time (--file-time)" VerticalAlignment="Center" ToolTip.Tip="Fixed volume FILETIME (ISO-8601, decimal, 0x hex, now, or 0)" />
+              <TextBox Grid.Column="1" Text="{Binding CrFileTime}" PlaceholderText="(default: now; 0 = deterministic)"
+                       ToolTip.Tip="Fixed FILETIME for the volume descriptor; 0 is the deterministic timestamp" />
+            </Grid>
             <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,10,0,0">
               <CheckBox Content="Skip $SystemUpdate (-s)" IsChecked="{Binding CrSkipSystemUpdate}"
                         ToolTip.Tip="Omit the $SystemUpdate folder (-s)" />
               <CheckBox Content="Disable .xbe media patch (-m)" IsChecked="{Binding CrDisableXbePatch}"
                         ToolTip.Tip="Do not patch .xbe media flags (-m)" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,6,0,0">
+              <CheckBox Content="Strict names (--strict-names)" IsChecked="{Binding CrStrictNames}"
+                        ToolTip.Tip="Fail before writing on Xbox name-rule violations; conflicts with sanitize/auto-rename" />
+              <CheckBox Content="Deterministic (--deterministic)" IsChecked="{Binding CrDeterministic}"
+                        ToolTip.Tip="Alias for --file-time 0: repeated packs are byte-identical" />
             </StackPanel>
             <Button Classes="accent" Content="Create image" Command="{Binding RunCreateCommand}" IsEnabled="{Binding CanRun}" Margin="0,12,0,0" HorizontalAlignment="Left"
                     ToolTip.Tip="Create the XISO image" />
@@ -284,6 +326,8 @@
                         ToolTip.Tip="Delete the original after a successful rewrite (-D)" />
               <CheckBox Content="Disable .xbe patch (-m)" IsChecked="{Binding RwDisableXbePatch}"
                         ToolTip.Tip="Do not patch .xbe media flags (-m)" />
+              <CheckBox Content="Deterministic (--deterministic)" IsChecked="{Binding RwDeterministic}"
+                        ToolTip.Tip="Write FILETIME 0 so repacking is reproducible" />
             </StackPanel>
             <TextBlock Classes="section" Text="Post-rewrite validation" ToolTip.Tip="Optionally validate the rewritten image" />
             <StackPanel Orientation="Horizontal" Spacing="16">
@@ -399,6 +443,14 @@
               <TextBox Grid.Column="1" Text="{Binding CpSplit}" PlaceholderText="(default ~4 GiB; 0 = single file)"
                        ToolTip.Tip="Part size in bytes (default ~4 GiB; 0 = single .cso/.cci)" />
             </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="File time (--file-time)" VerticalAlignment="Center" ToolTip.Tip="Fixed volume FILETIME for directory sources" />
+              <TextBox Grid.Column="1" Text="{Binding CpFileTime}" PlaceholderText="(directory source only; 0 = deterministic)"
+                       ToolTip.Tip="Fixed FILETIME written when packing a directory source; ignored for image inputs" />
+            </Grid>
+            <CheckBox Content="Deterministic (--deterministic)" IsChecked="{Binding CpDeterministic}"
+                      Margin="0,6,0,0"
+                      ToolTip.Tip="Alias for --file-time 0 when compressing a directory source" />
             <TextBlock Classes="hint" Text="Level 0 = store, 9 = smallest fast encoder; CCI levels 10..12 select LZ4-HC. CISO version 2 writes LZ4 sectors, version 1 classic DEFLATE; CCI always uses LZ4. --jobs 1..64 is byte-identical."
                        ToolTip.Tip="Levels 10..12 are CCI-only LZ4-HC; CISO v2 uses LZ4, v1 DEFLATE" />
             <Button Classes="accent" Content="Compress" Command="{Binding RunCompressCommand}" IsEnabled="{Binding CanRun}" Margin="0,12,0,0" HorizontalAlignment="Left"
@@ -564,6 +616,8 @@
             <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,4,0,0">
               <CheckBox Content="Verify SHA-256 checksums (slower)" IsChecked="{Binding VaChecksums}"
                         ToolTip.Tip="Compare SHA-256 hashes of every file (slower)" />
+              <CheckBox Content="Strict (--validate-strict)" IsChecked="{Binding VaStrict}"
+                        ToolTip.Tip="Fail with exit code 2 on validation issues" />
             </StackPanel>
             <Grid Classes="row" ColumnDefinitions="150,*,Auto">
               <TextBlock Text="JSON report" VerticalAlignment="Center" ToolTip.Tip="Write a JSON validation report" />
@@ -581,11 +635,64 @@
                      ToolTip.Tip="One image path per line (empty = use the Validate tab source)" />
             <Button Content="Add images…" Click="AddCsImages_ClickAsync" HorizontalAlignment="Left" Margin="0,4,0,0"
                     ToolTip.Tip="Add images to hash" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Parallel jobs" VerticalAlignment="Center" ToolTip.Tip="Hashing workers (--jobs 1..64)" />
+              <NumericUpDown Grid.Column="1" Value="{Binding CsJobs}" Minimum="1" Maximum="64"
+                             HorizontalAlignment="Left" Width="120"
+                             ToolTip.Tip="Hash images in parallel; output stays ordered" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="JSON report" VerticalAlignment="Center" ToolTip.Tip="Write a JSON checksum report (--report-json)" />
+              <TextBox Grid.Column="1" Text="{Binding CsReport}" PlaceholderText="(optional) checksums.json"
+                       ToolTip.Tip="Report output path (optional; writes the versioned JSON report)" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseCsReport_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the checksum report path" />
+            </Grid>
             <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,10,0,0">
               <CheckBox Content="Silent (hashes only)" IsChecked="{Binding CsSilent}"
                         ToolTip.Tip="Only print hashes, no per-file detail" />
               <Button Content="Checksum" Command="{Binding RunChecksumCommand}" IsEnabled="{Binding CanRun}"
                       ToolTip.Tip="Compute SHA3-256 checksums" />
+            </StackPanel>
+
+            <TextBlock Classes="section" Text="Per-file hashes (file-hashes)" ToolTip.Tip="Generate a .hash sidecar with selectable digest algorithm" />
+            <TextBlock Text="Images (one per line; empty = validate-tab source)" Margin="0,0,0,2"
+                       ToolTip.Tip="Images to hash, one path per line" />
+            <TextBox Text="{Binding FhImages}" AcceptsReturn="True" Height="70"
+                     ToolTip.Tip="One image path per line (empty = use the Validate tab source)" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Algorithm" VerticalAlignment="Center" ToolTip.Tip="Sidecar digest algorithm (--algorithm)" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding HashAlgorithms}" SelectedItem="{Binding FhAlgorithm}"
+                        HorizontalAlignment="Left" Width="150"
+                        ToolTip.Tip="SHA-1 (default), SHA-256 or MD5" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Output (-o)" VerticalAlignment="Center" ToolTip.Tip="Sidecar output path (single image)" />
+              <TextBox Grid.Column="1" Text="{Binding FhOutput}" PlaceholderText="(default: &lt;image stem&gt;.hash)"
+                       ToolTip.Tip="Output sidecar path; leave empty for &lt;image stem&gt;.hash" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseFhOutput_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the sidecar output path" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Parallel jobs" VerticalAlignment="Center" ToolTip.Tip="Hashing workers (--jobs 1..64)" />
+              <NumericUpDown Grid.Column="1" Value="{Binding FhJobs}" Minimum="1" Maximum="64"
+                             HorizontalAlignment="Left" Width="120"
+                             ToolTip.Tip="Hash images in parallel; output stays ordered" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="JSON report" VerticalAlignment="Center" ToolTip.Tip="Write a JSON file-hashes report (--report-json)" />
+              <TextBox Grid.Column="1" Text="{Binding FhReport}" PlaceholderText="(optional) file-hashes.json"
+                       ToolTip.Tip="Report output path (optional)" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseFhReport_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the file-hashes report path" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,10,0,0">
+              <CheckBox Content="Skip existing (--skip-existing)" IsChecked="{Binding FhSkipExisting}"
+                        ToolTip.Tip="Skip images whose sidecar already exists" />
+              <CheckBox Content="Continue on error (--continue-on-error)" IsChecked="{Binding FhContinueOnError}"
+                        ToolTip.Tip="Keep hashing remaining images after a failure" />
+              <Button Content="File hashes" Command="{Binding RunFileHashesCommand}" IsEnabled="{Binding CanRun}"
+                      ToolTip.Tip="Generate per-file hash sidecars" />
             </StackPanel>
           </StackPanel>
         </ScrollViewer>

@@ -1038,8 +1038,10 @@ public static class XisoZarchive
     }
 
     /// <summary>
-    /// Converts a ZArchive to a plain ISO by extracting to a temporary
-    /// directory and packing it with <c>XisoWriter.PackFromDirectory</c>.
+    /// Converts a ZArchive to a plain ISO by streaming the synthesized
+    /// <see cref="BlockDevice.ZarBlockDevice"/> virtual XISO view. The archive
+    /// stores the file tree rather than a volume descriptor, so the resulting
+    /// virtual image is deterministic (FILETIME <c>0</c>).
     /// </summary>
     /// <param name="zarPath">Path to the <c>.zar</c> archive.</param>
     /// <param name="isoPath">Destination ISO path; defaults to the archive name with <c>.iso</c>.</param>

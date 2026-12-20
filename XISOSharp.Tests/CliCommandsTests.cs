@@ -254,6 +254,85 @@ public class CliCommandsTests
             CliCommands.Compress("game.iso", null, 9, 2, null, overwrite: false, jobs: 8));
     }
 
+    /// <summary>Verifies extraction resume, continue-on-error, and name-policy options are ordered before images.</summary>
+    [Fact]
+    public void ExtractAndUnpack_SafetyOptions_Exact()
+    {
+        Assert.Equal(
+            ["-d", "out", "--skip-existing", "--continue-on-error", "--name-policy", "sanitize",
+                "--jobs", "4", "-x", "-y", "a.iso"],
+            CliCommands.Extract(["a.iso"], "out", overwrite: true, jobs: 4, skipExisting: true,
+                continueOnError: true, namePolicy: "sanitize"));
+        Assert.Equal(
+            ["-x", "-n", "a.iso"],
+            CliCommands.Extract(["a.iso"], null, overwrite: false, skipExisting: false, continueOnError: false));
+        Assert.Equal(
+            ["--skip-existing", "--continue-on-error", "--name-policy", "skip", "--jobs", "3",
+                "--unpack", "a.iso", "out"],
+            CliCommands.Unpack("a.iso", "out", jobs: 3, skipExisting: true, continueOnError: true,
+                namePolicy: "skip"));
+    }
+
+    /// <summary>Verifies create exposes strict names, determinism, symlink, layout, file-time and name policy.</summary>
+    [Fact]
+    public void Create_PolicyAndDeterminismOptions_Exact()
+    {
+        Assert.Equal(
+            [
+                "-c", "src", "game.iso", "-X", "*.tmp", "-s", "-m", "--name-policy", "auto-rename",
+                "--strict-names", "--symlink-mode", "skip", "--layout", "layout.json", "--file-time",
+                "2024-01-02T03:04:05Z", "-y"
+            ],
+            CliCommands.Create("src", "game.iso", ["*.tmp"], skipSystemUpdate: true, disableXbePatch: true,
+                overwrite: true, strictNames: true, deterministic: false, symlinkMode: "skip",
+                layout: "layout.json", fileTime: "2024-01-02T03:04:05Z", namePolicy: "auto-rename"));
+        Assert.Equal(
+            ["-c", "src", "--deterministic", "-n"],
+            CliCommands.Create("src", null, [], skipSystemUpdate: false, disableXbePatch: false,
+                overwrite: false, deterministic: true, fileTime: "now"));
+    }
+
+    /// <summary>Verifies rewrite and compress expose deterministic output and compress accepts a file time.</summary>
+    [Fact]
+    public void RewriteAndCompress_DeterminismOptions_Exact()
+    {
+        Assert.Equal(
+            ["-r", "--deterministic", "-n", "a.iso"],
+            CliCommands.Rewrite(["a.iso"], null, null, deleteOld: false, disableXbePatch: false,
+                validate: false, validateChecksums: false, validateStrict: false, validateReport: null,
+                overwrite: false, deterministic: true));
+        Assert.Equal(
+            ["compress", "--ciso-level", "9", "--ciso-version", "2", "--ciso-split", "0",
+                "--file-time", "now", "src", "-n"],
+            CliCommands.Compress("src", null, 9, 2, "0", overwrite: false, fileTime: "now"));
+        Assert.Equal(
+            ["compress", "--format", "cci", "--cci-level", "9", "--cci-split", "0", "--jobs", "2",
+                "--deterministic", "src", "-n"],
+            CliCommands.Compress("src", null, 9, 2, "0", overwrite: false, "cci", jobs: 2,
+                deterministic: true, fileTime: "now"));
+    }
+
+    /// <summary>Verifies validate, checksum and file-hashes expose strict/report/algorithm options.</summary>
+    [Fact]
+    public void ValidateChecksumAndFileHashes_Options_Exact()
+    {
+        Assert.Equal(
+            ["validate", "--validate-checksums", "--validate-strict", "--validate-report", "r.json",
+                "a.iso", "b.iso"],
+            CliCommands.Validate("a.iso", "b.iso", checksums: true, report: "r.json", strict: true));
+        Assert.Equal(
+            ["checksum", "--jobs", "4", "--report-json", "c.json", "a.iso", "--silent"],
+            CliCommands.Checksum(["a.iso"], silent: true, jobs: 4, reportJson: "c.json"));
+        Assert.Equal(
+            [
+                "file-hashes", "--algorithm", "sha256", "-o", "hashes.txt", "--skip-existing",
+                "--continue-on-error", "--jobs", "4", "--report-json", "r.json", "a.iso", "b.iso"
+            ],
+            CliCommands.FileHashes(["a.iso", "b.iso"], algorithm: "sha256", output: "hashes.txt",
+                skipExisting: true, continueOnError: true, jobs: 4, reportJson: "r.json"));
+        Assert.Equal(["file-hashes", "a.iso"], CliCommands.FileHashes(["a.iso"]));
+    }
+
     /// <summary>Verifies the Xbox 360 tab builders put flags before positionals.</summary>
     [Fact]
     public void Xbox360_Builders_Exact()

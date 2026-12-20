@@ -86,6 +86,56 @@ public class MainViewModelTests
         Assert.Equal("(no title metadata)", MainViewModel.FormatTitleInfo(" "));
     }
 
+    /// <summary>Verifies Extract/Create policy labels map to CLI values with defaults omitted.</summary>
+    [Fact]
+    public void PolicyAndSymlinkMappings_MapDefaultsToNull()
+    {
+        Assert.Null(MainViewModel.ExtractNamePolicyArgument("Reject"));
+        Assert.Equal("sanitize", MainViewModel.ExtractNamePolicyArgument("Sanitize"));
+        Assert.Equal("skip", MainViewModel.ExtractNamePolicyArgument("Skip"));
+        Assert.Null(MainViewModel.CreateNamePolicyArgument("Warn"));
+        Assert.Equal("auto-rename", MainViewModel.CreateNamePolicyArgument("Auto-rename"));
+        Assert.Equal("sanitize", MainViewModel.CreateNamePolicyArgument("sanitize"));
+        Assert.Null(MainViewModel.SymlinkModeArgument("Follow"));
+        Assert.Equal("skip", MainViewModel.SymlinkModeArgument("Skip"));
+        Assert.Equal("reject", MainViewModel.SymlinkModeArgument("Reject"));
+        Assert.Throws<InvalidOperationException>(() => MainViewModel.ExtractNamePolicyArgument("bogus"));
+    }
+
+    /// <summary>Verifies deterministic conflicts with a non-zero file time but accepts zero/blank.</summary>
+    [Fact]
+    public void DeterministicAndFileTime_Validation()
+    {
+        MainViewModel.ValidateDeterministicAndFileTime(deterministic: true, fileTime: "0", "create");
+        MainViewModel.ValidateDeterministicAndFileTime(deterministic: true, fileTime: " ", "create");
+        MainViewModel.ValidateDeterministicAndFileTime(deterministic: false, fileTime: "now", "create");
+        Assert.Throws<InvalidOperationException>(() =>
+            MainViewModel.ValidateDeterministicAndFileTime(deterministic: true, fileTime: "now", "create"));
+    }
+
+    /// <summary>Verifies the GUI exposes the requested extraction, create, validate and hash defaults.</summary>
+    [Fact]
+    public void GuiOptions_HaveSafeDefaults()
+    {
+        MainViewModel vm = new();
+
+        Assert.Equal("Reject", vm.ExNamePolicy);
+        Assert.Equal("Follow", vm.CrSymlinkMode);
+        Assert.Equal("Warn", vm.CrNamePolicy);
+        Assert.Equal("sha1", vm.FhAlgorithm);
+        Assert.Equal(["Reject", "Sanitize", "Skip"], vm.ExtractNamePolicies);
+        Assert.Equal(["Warn", "Sanitize", "Auto-rename"], vm.CreateNamePolicies);
+        Assert.Equal(["Follow", "Skip", "Reject"], vm.SymlinkModes);
+        Assert.Equal(["sha1", "sha256", "md5"], vm.HashAlgorithms);
+        Assert.False(vm.ExSkipExisting);
+        Assert.False(vm.ExContinueOnError);
+        Assert.False(vm.CrStrictNames);
+        Assert.False(vm.CrDeterministic);
+        Assert.False(vm.RwDeterministic);
+        Assert.False(vm.CpDeterministic);
+        Assert.False(vm.VaStrict);
+    }
+
     /// <summary>Verifies only CISO/CCI sources enable the decompress action.</summary>
     [Fact]
     public void XbCanDecompress_FollowsSourceExtension()

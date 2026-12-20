@@ -131,7 +131,10 @@ archive tree. The name table follows the XDVDFS btree discovery order (not pack
 order), so output is byte-identical to xboxkit's (`--zar` battle-verified
 SHA-256 match). `CreateZar` also accepts seekable XISO/ISO `Stream` sources,
 destination streams and `ISourceFilesystem` trees (`MemoryFilesystem` or custom
-virtual stores).
+virtual stores). ZArchive stores the file tree, not the volume descriptor, so
+the synthesized virtual ISO uses the deterministic FILETIME `0`; pass
+`--file-time <value>`/`--deterministic` to `convert` when writing a plain ISO
+from a `.zar` if another timestamp is needed.
 
 Read side: `XisoZarchive.ListZar` (path or `Stream`, optional `removeUpdate`),
 `ExtractZar` (path or `Stream` source; host directory or `IFilesystem` target;

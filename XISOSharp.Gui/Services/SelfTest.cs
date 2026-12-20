@@ -34,6 +34,20 @@ internal static class SelfTest
                 ["--jobs", "4", "-x", "-n", "a.iso"]);
             Check("unpack-jobs", CliCommands.Unpack("a.iso", "out", jobs: 3),
                 ["--jobs", "3", "--unpack", "a.iso", "out"]);
+            Check("extract-policy",
+                CliCommands.Extract(["a.iso"], "out", overwrite: false, jobs: 4, skipExisting: true,
+                    continueOnError: true, namePolicy: "sanitize"),
+                [
+                    "-d", "out", "--skip-existing", "--continue-on-error", "--name-policy", "sanitize",
+                    "--jobs", "4", "-x", "-n", "a.iso"
+                ]);
+            Check("unpack-policy",
+                CliCommands.Unpack("a.iso", "out", jobs: 3, skipExisting: true, continueOnError: true,
+                    namePolicy: "skip"),
+                [
+                    "--skip-existing", "--continue-on-error", "--name-policy", "skip", "--jobs", "3",
+                    "--unpack", "a.iso", "out"
+                ]);
             Check("list", CliCommands.List(["a.iso"]), ["-l", "a.iso"]);
             Check("tree", CliCommands.Tree(["a.iso"]), ["-t", "a.iso"]);
             Check("info", CliCommands.Info("a.iso", "/default.xbe"), ["-i", "a.iso", "/default.xbe"]);
@@ -44,6 +58,19 @@ internal static class SelfTest
                 CliCommands.Create("src", "game", ["*.tmp"], skipSystemUpdate: true, disableXbePatch: false,
                     overwrite: true),
                 ["-c", "src", "game", "-X", "*.tmp", "-s", "-y"]);
+            Check("create-policy",
+                CliCommands.Create("src", "game", ["*.tmp"], skipSystemUpdate: true, disableXbePatch: false,
+                    overwrite: true, strictNames: true, deterministic: false, symlinkMode: "reject",
+                    layout: "layout.json", fileTime: "2024-01-02T03:04:05Z", namePolicy: "sanitize"),
+                [
+                    "-c", "src", "game", "-X", "*.tmp", "-s", "--name-policy", "sanitize", "--strict-names",
+                    "--symlink-mode", "reject", "--layout", "layout.json", "--file-time",
+                    "2024-01-02T03:04:05Z", "-y"
+                ]);
+            Check("create-deterministic",
+                CliCommands.Create("src", null, [], skipSystemUpdate: false, disableXbePatch: false,
+                    overwrite: false, deterministic: true),
+                ["-c", "src", "--deterministic", "-n"]);
             Check("rewrite", CliCommands.Rewrite(["a.iso"], "b.iso", null, deleteOld: true, disableXbePatch: false,
                     validate: true, validateChecksums: false, validateStrict: true, validateReport: "r.json",
                     overwrite: false),
@@ -52,6 +79,10 @@ internal static class SelfTest
                     "-n",
                     "a.iso"
                 ]);
+            Check("rewrite-deterministic", CliCommands.Rewrite(["a.iso"], null, null, deleteOld: false,
+                    disableXbePatch: false, validate: false, validateChecksums: false, validateStrict: false,
+                    validateReport: null, overwrite: false, deterministic: true),
+                ["-r", "--deterministic", "-n", "a.iso"]);
             Check("wipe", CliCommands.Wipe("a.iso", null, overwrite: true), ["--wipe", "-y", "a.iso"]);
             Check("trim", CliCommands.Trim("a.iso", "t.iso", overwrite: false),
                 ["--trim", "-n", "-o", "t.iso", "a.iso"]);
@@ -69,6 +100,12 @@ internal static class SelfTest
                     "compress", "--format", "cci", "--cci-level", "12", "--cci-split", "0", "--jobs", "8",
                     "a.iso", "-n"
                 ]);
+            Check("compress-deterministic",
+                CliCommands.Compress("src", null, 9, 2, "0", overwrite: false, deterministic: true),
+                [
+                    "compress", "--ciso-level", "9", "--ciso-version", "2", "--ciso-split", "0",
+                    "--deterministic", "src", "-n"
+                ]);
             Check("title-info", CliCommands.TitleInfo("game", json: true), ["title-info", "game", "--json"]);
             Check("audit", CliCommands.Audit("game"), ["-V", "game"]);
             Check("xbe-image", CliCommands.XbeImage("a.iso", "/default.xbe", "logo", "out.png"),
@@ -82,7 +119,23 @@ internal static class SelfTest
                 ["decompress", "a.cso", "a.iso", "-y"]);
             Check("validate", CliCommands.Validate("a.iso", "b.iso", checksums: true, report: "r.json"),
                 ["validate", "--validate-checksums", "--validate-report", "r.json", "a.iso", "b.iso"]);
+            Check("validate-strict",
+                CliCommands.Validate("a.iso", "b.iso", checksums: true, report: "r.json", strict: true),
+                [
+                    "validate", "--validate-checksums", "--validate-strict", "--validate-report", "r.json",
+                    "a.iso", "b.iso"
+                ]);
             Check("checksum", CliCommands.Checksum(["a.iso"], silent: false), ["checksum", "a.iso"]);
+            Check("checksum-options",
+                CliCommands.Checksum(["a.iso"], silent: true, jobs: 4, reportJson: "c.json"),
+                ["checksum", "--jobs", "4", "--report-json", "c.json", "a.iso", "--silent"]);
+            Check("file-hashes",
+                CliCommands.FileHashes(["a.iso", "b.iso"], algorithm: "sha256", output: "hashes.txt",
+                    skipExisting: true, continueOnError: true, jobs: 4, reportJson: "r.json"),
+                [
+                    "file-hashes", "--algorithm", "sha256", "-o", "hashes.txt", "--skip-existing",
+                    "--continue-on-error", "--jobs", "4", "--report-json", "r.json", "a.iso", "b.iso"
+                ]);
             Check("batch", CliCommands.Batch("dir", recursive: true, "-r", "out", overwrite: false),
                 ["--batch", "dir", "--batch-recursive", "-d", "out", "-r", "-n"]);
 

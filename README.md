@@ -194,8 +194,14 @@ dotnet publish XISOSharp.Cli -c Release -r linux-x64 --self-contained
 green accent) that drives the `XISOSharp` CLI as a child
 process via the shared core `ProcessRunner` + `ToolLocator` (override → sibling →
 `PATH` + `-v` probe; extract/create/rewrite/rebuild/compress (CISO or CCI)/zar/decompress/validate/batch plus
-list/tree/info/unpack/copy-out/checksum, live log, cancel, overwrite `-y`/`-n`
-switch, and `--jobs 1..64` for extraction/CISO/CCI). An **Xbox 360** tab opens
+list/tree/info/unpack/copy-out/checksum/file-hashes, live log, cancel, overwrite `-y`/`-n`
+switch, and `--jobs 1..64` for extraction/CISO/CCI/checksum/file-hashes). The
+Extract tab exposes `--skip-existing` resume, `--continue-on-error`,
+`--name-policy` and `--jobs`; Create exposes `--name-policy`, `--strict-names`,
+`--symlink-mode`, `--layout`, `--file-time`/`--deterministic`; Rewrite and
+Compress expose `--deterministic` (and Compress `--file-time` for directory
+sources); the Validate tab covers `--validate-strict`/reports plus `checksum`
+jobs/reports and `file-hashes --algorithm` sidecars. An **Xbox 360** tab opens
 GOD/SVOD headers or `.data` folders, XBLA/XBLIG STFS packages and images; it
 lists/trees/extracts/unpacks/audits, shows the parsed `title-info --json`
 metadata, and previews XBE logo/title/save assets. The **ZAR** tab packs an ISO/XISO/Redump image into a `.zar`

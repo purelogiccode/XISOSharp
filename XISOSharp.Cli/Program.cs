@@ -3048,13 +3048,7 @@ internal static class Program
             if (RejectIgnoredOutputFlags("--copy-in"))
                 return 1;
 
-            if (optind + 2 >= args.Length)
-            {
-                PrintUsage();
-                return 1;
-            }
-
-            if (optind + 3 < args.Length)
+            if (optind + 2 >= args.Length || optind + 3 < args.Length)
             {
                 Logger.LogErr("Error: --copy-in takes exactly <iso> <host-file> <internal-path>\n");
                 return 1;
@@ -3150,13 +3144,7 @@ internal static class Program
                 return 1;
 
             int expectedPositionals = removeMode || mkdirMode ? 2 : 3;
-            if (optind + expectedPositionals > args.Length)
-            {
-                PrintUsage();
-                return 1;
-            }
-
-            if (optind + expectedPositionals < args.Length)
+            if (optind + expectedPositionals != args.Length)
             {
                 Logger.LogErr($"Error: {modeName} takes exactly {expectedPositionals} arguments\n");
                 return 1;
@@ -5582,10 +5570,15 @@ internal static class Program
                 return 1;
             }
 
+            if (createFileTime.HasValue)
+            {
+                Logger.LogErr("Error: --file-time/--deterministic only applies when compress packs a directory source\n");
+                return 1;
+            }
+
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunCompressBatch(batch, cci, level, cisoSplitBytes, cciSplitBytes, version, validation,
-                createFileTime);
+            return RunCompressBatch(batch, cci, level, cisoSplitBytes, cciSplitBytes, version, validation);
         }
 
         if (positionals.Count < 1 || positionals.Count > 2)
@@ -5606,10 +5599,22 @@ internal static class Program
         string source = positionals[0];
         string? outPath = positionals.Count == 2 ? positionals[1] : output;
         long? effectiveSplit = cci ? cciSplitBytes : cisoSplitBytes;
-        if (createFileTime.HasValue && !Directory.Exists(source))
+        if (createFileTime.HasValue)
         {
-            Logger.LogErr("Error: --file-time/--deterministic only applies when compress packs a directory source\n");
-            return 1;
+            bool packsDirectory = Directory.Exists(source);
+            if (packsDirectory &&
+                XisoImageSource.TryDetect(source, out XisoImageSourceInfo? detectedSource) &&
+                detectedSource?.Format == XisoImageFormat.God)
+            {
+                // A GOD .data folder is a container, not a directory to pack.
+                packsDirectory = false;
+            }
+
+            if (!packsDirectory)
+            {
+                Logger.LogErr("Error: --file-time/--deterministic only applies when compress packs a directory source\n");
+                return 1;
+            }
         }
 
         if (StfsPackage.IsStfsPackage(source))
@@ -5793,8 +5798,7 @@ internal static class Program
         long? cisoSplitBytes,
         long? cciSplitBytes,
         byte version,
-        CliValidationFlags validation,
-        ulong? fileTime)
+        CliValidationFlags validation)
     {
         string format = cci ? "cci" : "cso";
         bool split = cci ? cciSplitBytes.HasValue : cisoSplitBytes.HasValue;
@@ -5839,10 +5843,8 @@ internal static class Program
                 }
 
                 return cci
-                    ? XisoCci.CompressToCci(source, output, level, cciSplitBytes ?? 0, overwrite: true,
-                        jobs: 1, fileTime: fileTime)
-                    : CisoWriter.CompressToCso(source, output, level, cisoSplitBytes, version, jobs: 1,
-                        fileTime: fileTime);
+                    ? XisoCci.CompressToCci(source, output, level, cciSplitBytes ?? 0, overwrite: true, jobs: 1)
+                    : CisoWriter.CompressToCso(source, output, level, cisoSplitBytes, version, jobs: 1);
             },
             (source, output) =>
             {
@@ -5939,6 +5941,8 @@ internal static class Program
         string? output = null;
         bool assumeYes = false;
         bool assumeNo = false;
+        ulong? createFileTime = null;
+        bool deterministic = false;
         CliValidationFlags validation = new();
         BatchOptions batch = new();
         List<string> positionals = new();
@@ -5964,6 +5968,25 @@ internal static class Program
                 }
 
                 output = args[++i];
+            }
+            else if (string.Equals(a, "--file-time", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length &&
+                    FileTimeHelper.TryParseFileTime(args[i + 1], out ulong raw, out _))
+                {
+                    createFileTime = raw;
+                    i++;
+                }
+                else
+                {
+                    Logger.LogErr(
+                        "Error: --file-time requires a value (ISO-8601, decimal raw, 0x hex, 'now', or '0' for deterministic images)\n");
+                    return 1;
+                }
+            }
+            else if (string.Equals(a, "--deterministic", StringComparison.OrdinalIgnoreCase))
+            {
+                deterministic = true;
             }
             else if (CliValidation.TryConsume(args, ref i, validation, out string? validationError))
             {
@@ -6021,6 +6044,15 @@ internal static class Program
             return 1;
         }
 
+        if (deterministic && createFileTime.HasValue && createFileTime.Value != 0)
+        {
+            Logger.LogErr("Error: --deterministic conflicts with an explicit non-zero --file-time\n");
+            return 1;
+        }
+
+        if (deterministic)
+            createFileTime = 0;
+
         string? batchError = BatchConversion.Validate(batch);
         if (batchError != null)
         {
@@ -6044,7 +6076,7 @@ internal static class Program
 
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunDecompressBatch(batch, validation);
+            return RunDecompressBatch(batch, validation, createFileTime);
         }
 
         if (positionals.Count < 1 || positionals.Count > 2)
@@ -6112,6 +6144,8 @@ internal static class Program
                 : isCci
                     ? XisoCci.DecompressToIso(source, outIso, overwrite: true)
                     : CisoReader.DecompressToIso(source, outIso);
+            if (rc == 0 && createFileTime is { } decompressedFileTime)
+                XisoReader.SetFileTime(probeIso, decompressedFileTime);
             int finalRc = rc;
             if (rc == 0 && validation.Requested)
             {
@@ -6242,7 +6276,8 @@ internal static class Program
     /// Phase 5: <c>decompress --batch</c>. Converts every CISO/CCI (single or
     /// split first part) in the batch directory back to a plain ISO.
     /// </summary>
-    private static int RunDecompressBatch(BatchOptions batch, CliValidationFlags validation)
+    private static int RunDecompressBatch(BatchOptions batch, CliValidationFlags validation,
+        ulong? fileTime = null)
     {
         List<string> sources;
         try
@@ -6277,9 +6312,12 @@ internal static class Program
                     isCci = info.Format is XisoImageFormat.Cci or XisoImageFormat.SplitCci;
                 }
 
-                return isCci
+                int rc = isCci
                     ? XisoCci.DecompressToIso(source, output, overwrite: true)
                     : CisoReader.DecompressToIso(source, output);
+                if (rc == 0 && fileTime is { } decompressedFileTime)
+                    XisoReader.SetFileTime(output, decompressedFileTime);
+                return rc;
             },
             CliOutputGuard.CheckImageOutput,
             validation.Requested
@@ -10109,6 +10147,8 @@ internal static class Program
         bool removeUpdate = false;
         string? format = null;
         int zarLevel = 6;
+        ulong? createFileTime = null;
+        bool deterministic = false;
         CliValidationFlags validation = new();
         BatchOptions batch = new();
         List<string> positionals = new();
@@ -10146,6 +10186,25 @@ internal static class Program
                     Logger.LogErr("Error: convert --format requires iso or zar\n");
                     return 1;
                 }
+            }
+            else if (string.Equals(a, "--file-time", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length &&
+                    FileTimeHelper.TryParseFileTime(args[i + 1], out ulong raw, out _))
+                {
+                    createFileTime = raw;
+                    i++;
+                }
+                else
+                {
+                    Logger.LogErr(
+                        "Error: --file-time requires a value (ISO-8601, decimal raw, 0x hex, 'now', or '0' for deterministic images)\n");
+                    return 1;
+                }
+            }
+            else if (string.Equals(a, "--deterministic", StringComparison.OrdinalIgnoreCase))
+            {
+                deterministic = true;
             }
             else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
@@ -10215,6 +10274,15 @@ internal static class Program
             return 1;
         }
 
+        if (deterministic && createFileTime.HasValue && createFileTime.Value != 0)
+        {
+            Logger.LogErr("Error: --deterministic conflicts with an explicit non-zero --file-time\n");
+            return 1;
+        }
+
+        if (deterministic)
+            createFileTime = 0;
+
         string? batchError = BatchConversion.Validate(batch);
         if (batchError != null)
         {
@@ -10236,9 +10304,18 @@ internal static class Program
                 return 1;
             }
 
+            string batchFormat = format ?? "zar";
+            if (createFileTime.HasValue &&
+                !string.Equals(batchFormat, "iso", StringComparison.OrdinalIgnoreCase))
+            {
+                Logger.LogErr(
+                    "Error: --file-time/--deterministic on convert only applies when writing a plain .iso output\n");
+                return 1;
+            }
+
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunConvertBatch(batch, format ?? "zar", zarLevel, validation, removeUpdate);
+            return RunConvertBatch(batch, batchFormat, zarLevel, validation, removeUpdate, createFileTime);
         }
 
         if (format != null)
@@ -10257,11 +10334,19 @@ internal static class Program
         string source = positionals[0];
         string output = positionals[1];
         bool sourceStfs = StfsPackage.IsStfsPackage(source);
+        bool outputIso = Path.GetExtension(output).Equals(".iso", StringComparison.OrdinalIgnoreCase);
 
-        if (sourceStfs && !Path.GetExtension(output).Equals(".iso", StringComparison.OrdinalIgnoreCase))
+        if (sourceStfs && !outputIso)
         {
             Logger.LogErr(
                 "Error: an STFS package can be converted to .iso; extract it for other targets (XISOSharp -x)\n");
+            return 1;
+        }
+
+        if (createFileTime.HasValue && !outputIso)
+        {
+            Logger.LogErr(
+                "Error: --file-time/--deterministic on convert only applies when writing a plain .iso output\n");
             return 1;
         }
 
@@ -10286,9 +10371,15 @@ internal static class Program
         {
             if (sourceStfs)
             {
-                int rewrite = XisoReader.Rewrite(source,
-                    Path.GetDirectoryName(Path.GetFullPath(output)), out string? outIso,
-                    outputName: Path.GetFileName(output));
+                string outputDirectory = Path.GetDirectoryName(Path.GetFullPath(output))!;
+                string? outIso;
+                int rewrite = createFileTime is { } stfsFileTime
+                    ? XisoReader.Rewrite(source, outputDirectory, out outIso,
+                        cancellationToken: default, outputName: Path.GetFileName(output),
+                        skipSectors: null, prependSectors: null, progress: null,
+                        preserveAttributes: false, fileTime: stfsFileTime)
+                    : XisoReader.Rewrite(source, outputDirectory, out outIso,
+                        outputName: Path.GetFileName(output));
                 string actualOutput = outIso ?? output;
                 if (rewrite != 0 || !File.Exists(actualOutput)) return 1;
                 return Finish(rewrite, source, actualOutput);
@@ -10311,7 +10402,10 @@ internal static class Program
                 string outputExtension = Path.GetExtension(output);
                 if (outputExtension.Equals(".iso", StringComparison.OrdinalIgnoreCase))
                 {
-                    return Finish(DecompressGodToIso(source, output), source, output);
+                    int rc = DecompressGodToIso(source, output);
+                    if (rc == 0 && createFileTime is { } godFileTime)
+                        XisoReader.SetFileTime(output, godFileTime);
+                    return Finish(rc, source, output);
                 }
 
                 if (outputExtension.Equals(".cci", StringComparison.OrdinalIgnoreCase))
@@ -10339,8 +10433,10 @@ internal static class Program
             bool outputZar = IsZarPath(output);
             if (sourceZar && !outputZar)
             {
-                return Finish(XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate),
-                    source, output);
+                int rc = XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate);
+                if (rc == 0 && createFileTime is { } zarFileTime)
+                    XisoReader.SetFileTime(output, zarFileTime);
+                return Finish(rc, source, output);
             }
 
             if (!sourceZar && outputZar)
@@ -10386,7 +10482,7 @@ internal static class Program
     /// ZArchive back to a plain ISO.
     /// </summary>
     private static int RunConvertBatch(BatchOptions batch, string format, int zarLevel,
-        CliValidationFlags validation, bool removeUpdate = false)
+        CliValidationFlags validation, bool removeUpdate = false, ulong? fileTime = null)
     {
         bool toZar = string.Equals(format, "zar", StringComparison.OrdinalIgnoreCase);
 
@@ -10431,7 +10527,10 @@ internal static class Program
                         compressor: CreateZarCompressor(zarLevel)) ? 0 : 1;
                 }
 
-                return XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate);
+                int rc = XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate);
+                if (rc == 0 && fileTime is { } convertedFileTime)
+                    XisoReader.SetFileTime(output, convertedFileTime);
+                return rc;
             },
             CliOutputGuard.CheckImageOutput,
             validation.Requested
@@ -12312,10 +12411,13 @@ internal static class Program
                                                                             CCI output is split at 0xffbf6000 into .1.cci/.2.cci …
                                                                             parts; --cci-split 0 writes a single .cci.
                                                                             Aliases: cso (CISO), cci (CCI).
-                                                      decompress [--validate*] <cso|cci|god> [output.iso] [--batch <dir>]    Decompress CISO/CSO, CCI or a GOD/SVOD
-                                                                            container to ISO (DEFLATE v1, LZ4 v2 and CCI LZ4;
-                                                                            single files and split parts). GOD output is named
-                                                                            after the header title when available.
+                                                      decompress [--validate*] [--file-time <v>|--deterministic] <cso|cci|god> [output.iso] [--batch <dir>]
+                                                                            Decompress CISO/CSO, CCI or a GOD/SVOD container to
+                                                                            ISO (DEFLATE v1, LZ4 v2 and CCI LZ4; single files and
+                                                                            split parts). GOD output is named after the header title
+                                                                            when available. Existing volume FILETIME is preserved
+                                                                            unless --file-time/--deterministic overrides it
+                                                                            (0 = deterministic).
                                                                             Aliases: uncso, decso, uncci.
                                                        checksum [--batch <dir> [--batch-recursive]] [--jobs <n>]
                                                                      <image> [images...] [--silent] [--json] [--progress-json] [--report-json <file>]
@@ -12344,11 +12446,17 @@ internal static class Program
                                                        split <image> [images...] [--size <bytes|half>] [--output <base>] [--batch <dir>]  Split ISO into sector-aligned
                                                                              .1.iso/.2.iso… parts (default 0xFF000000 = 4 GiB − 16 MiB FATX cap; 'half' splits in two).
                                                        join <first.1.iso> [...] [--output <file>]  Reassemble split parts (output validated as XISO).
-                                                       convert [--validate*] [--remove-update] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso>  Convert ZArchive to ISO,
-                                                                             ISO to ZArchive, a GOD container to ISO/CCI/CISO, or an
-                                                                             STFS package to ISO. Existing outputs follow -y/-n.
+                                                       convert [--validate*] [--remove-update] [--file-time <v>|--deterministic] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso>
+                                                                             Convert ZArchive to ISO, ISO to ZArchive, a GOD container
+                                                                             to ISO/CCI/CISO, or an STFS package to ISO. Existing
+                                                                             outputs follow -y/-n. Image conversions preserve the
+                                                                             source volume FILETIME (STFS -> ISO defaults to now;
+                                                                             ZAR -> ISO defaults to 0); --file-time/--deterministic
+                                                                             applies when writing a plain .iso output (0 =
+                                                                             deterministic) and is rejected for ZAR/CCI/CISO outputs.
                                                                              --batch <dir> --format iso|zar converts a whole
-                                                                             directory (default format: zar).
+                                                                             directory (default format: zar; --file-time/--deterministic
+                                                                             applies to --format iso only).
                                                        Batch/multi-image reporting and naming:
                                                        --skip-existing      Extract/unpack/copy-out: skip files already on
                                                                             disk with matching sizes. Batch verbs: skip sources
@@ -12438,9 +12546,11 @@ internal static class Program
                                                                           'now', '0'). '0' writes the xdvdfs
                                                                           deterministic timestamp so identical input
                                                                           produces byte-identical output. Valid in
-                                                                          create (-c), --pack, and build-image modes.
+                                                                          create (-c), --pack, build-image, directory
+                                                                          compress, decompress and convert to .iso.
                                                      --deterministic      Alias for --file-time 0, also accepted with
-                                                                           -r/rewrite so repacking is reproducible.
+                                                                           -r/rewrite, directory compress, decompress and
+                                                                           convert to .iso so repacking is reproducible.
                                                      --strict-names       Fail before writing when a path component is
                                                                            over the Xbox 42-character limit or outside
                                                                            Latin-1; the default warns and packs. Use

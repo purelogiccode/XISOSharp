@@ -24,14 +24,19 @@ internal static class CliCommands
     internal static string[] Version() => ["-v"];
 
     /// <summary>
-    /// Builds the extract argv (<c>-d</c> destination, <c>-x</c> images, overwrite flag).
+    /// Builds the extract argv (<c>-d</c> destination, extraction safety/policy
+    /// options, <c>-x</c> images, overwrite flag).
     /// </summary>
     /// <param name="images">Image paths to extract.</param>
     /// <param name="destDir">Optional destination directory (<c>-d</c>).</param>
     /// <param name="overwrite">Whether to pass <c>-y</c> instead of <c>-n</c>.</param>
     /// <param name="jobs">Extraction workers (1..64); values above 1 pass <c>--jobs</c>.</param>
+    /// <param name="skipExisting">Whether to pass <c>--skip-existing</c> to resume an interrupted extract.</param>
+    /// <param name="continueOnError">Whether to pass <c>--continue-on-error</c>.</param>
+    /// <param name="namePolicy">Optional extraction name policy (<c>reject</c>/<c>sanitize</c>/<c>skip</c>).</param>
     /// <returns>The extract argument list.</returns>
-    internal static string[] Extract(IReadOnlyList<string> images, string? destDir, bool overwrite, int jobs = 1)
+    internal static string[] Extract(IReadOnlyList<string> images, string? destDir, bool overwrite, int jobs = 1,
+        bool skipExisting = false, bool continueOnError = false, string? namePolicy = null)
     {
         List<string> args = new();
         if (!string.IsNullOrWhiteSpace(destDir))
@@ -40,12 +45,7 @@ internal static class CliCommands
             args.Add(destDir);
         }
 
-        if (jobs > 1)
-        {
-            args.Add("--jobs");
-            args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-
+        AddExtractOptions(args, jobs, skipExisting, continueOnError, namePolicy);
         args.Add("-x");
         args.Add(OverwriteFlag(overwrite));
         args.AddRange(images);
@@ -84,21 +84,21 @@ internal static class CliCommands
     }
 
     /// <summary>
-    /// Builds the unpack argv (<c>--unpack</c> image plus optional destination).
+    /// Builds the unpack argv (<c>--unpack</c> image plus optional destination,
+    /// extraction safety/policy options).
     /// </summary>
     /// <param name="image">Image path.</param>
     /// <param name="destDir">Optional destination directory.</param>
     /// <param name="jobs">Extraction workers (1..64); values above 1 pass <c>--jobs</c>.</param>
+    /// <param name="skipExisting">Whether to pass <c>--skip-existing</c>.</param>
+    /// <param name="continueOnError">Whether to pass <c>--continue-on-error</c>.</param>
+    /// <param name="namePolicy">Optional name policy (<c>reject</c>/<c>sanitize</c>/<c>skip</c>).</param>
     /// <returns>The unpack argument list.</returns>
-    internal static string[] Unpack(string image, string? destDir, int jobs = 1)
+    internal static string[] Unpack(string image, string? destDir, int jobs = 1, bool skipExisting = false,
+        bool continueOnError = false, string? namePolicy = null)
     {
         List<string> args = new();
-        if (jobs > 1)
-        {
-            args.Add("--jobs");
-            args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        }
-
+        AddExtractOptions(args, jobs, skipExisting, continueOnError, namePolicy);
         args.Add("--unpack");
         args.Add(image);
         if (!string.IsNullOrWhiteSpace(destDir))
@@ -107,6 +107,35 @@ internal static class CliCommands
         }
 
         return [.. args];
+    }
+
+    /// <summary>
+    /// Appends shared extract/unpack safety options before the mode flag.
+    /// </summary>
+    private static void AddExtractOptions(List<string> args, int jobs, bool skipExisting, bool continueOnError,
+        string? namePolicy)
+    {
+        if (skipExisting)
+        {
+            args.Add("--skip-existing");
+        }
+
+        if (continueOnError)
+        {
+            args.Add("--continue-on-error");
+        }
+
+        if (!string.IsNullOrWhiteSpace(namePolicy))
+        {
+            args.Add("--name-policy");
+            args.Add(namePolicy.Trim());
+        }
+
+        if (jobs > 1)
+        {
+            args.Add("--jobs");
+            args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
     }
 
     /// <summary>
@@ -120,7 +149,8 @@ internal static class CliCommands
         ["--copy-out", image, imagePath, dest];
 
     /// <summary>
-    /// Builds the create argv (<c>-c</c> source, optional name, <c>-X</c> excludes, <c>-s</c>/<c>-m</c>).
+    /// Builds the create argv (<c>-c</c> source, optional name, <c>-X</c> excludes,
+    /// <c>-s</c>/<c>-m</c>, naming/symlink/determinism/layout options).
     /// </summary>
     /// <param name="sourceDir">Source directory to pack.</param>
     /// <param name="name">Optional output name.</param>
@@ -128,6 +158,12 @@ internal static class CliCommands
     /// <param name="skipSystemUpdate">Whether to pass <c>-s</c>.</param>
     /// <param name="disableXbePatch">Whether to pass <c>-m</c>.</param>
     /// <param name="overwrite">Whether to pass <c>-y</c> instead of <c>-n</c>.</param>
+    /// <param name="strictNames">Whether to pass <c>--strict-names</c>.</param>
+    /// <param name="deterministic">Whether to pass <c>--deterministic</c>.</param>
+    /// <param name="symlinkMode">Optional link policy (<c>follow</c>/<c>skip</c>/<c>reject</c>).</param>
+    /// <param name="layout">Optional <c>--layout</c> sector-layout file path.</param>
+    /// <param name="fileTime">Optional fixed volume FILETIME (<c>--file-time</c>).</param>
+    /// <param name="namePolicy">Optional create name policy (<c>warn</c>/<c>sanitize</c>/<c>auto-rename</c>).</param>
     /// <returns>The create argument list.</returns>
     internal static string[] Create(
         string sourceDir,
@@ -135,7 +171,13 @@ internal static class CliCommands
         IReadOnlyList<string> excludes,
         bool skipSystemUpdate,
         bool disableXbePatch,
-        bool overwrite)
+        bool overwrite,
+        bool strictNames = false,
+        bool deterministic = false,
+        string? symlinkMode = null,
+        string? layout = null,
+        string? fileTime = null,
+        string? namePolicy = null)
     {
         List<string> args = new() { "-c", sourceDir };
         if (!string.IsNullOrWhiteSpace(name))
@@ -162,6 +204,39 @@ internal static class CliCommands
             args.Add("-m");
         }
 
+        if (!string.IsNullOrWhiteSpace(namePolicy))
+        {
+            args.Add("--name-policy");
+            args.Add(namePolicy.Trim());
+        }
+
+        if (strictNames)
+        {
+            args.Add("--strict-names");
+        }
+
+        if (!string.IsNullOrWhiteSpace(symlinkMode))
+        {
+            args.Add("--symlink-mode");
+            args.Add(symlinkMode.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(layout))
+        {
+            args.Add("--layout");
+            args.Add(layout.Trim());
+        }
+
+        if (deterministic)
+        {
+            args.Add("--deterministic");
+        }
+        else if (!string.IsNullOrWhiteSpace(fileTime))
+        {
+            args.Add("--file-time");
+            args.Add(fileTime.Trim());
+        }
+
         args.Add(OverwriteFlag(overwrite));
         return [.. args];
     }
@@ -179,6 +254,7 @@ internal static class CliCommands
     /// <param name="validateStrict">Whether to pass <c>--validate-strict</c>.</param>
     /// <param name="validateReport">Optional <c>--validate-report</c> path.</param>
     /// <param name="overwrite">Whether to pass <c>-y</c> instead of <c>-n</c>.</param>
+    /// <param name="deterministic">Whether to pass <c>--deterministic</c> for reproducible output.</param>
     /// <returns>The rewrite argument list.</returns>
     internal static string[] Rewrite(
         IReadOnlyList<string> images,
@@ -190,7 +266,8 @@ internal static class CliCommands
         bool validateChecksums,
         bool validateStrict,
         string? validateReport,
-        bool overwrite)
+        bool overwrite,
+        bool deterministic = false)
     {
         List<string> args = new() { "-r" };
         if (!string.IsNullOrWhiteSpace(workDir))
@@ -213,6 +290,11 @@ internal static class CliCommands
         if (disableXbePatch)
         {
             args.Add("-m");
+        }
+
+        if (deterministic)
+        {
+            args.Add("--deterministic");
         }
 
         if (validateChecksums)
@@ -328,6 +410,8 @@ internal static class CliCommands
     /// <param name="overwrite">Whether to pass <c>-y</c> instead of <c>-n</c>.</param>
     /// <param name="format">Output format: <c>cso</c> (default) or <c>cci</c>.</param>
     /// <param name="jobs">Sector-compression workers (1..64); values above 1 pass <c>--jobs</c>.</param>
+    /// <param name="deterministic">Whether to pass <c>--deterministic</c> (directory sources).</param>
+    /// <param name="fileTime">Optional fixed volume FILETIME for directory sources (<c>--file-time</c>).</param>
     /// <returns>The compress argument list.</returns>
     internal static string[] Compress(
         string source,
@@ -337,7 +421,9 @@ internal static class CliCommands
         string? splitBytes,
         bool overwrite,
         string format = "cso",
-        int jobs = 1)
+        int jobs = 1,
+        bool deterministic = false,
+        string? fileTime = null)
     {
         bool cci = string.Equals(format, "cci", StringComparison.OrdinalIgnoreCase);
         List<string> args = new() { "compress" };
@@ -371,6 +457,16 @@ internal static class CliCommands
         {
             args.Add("--jobs");
             args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (deterministic)
+        {
+            args.Add("--deterministic");
+        }
+        else if (!string.IsNullOrWhiteSpace(fileTime))
+        {
+            args.Add("--file-time");
+            args.Add(fileTime.Trim());
         }
 
         args.Add(source);
@@ -447,13 +543,20 @@ internal static class CliCommands
     /// <param name="output">Output ISO path.</param>
     /// <param name="checksums">Whether to pass <c>--validate-checksums</c>.</param>
     /// <param name="report">Optional <c>--validate-report</c> path.</param>
+    /// <param name="strict">Whether to pass <c>--validate-strict</c>.</param>
     /// <returns>The validate argument list.</returns>
-    internal static string[] Validate(string source, string output, bool checksums, string? report)
+    internal static string[] Validate(string source, string output, bool checksums, string? report,
+        bool strict = false)
     {
         List<string> args = new() { "validate" };
         if (checksums)
         {
             args.Add("--validate-checksums");
+        }
+
+        if (strict)
+        {
+            args.Add("--validate-strict");
         }
 
         if (!string.IsNullOrWhiteSpace(report))
@@ -468,20 +571,103 @@ internal static class CliCommands
     }
 
     /// <summary>
-    /// Builds the checksum argv (<c>checksum</c> images plus optional <c>--silent</c>).
+    /// Builds the checksum argv (<c>checksum</c> images plus optional jobs,
+    /// report and <c>--silent</c>).
     /// </summary>
     /// <param name="images">Image paths to checksum.</param>
     /// <param name="silent">Whether to pass <c>--silent</c>.</param>
+    /// <param name="jobs">Hashing workers (1..64); values above 1 pass <c>--jobs</c>.</param>
+    /// <param name="reportJson">Optional <c>--report-json</c> path.</param>
     /// <returns>The checksum argument list.</returns>
-    internal static string[] Checksum(IReadOnlyList<string> images, bool silent)
+    internal static string[] Checksum(IReadOnlyList<string> images, bool silent, int jobs = 1,
+        string? reportJson = null)
     {
         List<string> args = new() { "checksum" };
+        if (jobs > 1)
+        {
+            args.Add("--jobs");
+            args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (!string.IsNullOrWhiteSpace(reportJson))
+        {
+            args.Add("--report-json");
+            args.Add(reportJson.Trim());
+        }
+
         args.AddRange(images);
         if (silent)
         {
             args.Add("--silent");
         }
 
+        return [.. args];
+    }
+
+    /// <summary>
+    /// Builds the <c>file-hashes</c> argv (per-file hash sidecar generation with
+    /// optional algorithm, output, resume options, jobs and JSON report).
+    /// </summary>
+    /// <param name="images">Image paths to hash.</param>
+    /// <param name="algorithm">Digest algorithm: <c>sha1</c> (default), <c>sha256</c> or <c>md5</c>.</param>
+    /// <param name="output">Optional sidecar output path (<c>-o</c>).</param>
+    /// <param name="skipExisting">Whether to pass <c>--skip-existing</c>.</param>
+    /// <param name="continueOnError">Whether to pass <c>--continue-on-error</c>.</param>
+    /// <param name="jobs">Hashing workers (1..64); values above 1 pass <c>--jobs</c>.</param>
+    /// <param name="reportJson">Optional <c>--report-json</c> path.</param>
+    /// <param name="json">Whether to pass <c>--json</c>.</param>
+    /// <returns>The file-hashes argument list.</returns>
+    internal static string[] FileHashes(
+        IReadOnlyList<string> images,
+        string? algorithm = null,
+        string? output = null,
+        bool skipExisting = false,
+        bool continueOnError = false,
+        int jobs = 1,
+        string? reportJson = null,
+        bool json = false)
+    {
+        List<string> args = new() { "file-hashes" };
+        if (!string.IsNullOrWhiteSpace(algorithm))
+        {
+            args.Add("--algorithm");
+            args.Add(algorithm.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            args.Add("-o");
+            args.Add(output.Trim());
+        }
+
+        if (skipExisting)
+        {
+            args.Add("--skip-existing");
+        }
+
+        if (continueOnError)
+        {
+            args.Add("--continue-on-error");
+        }
+
+        if (jobs > 1)
+        {
+            args.Add("--jobs");
+            args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (!string.IsNullOrWhiteSpace(reportJson))
+        {
+            args.Add("--report-json");
+            args.Add(reportJson.Trim());
+        }
+
+        if (json)
+        {
+            args.Add("--json");
+        }
+
+        args.AddRange(images);
         return [.. args];
     }
 

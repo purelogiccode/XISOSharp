@@ -336,6 +336,110 @@ public sealed class BacklogBatch5Tests : IDisposable
         Assert.Contains("Removed", capture.Output, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Cli_CopyIn_DryRunNoBackupAndGrow()
+    {
+        string iso = CreateIso();
+        byte[] before = File.ReadAllBytes(iso);
+        string host = Path.Combine(CreateTempDir("xiso_cli_dry_host"), "new.txt");
+        File.WriteAllText(host, "dry-run");
+
+        using (Capture capture = new())
+        {
+            Assert.Equal(0, Program.Main(["--dry-run", "--no-backup", "--copy-in", iso, host, "/new.txt"]));
+            Assert.Contains("Dry run", capture.Output, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(iso));
+        Assert.False(File.Exists(iso + ".old"));
+        Assert.Null(XisoReader.GetEntryInfo(iso, "/new.txt"));
+
+        Assert.Equal(0, Program.Main(["--no-backup", "--copy-in", iso, host, "/new.txt"]));
+        Assert.Equal("dry-run", ReadFile(iso, "/new.txt"));
+        Assert.False(File.Exists(iso + ".old"));
+
+        string big = Path.Combine(CreateTempDir("xiso_cli_grow_host"), "big.bin");
+        byte[] payload = new byte[2 * 1024 * 1024];
+        new Random(99).NextBytes(payload);
+        File.WriteAllBytes(big, payload);
+        long lengthBefore = new FileInfo(iso).Length;
+
+        using (Capture capture = new())
+        {
+            Assert.Equal(0, Program.Main(["--grow", "--no-backup", "--copy-in", iso, big, "/big.bin"]));
+            Assert.Contains("Copied", capture.Output, StringComparison.Ordinal);
+        }
+
+        Assert.True(new FileInfo(iso).Length > lengthBefore);
+        EntryInfo added = XisoReader.GetEntryInfo(iso, "/big.bin")!;
+        Assert.Equal((uint)payload.Length, added.FileSize);
+        Assert.True(XisoReader.AuditXiso(iso).IsValid);
+    }
+
+    [RequiresSymlinkFact(SymlinkKind.FileLink)]
+    public void Cli_CopyIn_SymlinkModeSkipAndReject()
+    {
+        string work = CreateTempDir("xiso_cli_symlink");
+        string iso = CreateIso();
+        string host = Path.Combine(work, "host");
+        Directory.CreateDirectory(host);
+        File.WriteAllText(Path.Combine(host, "real.txt"), "real");
+        string link = Path.Combine(host, "alias.txt");
+        File.CreateSymbolicLink(link, Path.Combine(host, "real.txt"));
+
+        Assert.Equal(0, Program.Main(["--symlink-mode", "skip", "--no-backup", "--copy-in", iso, host, "/"]));
+        Assert.Equal("real", ReadFile(iso, "/real.txt"));
+        Assert.Null(XisoReader.GetEntryInfo(iso, "/alias.txt"));
+
+        byte[] before = File.ReadAllBytes(iso);
+        using (Capture capture = new())
+        {
+            Assert.Equal(1, Program.Main(
+                ["--symlink-mode", "reject", "--no-backup", "--copy-in", iso, host, "/"]));
+            Assert.Contains("alias.txt", capture.Output, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(iso));
+    }
+
+    [Fact]
+    public void Cli_Mutations_DryRunChangesNothing_AndMalformedCommandsNameTheShape()
+    {
+        string iso = CreateIso();
+        byte[] before = File.ReadAllBytes(iso);
+
+        using (Capture capture = new())
+        {
+            Assert.Equal(0, Program.Main(["--mkdir", "--dry-run", "--no-backup", iso, "/dry"]));
+            Assert.Equal(0, Program.Main(["--move", "--dry-run", "--no-backup", iso, "/a.txt", "/x.txt"]));
+            Assert.Equal(0, Program.Main(
+                ["--set-attrs", "--dry-run", "--no-backup", iso, "/a.txt", "ro"]));
+            Assert.Equal(0, Program.Main(["--remove", "--dry-run", "--no-backup", iso, "/a.txt"]));
+            Assert.Contains("Dry run", capture.Output, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(before, File.ReadAllBytes(iso));
+        Assert.False(File.Exists(iso + ".old"));
+
+        using (Capture capture = new())
+        {
+            Assert.Equal(1, Program.Main(["--copy-in", iso]));
+            Assert.Contains("--copy-in takes exactly", capture.Output, StringComparison.Ordinal);
+        }
+
+        using (Capture capture = new())
+        {
+            Assert.Equal(1, Program.Main(["--remove", iso]));
+            Assert.Contains("--remove takes exactly 2 arguments", capture.Output, StringComparison.Ordinal);
+        }
+
+        using (Capture capture = new())
+        {
+            Assert.Equal(1, Program.Main(["--set-attrs", iso, "/a.txt", "bogus"]));
+            Assert.Contains("invalid attribute list", capture.Output, StringComparison.Ordinal);
+        }
+    }
+
     private sealed class Capture : IDisposable
     {
         private readonly TextWriter _origOut = Logger.Out;

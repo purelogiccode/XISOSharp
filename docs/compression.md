@@ -179,9 +179,10 @@ device.Read(0, sector);
 XISOSharp compress <sourceDir|image> [output] [--format cso|cci]
     [--ciso-level 0..9] [--ciso-version 1|2|auto] [--ciso-split bytes]
     [--cci-level 0..12] [--cci-split bytes] [--batch <dir>] [--jobs <n>]
+    [--file-time <value>|--deterministic]
 XISOSharp cso <sourceDir|image> [output.cso]              # CISO alias
 XISOSharp cci <sourceDir|image> [output.cci]              # CCI alias
-XISOSharp decompress <cso|cci> [output.iso] [--batch <dir>]
+XISOSharp decompress [--file-time <value>|--deterministic] <cso|cci> [output.iso] [--batch <dir>]
 XISOSharp uncso|decso <cso|.1.cso> [output.iso]           # CISO aliases
 XISOSharp uncci <cci|.1.cci> [output.iso]                 # CCI alias
 ```
@@ -195,6 +196,7 @@ XISOSharp uncci <cci|.1.cci> [output.iso]                 # CCI alias
 | `--cci-level 0..12` | CCI level: `0` stores every sector raw; `1..9` map to the fast LZ4 block encoder's acceleration (`10 - level`, level 9 = smallest fast output); `10..12` select the managed LZ4-HC encoder (12 = highest effort). |
 | `--cci-split <bytes>` | CCI split point. Default `0xffbf6000` (~4 GiB) into `.1.cci`/`.2.cci` …; `0` = single `.cci`. |
 | `--jobs <n>` | CISO/CCI sector compression workers, `1..64` (default `1`). Output is byte-identical to the sequential writer and progress stays in sector order. With `--batch`, `<n>` runs `<n>` conversions in parallel instead. |
+| `--file-time <value>` / `--deterministic` | Fixed volume FILETIME (`0` = deterministic) when packing a directory source; rejected for image and `--batch` compression. Image compression preserves the logical ISO bytes (and therefore the source volume FILETIME). `decompress` preserves the source timestamp unless `--file-time`/`--deterministic` overrides the output ISO. |
 
 Examples:
 

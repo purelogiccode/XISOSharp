@@ -123,7 +123,9 @@ XISOSharp image-spec from -O <out> -m "host:image" ... [specPath]
 XISOSharp compress|cso|cci <sourceDir|image> [output] [--format cso|cci]
     [--ciso-level 0..9] [--ciso-version 1|2|auto] [--ciso-split bytes]
     [--cci-level 0..12] [--cci-split bytes] [--batch <dir>] [--jobs <n>]
-XISOSharp decompress|uncso|decso|uncci <cso|cci|god> [output.iso] [--batch <dir>]
+    [--file-time <value>|--deterministic]
+XISOSharp decompress|uncso|decso|uncci [--file-time <value>|--deterministic] <cso|cci|god>
+    [output.iso] [--batch <dir>]
 XISOSharp checksum [--batch <dir> [--batch-recursive]] [--jobs <n>] [--silent] <image> [images...]
 XISOSharp hash [--batch <dir> [--batch-recursive]] [--jobs <n>] [--continue-on-error] <image> [images...] [--json]
 XISOSharp verify-hashes <image> <hash-file> [--ignore-extra] [--json]
@@ -141,7 +143,7 @@ XISOSharp apply-skeleton <skeleton.xiso> <source-dir> -o <out.iso> [--hash <file
 XISOSharp xex-image <image> <path>|game.xex --type thumbnail -o <out.png>
 XISOSharp split [--size <bytes|half>] [--output <base>] <image> [images...] [--batch <dir>]
 XISOSharp join [--output <file>] <first.1.iso> [...]
-XISOSharp convert <src.zar|src.iso|god> <out.iso|out.zar|out.cci|out.cso> [--batch <dir> --format iso|zar]
+XISOSharp convert [--file-time <value>|--deterministic] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso> [--batch <dir> --format iso|zar]
 ```
 
 Rules: flags must precede positional arguments (the first non-flag token ends option
@@ -199,8 +201,8 @@ printed and the tool exits 1.
 | `--ranges <image>` | System (bone) vs file sector ranges (inclusive spans) |
 | `--is-optimized <image>` | Print whether the image carries the optimized tag (supports `--skip-sectors`) |
 | `--batch <dir>` (+ `--batch-recursive`) | Process supported images (`.iso`/`.xiso`/`.img`/`.cso`/`.cci`/`.zar`/`.stfs`, split sets collapsed to `.1`) for extract/`--unpack`/list/tree/rewrite/audit/checksum/hash/file-hashes/verify-hashes/verify-dat, or the verb's inputs (`compress`/`decompress`/`convert`/`split`) |
-| `compress` (`cso`, `cci`) / `decompress` (`uncso`, `decso`, `uncci`) | CISO v2 LZ4 (default) / v1 DEFLATE, CCI LZ4 and GOD/SVOD round-trip (`--format`, `--ciso-*`, `--cci-*`, `--batch`) |
-| `convert` | ZArchive to ISO / ISO to ZArchive / GOD to ISO, CCI or CISO (`--batch --format iso\|zar` for whole directories) |
+| `compress` (`cso`, `cci`) / `decompress` (`uncso`, `decso`, `uncci`) | CISO v2 LZ4 (default) / v1 DEFLATE, CCI LZ4 and GOD/SVOD round-trip (`--format`, `--ciso-*`, `--cci-*`, `--batch`); image inputs preserve volume FILETIME, directory compression accepts `--file-time`/`--deterministic`, decompression can override the output FILETIME |
+| `convert` | ZArchive to ISO / ISO to ZArchive / GOD to ISO, CCI or CISO / STFS to ISO (`--batch --format iso\|zar` for whole directories); preserves source FILETIME where the format carries one (ZAR synthesizes deterministic 0), and `--file-time`/`--deterministic` sets plain `.iso` output timestamps |
 | `build-image` / `image-spec` | xdvdfs-parity ordered packing from globs / TOML spec generation |
 | `--video` / `--random` / `--seed` / `--wipe` / `--trim` / `--petrify` / `--update` / `--zar` | Redump archival verbs (`--jobs`/`--policy` for `--zar`; `--all`/`--best`/`--compress` aliases; `--security-sectors` for rebuild) |
 | `rebuild` | Rebuild a lossless Redump image from components (`-o <redump.iso>`) |
@@ -225,8 +227,8 @@ printed and the tool exits 1.
 | `--prepend-sectors N` | Write N empty sectors before the filesystem (create/rewrite) |
 | `--layout <file>` | Create/`--pack`/`build-image`: pack at fixed sectors from a `--sector-layout --json` file or a `path=sector` text spec; unlisted entries are first-fit |
 | `--preserve-attrs` | Rewrite: keep source RO/HID/SYS/NOR bits instead of DIR/ARC defaults |
-| `--file-time <value>` | Fixed volume FILETIME on create/pack/build-image and directory `compress` (ISO-8601, decimal, `0x` hex, `now`, `0` = deterministic) |
-| `--deterministic` | Alias for `--file-time 0`; accepted for create, `--pack`, rewrite, directory `compress` and `build-image` |
+| `--file-time <value>` | Fixed volume FILETIME on create/pack/build-image, directory `compress`, `decompress`, and `convert` to a plain `.iso` output (ISO-8601, decimal, `0x` hex, `now`, `0` = deterministic) |
+| `--deterministic` | Alias for `--file-time 0`; accepted for create, `--pack`, rewrite, directory `compress`, `decompress`, `convert` to `.iso` and `build-image` |
 | `--strict-names` | Fail before writing when a component exceeds the Xbox 42-character limit or is outside Latin-1 (default warns). Conflicts with create `--name-policy sanitize\|auto-rename` |
 | `--skip-existing` | Extract/unpack/copy-out: skip files already on disk with matching sizes (resume). Batch conversions/file-hashes: skip sources whose complete output/sidecar exists; verify-hashes batch skips missing sidecars |
 | `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure; file-hashes/verify-hashes/verify-dat report per-item errors |

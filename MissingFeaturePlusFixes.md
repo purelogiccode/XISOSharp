@@ -1044,13 +1044,29 @@ and skip/continue-on-error semantics consistently to these verbs.
 
 ### `CLI-05` / `CLI-06` / `CLI-07`
 
-- Expose `INP-02`/`INP-03` options (`--copy-in --dry-run`, symlink mode,
-  delete/move/mkdir, grow) and report clear errors.
-- Add `--file-time`/`--deterministic` to directory `compress`/`convert` paths and
-  ensure CISO/CCI/ZAR/rw operations preserve or set volume FILETIME consistently.
-- Consider compatibility aliases from extract-xiso (`-o[ffset]` style) and
-  configurable charset/name-policy flags if user demand exists; document
-  deliberate differences rather than silently changing established CLI flags.
+- **Status (2026-12-20): `CLI-05` and `CLI-06` implemented; `CLI-07` deferred.**
+  `CLI-05`: `--copy-in`/mutation verbs expose `--dry-run`, `--symlink-mode`,
+  `--no-backup`, `--allow-grow`/`--grow`, `--recursive` and delete/move/mkdir/
+  set-attrs with named arity errors and end-to-end CLI coverage
+  (`BacklogBatch5Tests`, `XisoPatchOptionsTests`).
+- **Status (2026-12-20): `CLI-06` implemented.** Directory `compress` accepts
+  `--file-time`/`--deterministic` (batch/file sources reject the flag instead of
+  ignoring it); `decompress` applies or overrides the output FILETIME (single
+  and batch); `convert` preserves GOD/CISO/CCI source timestamps, repacks STFS
+  with an optional timestamp, and applies `--file-time`/`--deterministic` to
+  plain-`.iso` outputs (single and `--batch --format iso`) while rejecting ZAR/
+  CCI/CISO outputs. ZAR conversion synthesizes deterministic FILETIME `0`
+  because the archive does not carry volume metadata. Rewrite preserves the
+  source timestamp unless `--deterministic`; CISO/CCI preserve logical image
+  bytes. Covered by `CliConversionFileTimeTests`.
+- Original items:
+  - Expose `INP-02`/`INP-03` options (`--copy-in --dry-run`, symlink mode,
+    delete/move/mkdir, grow) and report clear errors.
+  - Add `--file-time`/`--deterministic` to directory `compress`/`convert` paths and
+    ensure CISO/CCI/ZAR/rw operations preserve or set volume FILETIME consistently.
+  - Consider compatibility aliases from extract-xiso (`-o[ffset]` style) and
+    configurable charset/name-policy flags if user demand exists; document
+    deliberate differences rather than silently changing established CLI flags.
 
 ---
 
@@ -1067,11 +1083,21 @@ of two directions explicitly:
 | `GUI-03` | Add missing verbs/panels (Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE info) | Missing | P2 |
 | `GUI-04` | In-process library backend instead of shelling out to CLI, with structured progress/cancel | Enhancement | P3 |
 
-- `GUI-01` is the lowest-effort win: current Extract tab lacks checkboxes for
-  `--skip-existing`, `--continue-on-error`, `--name-policy`, `--jobs`; Create
-  tab lacks `--strict-names`, `--deterministic`, `--symlink-mode`, `--layout`,
-  `--file-time`; Validate/Checksum tabs lack algorithms/report options already
-  available in CLI.
+- **Status (2026-12-20): `GUI-01` implemented.** Extract/Unpack expose
+  `--skip-existing`, `--continue-on-error`, `--name-policy` and `--jobs`;
+  Create exposes `--name-policy`, `--strict-names`, `--symlink-mode`,
+  `--layout` and `--file-time`/`--deterministic`; Rewrite/Compress expose
+  `--deterministic` (Compress also `--file-time`); Validate adds
+  `--validate-strict`; Checksum adds `--jobs`/`--report-json`; and a new
+  `file-hashes` group exposes `--algorithm`, `-o`, `--skip-existing`,
+  `--continue-on-error`, `--jobs` and `--report-json`. Command builders,
+  self-test argv contracts, view-model conflict checks and GUI tests cover the
+  new controls.
+- Original note: `GUI-01` is the lowest-effort win: current Extract tab lacks
+  checkboxes for `--skip-existing`, `--continue-on-error`, `--name-policy`,
+  `--jobs`; Create tab lacks `--strict-names`, `--deterministic`,
+  `--symlink-mode`, `--layout`, `--file-time`; Validate/Checksum tabs lack
+  algorithms/report options already available in CLI.
 - `GUI-02`/`GUI-03`: XISOStudio already owns the rich UI; if XISOSharp GUI
   should remain standalone, implement a basic explorer using
   `XisoImage`/`XisoExplorer`, or explicitly link to XISOStudio for advanced
@@ -1182,7 +1208,7 @@ XISOStudio's `XisoLibraryScope` semaphore:
 | xdvdfs | #185 CCI PR | Already implemented in XISOSharp/CCISharp (single/split, LZ4/HC, parallel); CCI stream/exact-HC polish in `FMT-06` |
 | xdvdfs | #155 / #37 timestamps | Already implemented on create/rewrite/pack/info/filetime; directory `compress` parity in `INP-06` |
 | xdvdfs | #49 explicit layout, #97 split, #101 deterministic pack, #93 batch/naming | Implemented |
-| xdvdfs | #190 resume/“view already saved files” | Library/CLI implemented (`--skip-existing`, `--continue-on-error`, name policy); GUI exposure in `GUI-01` |
+| xdvdfs | #190 resume/"view already saved files" | Library/CLI implemented (`--skip-existing`, `--continue-on-error`, name policy); GUI exposure implemented in `GUI-01` |
 | xdvdfs | #166/#167 unpacking/copier, #36 overwrite guard, #46/#120/#102/#114 web UI | Implemented in library/CLI/native GUI or out-of-scope web-front-end work; further GUI/explorer work in `GUI-02`/`GUI-03` |
 | xdvdfs | #100/#106/#119/#131 FSD/NFS/FUSE mounting | Out of scope; companion `SimpleXisoDrive` |
 | xdvdfs | #88 Python bindings, #81/#192 Rust dependencies, #145/#144/#139/#138/#137/#107 test-only items | Out of scope / already covered by XISOSharp tests |
