@@ -92,6 +92,7 @@ Highlights:
 | Host-I/O diagnostics (permission, long path, illegal name, existing destination, `ExtractFileException` detail, 42-character names) | `HostIoDiagnosticsTests.cs` |
 | Redump DAT verification (`XisoDat` parse/verify, verified/ambiguous/not-in-DAT/missing, CLI text/JSON) | `XisoDatTests.cs` |
 | GUI Xbox 360 tab (GOD/STFS argv parity, title panel formatting, asset builder) | `GuiXbox360Tests.cs`, `MainViewModelTests.cs`, `CliCommandsTests.cs` |
+| GUI Explorer and tool panels (`ExplorerViewModel` ISO/ZAR/STFS tree/metadata/bounded preview/hash/copy-out; Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE builder + CLI round-trips) | `GuiPanelsTests.cs`, `MainViewModelTests.cs`, `CliCommandsTests.cs` |
 | CLI conversion FILETIME parity and GUI-01 safety/policy options | `CliConversionFileTimeTests.cs`, `BacklogBatch5Tests.cs`, `CliCommandsTests.cs`, `MainViewModelTests.cs` |
 | Direct container/STFS conversion pipelines (`INP-05`) | `XisoConverterTests.cs`, `CliConvertPipelineTests.cs` |
 | Per-operation log/policy isolation (`FIX-02`) | `PerOperationOptionsTests.cs` |

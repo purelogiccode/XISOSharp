@@ -134,6 +134,31 @@ public class MainViewModelTests
         Assert.False(vm.RwDeterministic);
         Assert.False(vm.CpDeterministic);
         Assert.False(vm.VaStrict);
+
+        Assert.NotNull(vm.Explorer);
+        Assert.Equal("Single", vm.VhMode);
+        Assert.True(vm.VhIsSingle);
+        Assert.False(vm.VhIsBatch);
+        Assert.Equal(["Single", "Batch"], vm.VerifyHashModes);
+        Assert.Equal("/", vm.CiInternalPath);
+        Assert.Equal("Warn", vm.CiNamePolicy);
+        Assert.Equal("Follow", vm.CiSymlinkMode);
+        Assert.Equal(1, vm.VhJobs);
+        Assert.Equal(1, vm.VdJobs);
+        Assert.Equal("No executable inspected yet.", vm.XiResultText);
+    }
+
+    /// <summary>Verifies the verify-hashes mode toggles the single/batch computed visibility flags.</summary>
+    [Fact]
+    public void VerifyHashMode_TogglesComputedFlags()
+    {
+        MainViewModel vm = new();
+        vm.VhMode = "Batch";
+        Assert.False(vm.VhIsSingle);
+        Assert.True(vm.VhIsBatch);
+        vm.VhMode = "Single";
+        Assert.True(vm.VhIsSingle);
+        Assert.False(vm.VhIsBatch);
     }
 
     /// <summary>Verifies only CISO/CCI sources enable the decompress action.</summary>

@@ -26,6 +26,9 @@ internal sealed partial class MainViewModel : ObservableObject
     private readonly Lock _runningCtsLock = new();
     private CancellationTokenSource? _runningCts;
 
+    /// <summary>Gets the standalone Explorer/browser view-model backed by <see cref="XisoImageFactory"/>.</summary>
+    public ExplorerViewModel Explorer { get; } = new();
+
     // Settings
     /// <summary>Gets or sets the resolved CLI executable path.</summary>
     [ObservableProperty]
@@ -69,6 +72,14 @@ internal sealed partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RunXboxTitleCommand))]
     [NotifyCanExecuteChangedFor(nameof(RunXboxDecompressCommand))]
     [NotifyCanExecuteChangedFor(nameof(LoadXbePreviewCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunSplitCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunJoinCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunCopyInCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyHashesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyDatCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunDiscInfoCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunXbeInfoCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunXexInfoCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelRunCommand))]
     public partial bool IsRunning { get; set; }
 
@@ -499,6 +510,208 @@ internal sealed partial class MainViewModel : ObservableObject
     /// <summary>Gets the ZAR output-exists policies offered in the UI.</summary>
     internal IReadOnlyList<string> ZarPolicies { get; } = ["Overwrite", "Skip", "Auto-rename"];
 
+    // Split / Join tab
+    /// <summary>Gets or sets the plain ISO image to split.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunSplitCommand))]
+    public partial string SpImage { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional split size (<c>--size</c>: bytes, K/M/G, or <c>half</c>).</summary>
+    [ObservableProperty]
+    public partial string SpSize { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional split output base (<c>-o</c>).</summary>
+    [ObservableProperty]
+    public partial string SpOutput { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the first split part (<c>*.1.iso</c>) to join.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunJoinCommand))]
+    public partial string JpPart { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional join output ISO (<c>-o</c>).</summary>
+    [ObservableProperty]
+    public partial string JpOutput { get; set; } = string.Empty;
+
+    // Copy-in tab
+    /// <summary>Gets or sets the target XISO image for copy-in.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunCopyInCommand))]
+    public partial string CiImage { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the host file or directory to copy into the image.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunCopyInCommand))]
+    public partial string CiHost { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the image-internal destination path for copy-in.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunCopyInCommand))]
+    public partial string CiInternalPath { get; set; } = "/";
+
+    /// <summary>Gets or sets whether copy-in passes <c>--no-backup</c>.</summary>
+    [ObservableProperty]
+    public partial bool CiNoBackup { get; set; }
+
+    /// <summary>Gets or sets whether copy-in passes <c>--allow-grow</c>.</summary>
+    [ObservableProperty]
+    public partial bool CiAllowGrow { get; set; }
+
+    /// <summary>Gets or sets whether copy-in validates without writing (<c>--dry-run</c>).</summary>
+    [ObservableProperty]
+    public partial bool CiDryRun { get; set; }
+
+    /// <summary>Gets or sets the copy-in name policy (<c>Warn</c>/<c>Sanitize</c>/<c>Auto-rename</c>).</summary>
+    [ObservableProperty]
+    public partial string CiNamePolicy { get; set; } = "Warn";
+
+    /// <summary>Gets or sets the copy-in symlink policy (<c>Follow</c>/<c>Skip</c>/<c>Reject</c>).</summary>
+    [ObservableProperty]
+    public partial string CiSymlinkMode { get; set; } = "Follow";
+
+    /// <summary>Gets or sets whether copy-in passes <c>--strict-names</c>.</summary>
+    [ObservableProperty]
+    public partial bool CiStrictNames { get; set; }
+
+    // Verify hashes / DAT tab
+    /// <summary>Gets or sets the verify-hashes mode (<c>Single</c> or <c>Batch</c>).</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VhIsSingle))]
+    [NotifyPropertyChangedFor(nameof(VhIsBatch))]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyHashesCommand))]
+    public partial string VhMode { get; set; } = "Single";
+
+    /// <summary>Gets a value indicating whether verify-hashes is in single-image mode.</summary>
+    public bool VhIsSingle => !string.Equals(VhMode, "Batch", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets a value indicating whether verify-hashes is in batch-directory mode.</summary>
+    public bool VhIsBatch => !VhIsSingle;
+
+    /// <summary>Gets the verify-hashes modes offered in the UI.</summary>
+    internal IReadOnlyList<string> VerifyHashModes { get; } = ["Single", "Batch"];
+
+    /// <summary>Gets or sets the image for single-image verify-hashes.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyHashesCommand))]
+    public partial string VhImage { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the hash sidecar for single-image verify-hashes.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyHashesCommand))]
+    public partial string VhHashFile { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether verify-hashes ignores extra image files (<c>--ignore-extra</c>).</summary>
+    [ObservableProperty]
+    public partial bool VhIgnoreExtra { get; set; }
+
+    /// <summary>Gets or sets the directory for batch verify-hashes.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyHashesCommand))]
+    public partial string VhBatchDir { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether batch verify-hashes scans recursively.</summary>
+    [ObservableProperty]
+    public partial bool VhBatchRecursive { get; set; }
+
+    /// <summary>Gets or sets the optional sidecar template (<c>--output-name</c>).</summary>
+    [ObservableProperty]
+    public partial string VhOutputName { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether batch verify-hashes skips images without sidecars.</summary>
+    [ObservableProperty]
+    public partial bool VhSkipExisting { get; set; }
+
+    /// <summary>Gets or sets whether batch verify-hashes continues after errors.</summary>
+    [ObservableProperty]
+    public partial bool VhContinueOnError { get; set; }
+
+    /// <summary>Gets or sets batch verify-hashes workers (1..64).</summary>
+    [ObservableProperty]
+    public partial int VhJobs { get; set; } = 1;
+
+    /// <summary>Gets or sets the DAT file for verify-dat.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyDatCommand))]
+    public partial string VdDat { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the newline-separated images/directories for verify-dat.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunVerifyDatCommand))]
+    public partial string VdImages { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether verify-dat scans directories recursively.</summary>
+    [ObservableProperty]
+    public partial bool VdRecursive { get; set; }
+
+    /// <summary>Gets or sets whether verify-dat continues after per-image errors.</summary>
+    [ObservableProperty]
+    public partial bool VdContinueOnError { get; set; }
+
+    /// <summary>Gets or sets verify-dat workers (1..64).</summary>
+    [ObservableProperty]
+    public partial int VdJobs { get; set; } = 1;
+
+    // Disc info tab
+    /// <summary>Gets or sets the disc image for disc-info.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunDiscInfoCommand))]
+    public partial string DiSource { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional <c>--sectors</c> sidecar path.</summary>
+    [ObservableProperty]
+    public partial string DiSectors { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional <c>--dmi</c> sidecar path.</summary>
+    [ObservableProperty]
+    public partial string DiDmi { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional <c>--ss</c> sidecar path.</summary>
+    [ObservableProperty]
+    public partial string DiSs { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional <c>--skip-sectors</c> count (0 = unset).</summary>
+    [ObservableProperty]
+    public partial int DiSkipSectors { get; set; }
+
+    /// <summary>Gets or sets whether disc-info prints JSON (<c>--json</c>).</summary>
+    [ObservableProperty]
+    public partial bool DiJson { get; set; }
+
+    /// <summary>Gets or sets the optional sectors export path (<c>--export-sectors</c>).</summary>
+    [ObservableProperty]
+    public partial string DiExportSectors { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional SS export path (<c>--export-ss</c>).</summary>
+    [ObservableProperty]
+    public partial string DiExportSs { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional DMI export path (<c>--export-dmi</c>).</summary>
+    [ObservableProperty]
+    public partial string DiExportDmi { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets whether sidecar exports run in dry-run mode.</summary>
+    [ObservableProperty]
+    public partial bool DiDryRun { get; set; }
+
+    /// <summary>Gets or sets whether sidecar exports skip backups (<c>--no-backup</c>).</summary>
+    [ObservableProperty]
+    public partial bool DiNoBackup { get; set; }
+
+    // XEX / XBE info tab
+    /// <summary>Gets or sets the source image or loose executable for XBE/XEX info.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunXbeInfoCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RunXexInfoCommand))]
+    public partial string XiSource { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the optional in-image executable path (empty for a loose file).</summary>
+    [ObservableProperty]
+    public partial string XiInternalPath { get; set; } = string.Empty;
+
+    /// <summary>Gets or sets the formatted XBE/XEX info result.</summary>
+    [ObservableProperty]
+    public partial string XiResultText { get; set; } = "No executable inspected yet.";
+
     /// <summary>
     /// Loads persisted settings and probes for the CLI at startup.
     /// </summary>
@@ -660,6 +873,28 @@ internal sealed partial class MainViewModel : ObservableObject
         !IsRunning && !string.IsNullOrWhiteSpace(XbSource) && !string.IsNullOrWhiteSpace(XbAssetPath);
 
     private bool CanRunXboxDecompress() => CanRunXbox() && XbCanDecompress;
+
+    private bool CanRunSplit() => !IsRunning && !string.IsNullOrWhiteSpace(SpImage);
+
+    private bool CanRunJoin() => !IsRunning && !string.IsNullOrWhiteSpace(JpPart);
+
+    private bool CanRunCopyIn() =>
+        !IsRunning && !string.IsNullOrWhiteSpace(CiImage) && !string.IsNullOrWhiteSpace(CiHost)
+                   && !string.IsNullOrWhiteSpace(CiInternalPath);
+
+    private bool CanRunVerifyHashes() =>
+        !IsRunning && (VhIsSingle
+            ? !string.IsNullOrWhiteSpace(VhImage) && !string.IsNullOrWhiteSpace(VhHashFile)
+            : !string.IsNullOrWhiteSpace(VhBatchDir));
+
+    private bool CanRunVerifyDat() =>
+        !IsRunning && !string.IsNullOrWhiteSpace(VdDat) && !string.IsNullOrWhiteSpace(VdImages);
+
+    private bool CanRunDiscInfo() => !IsRunning && !string.IsNullOrWhiteSpace(DiSource);
+
+    private bool CanRunXbeInfo() => !IsRunning && !string.IsNullOrWhiteSpace(XiSource);
+
+    private bool CanRunXexInfo() => !IsRunning && !string.IsNullOrWhiteSpace(XiSource);
 
     [RelayCommand(CanExecute = nameof(CanRunExtract))]
     private Task RunExtractAsync() =>
@@ -858,6 +1093,127 @@ internal sealed partial class MainViewModel : ObservableObject
             };
             return RunJobAsync("batch",
                 CliCommands.Batch(dir, BaRecursive, modeFlag, NullIfEmpty(BaDest), OverwriteExisting));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunSplit))]
+    private Task RunSplitAsync() =>
+        GuardedAsync(() =>
+        {
+            string image = RequireValue(SpImage, "plain ISO image");
+            return RunJobAsync("split",
+                CliCommands.Split(image, NullIfEmpty(SpOutput), NullIfEmpty(SpSize), OverwriteExisting));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunJoin))]
+    private Task RunJoinAsync() =>
+        GuardedAsync(() =>
+        {
+            string firstPart = RequireValue(JpPart, "first split part (*.1.iso)");
+            return RunJobAsync("join",
+                CliCommands.Join(firstPart, NullIfEmpty(JpOutput), OverwriteExisting));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunCopyIn))]
+    private Task RunCopyInAsync() =>
+        GuardedAsync(() =>
+        {
+            string image = RequireValue(CiImage, "ISO image");
+            string host = RequireValue(CiHost, "host file or directory");
+            string internalPath = RequireValue(CiInternalPath, "in-image path");
+            string? namePolicy = CreateNamePolicyArgument(CiNamePolicy);
+            if (CiStrictNames && namePolicy is not null)
+            {
+                throw new InvalidOperationException(
+                    "Strict names cannot be combined with the sanitize or auto-rename name policy.");
+            }
+
+            try
+            {
+                if (XisoPaths.AreSamePath(image, host))
+                {
+                    throw new InvalidOperationException(
+                        $"Host path is the same file as the image ({host}); choose another file or directory.");
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"Copy-in paths could not be verified ({ex.Message}); refusing to continue.", ex);
+            }
+
+            return RunJobAsync("copy-in", CliCommands.CopyIn(image, host, internalPath,
+                CiNoBackup, CiAllowGrow, CiDryRun, namePolicy, SymlinkModeArgument(CiSymlinkMode), CiStrictNames));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunVerifyHashes))]
+    private Task RunVerifyHashesAsync() =>
+        GuardedAsync(() =>
+        {
+            if (VhIsSingle)
+            {
+                string image = RequireValue(VhImage, "image");
+                string hashFile = RequireValue(VhHashFile, "hash sidecar file");
+                return RunJobAsync("verify-hashes",
+                    CliCommands.VerifyHashesSingle(image, hashFile, VhIgnoreExtra));
+            }
+
+            string directory = RequireValue(VhBatchDir, "batch directory");
+            return RunJobAsync("verify-hashes",
+                CliCommands.VerifyHashesBatch(directory, VhBatchRecursive, NullIfEmpty(VhOutputName),
+                    VhSkipExisting, VhContinueOnError, VhJobs));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunVerifyDat))]
+    private Task RunVerifyDatAsync() =>
+        GuardedAsync(() =>
+        {
+            string dat = RequireValue(VdDat, "DAT file");
+            List<string> images = RequireLines(VdImages, "image or directory");
+            return RunJobAsync("verify-dat",
+                CliCommands.VerifyDat(dat, images, VdRecursive, VdJobs, VdContinueOnError));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunDiscInfo))]
+    private Task RunDiscInfoAsync() =>
+        GuardedAsync(() =>
+        {
+            string source = RequireValue(DiSource, "disc image");
+            return RunJobAsync("disc-info", CliCommands.DiscInfo(source, NullIfEmpty(DiSectors),
+                NullIfEmpty(DiDmi), NullIfEmpty(DiSs), DiSkipSectors > 0 ? DiSkipSectors : null, DiJson,
+                NullIfEmpty(DiExportSectors), NullIfEmpty(DiExportSs), NullIfEmpty(DiExportDmi), DiDryRun,
+                DiNoBackup, OverwriteExisting));
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunXbeInfo))]
+    private Task RunXbeInfoAsync() =>
+        GuardedAsync(async () =>
+        {
+            string source = RequireValue(XiSource, "image or executable");
+            StringBuilder output = new();
+            int exit = await RunJobAsync("xbe-info",
+                CliCommands.XbeInfo(source, NullIfEmpty(XiInternalPath)), line => output.AppendLine(line))
+                .ConfigureAwait(false);
+            SetOnUi(() => XiResultText = exit == 0
+                ? (output.Length == 0 ? "(no XBE output)" : output.ToString().TrimEnd())
+                : $"xbe-info failed with exit code {exit}; see the log.");
+        });
+
+    [RelayCommand(CanExecute = nameof(CanRunXexInfo))]
+    private Task RunXexInfoAsync() =>
+        GuardedAsync(async () =>
+        {
+            string source = RequireValue(XiSource, "image or executable");
+            StringBuilder output = new();
+            int exit = await RunJobAsync("xex-info",
+                CliCommands.XexInfo(source, NullIfEmpty(XiInternalPath)), line => output.AppendLine(line))
+                .ConfigureAwait(false);
+            SetOnUi(() => XiResultText = exit == 0
+                ? (output.Length == 0 ? "(no XEX output)" : output.ToString().TrimEnd())
+                : $"xex-info failed with exit code {exit}; see the log.");
         });
 
     [RelayCommand(CanExecute = nameof(CanRunXbox))]

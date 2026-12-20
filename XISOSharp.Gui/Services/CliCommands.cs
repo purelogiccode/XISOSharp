@@ -754,4 +754,307 @@ internal static class CliCommands
         ArgumentException.ThrowIfNullOrWhiteSpace(kind);
         return ["--xbe-image", image, internalPath, "--type", kind, "-o", output];
     }
+
+    /// <summary>
+    /// Builds the <c>split</c> argv (<c>--size</c>, optional <c>-o</c> base,
+    /// non-interactive overwrite flag, then the source image).
+    /// </summary>
+    internal static string[] Split(string image, string? outputBase, string? size, bool overwrite)
+    {
+        List<string> args = new() { "split" };
+        if (!string.IsNullOrWhiteSpace(size))
+        {
+            args.Add("--size");
+            args.Add(size.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(outputBase))
+        {
+            args.Add("-o");
+            args.Add(outputBase.Trim());
+        }
+
+        args.Add(OverwriteFlag(overwrite));
+        args.Add(image);
+        return [.. args];
+    }
+
+    /// <summary>
+    /// Builds the <c>join</c> argv (optional <c>-o</c> output, overwrite flag,
+    /// first split part <c>*.1.iso</c>).
+    /// </summary>
+    internal static string[] Join(string firstPart, string? output, bool overwrite)
+    {
+        List<string> args = new() { "join" };
+        if (!string.IsNullOrWhiteSpace(output))
+        {
+            args.Add("-o");
+            args.Add(output.Trim());
+        }
+
+        args.Add(OverwriteFlag(overwrite));
+        args.Add(firstPart);
+        return [.. args];
+    }
+
+    /// <summary>
+    /// Builds the <c>--copy-in</c> argv with copy-in safety/policy flags before
+    /// the three required positionals.
+    /// </summary>
+    internal static string[] CopyIn(
+        string image,
+        string hostPath,
+        string internalPath,
+        bool noBackup = false,
+        bool allowGrow = false,
+        bool dryRun = false,
+        string? namePolicy = null,
+        string? symlinkMode = null,
+        bool strictNames = false)
+    {
+        List<string> args = [];
+        if (noBackup)
+        {
+            args.Add("--no-backup");
+        }
+
+        if (allowGrow)
+        {
+            args.Add("--allow-grow");
+        }
+
+        if (dryRun)
+        {
+            args.Add("--dry-run");
+        }
+
+        if (!string.IsNullOrWhiteSpace(namePolicy))
+        {
+            args.Add("--name-policy");
+            args.Add(namePolicy.Trim());
+        }
+
+        if (strictNames)
+        {
+            args.Add("--strict-names");
+        }
+
+        if (!string.IsNullOrWhiteSpace(symlinkMode))
+        {
+            args.Add("--symlink-mode");
+            args.Add(symlinkMode.Trim());
+        }
+
+        args.Add("--copy-in");
+        args.Add(image);
+        args.Add(hostPath);
+        args.Add(internalPath);
+        return [.. args];
+    }
+
+    /// <summary>Builds the single-image <c>verify-hashes</c> argv.</summary>
+    internal static string[] VerifyHashesSingle(string image, string hashFile, bool ignoreExtra = false)
+    {
+        List<string> args = new() { "verify-hashes" };
+        if (ignoreExtra)
+        {
+            args.Add("--ignore-extra");
+        }
+
+        args.Add(image);
+        args.Add(hashFile);
+        return [.. args];
+    }
+
+    /// <summary>Builds the batch-directory <c>verify-hashes</c> argv.</summary>
+    internal static string[] VerifyHashesBatch(
+        string directory,
+        bool recursive = false,
+        string? outputName = null,
+        bool skipExisting = false,
+        bool continueOnError = false,
+        int jobs = 1)
+    {
+        List<string> args = new() { "verify-hashes", "--batch", directory };
+        if (recursive)
+        {
+            args.Add("--batch-recursive");
+        }
+
+        if (!string.IsNullOrWhiteSpace(outputName))
+        {
+            args.Add("--output-name");
+            args.Add(outputName.Trim());
+        }
+
+        if (skipExisting)
+        {
+            args.Add("--skip-existing");
+        }
+
+        if (continueOnError)
+        {
+            args.Add("--continue-on-error");
+        }
+
+        if (jobs > 1)
+        {
+            args.Add("--jobs");
+            args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        return [.. args];
+    }
+
+    /// <summary>Builds the <c>verify-dat</c> argv.</summary>
+    internal static string[] VerifyDat(
+        string datPath,
+        IReadOnlyList<string> images,
+        bool recursive = false,
+        int jobs = 1,
+        bool continueOnError = false)
+    {
+        List<string> args = new() { "verify-dat" };
+        if (recursive)
+        {
+            args.Add("--recursive");
+        }
+
+        if (jobs > 1)
+        {
+            args.Add("--jobs");
+            args.Add(jobs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (continueOnError)
+        {
+            args.Add("--continue-on-error");
+        }
+
+        args.Add(datPath);
+        args.AddRange(images);
+        return [.. args];
+    }
+
+    /// <summary>Builds the <c>disc-info</c> argv with all sidecar/export options before the image.</summary>
+    internal static string[] DiscInfo(
+        string image,
+        string? sectors = null,
+        string? dmi = null,
+        string? ss = null,
+        int? skipSectors = null,
+        bool json = false,
+        string? exportSectors = null,
+        string? exportSs = null,
+        string? exportDmi = null,
+        bool dryRun = false,
+        bool noBackup = false,
+        bool overwrite = true)
+    {
+        List<string> args = new() { "disc-info" };
+        if (json)
+        {
+            args.Add("--json");
+        }
+
+        if (!string.IsNullOrWhiteSpace(sectors))
+        {
+            args.Add("--sectors");
+            args.Add(sectors.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(dmi))
+        {
+            args.Add("--dmi");
+            args.Add(dmi.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(ss))
+        {
+            args.Add("--ss");
+            args.Add(ss.Trim());
+        }
+
+        if (skipSectors.HasValue)
+        {
+            args.Add("--skip-sectors");
+            args.Add(skipSectors.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (!string.IsNullOrWhiteSpace(exportSectors))
+        {
+            args.Add("--export-sectors");
+            args.Add(exportSectors.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(exportSs))
+        {
+            args.Add("--export-ss");
+            args.Add(exportSs.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(exportDmi))
+        {
+            args.Add("--export-dmi");
+            args.Add(exportDmi.Trim());
+        }
+
+        if (dryRun)
+        {
+            args.Add("--dry-run");
+        }
+
+        if (noBackup)
+        {
+            args.Add("--no-backup");
+        }
+
+        args.Add(OverwriteFlag(overwrite));
+        args.Add(image);
+        return [.. args];
+    }
+
+    /// <summary>
+    /// Builds the <c>--xbe-info</c> argv for an image entry or a loose
+    /// <c>.xbe</c> (omit <paramref name="internalPath"/> for a loose file).
+    /// </summary>
+    internal static string[] XbeInfo(string source, string? internalPath = null, bool json = false)
+    {
+        List<string> args = [];
+        if (json)
+        {
+            args.Add("--json");
+        }
+
+        args.Add("--xbe-info");
+        args.Add(source);
+        if (!string.IsNullOrWhiteSpace(internalPath))
+        {
+            args.Add(internalPath.Trim());
+        }
+
+        return [.. args];
+    }
+
+    /// <summary>
+    /// Builds the <c>--xex-info</c> argv for an image entry or a loose
+    /// <c>.xex</c> (omit <paramref name="internalPath"/> for a loose file).
+    /// </summary>
+    internal static string[] XexInfo(string source, string? internalPath = null, bool json = false)
+    {
+        List<string> args = [];
+        if (json)
+        {
+            args.Add("--json");
+        }
+
+        args.Add("--xex-info");
+        args.Add(source);
+        if (!string.IsNullOrWhiteSpace(internalPath))
+        {
+            args.Add(internalPath.Trim());
+        }
+
+        return [.. args];
+    }
 }

@@ -1129,8 +1129,8 @@ of two directions explicitly:
 | ID | Item | Type | Priority |
 |---|---|---|---|
 | `GUI-01` | Expose existing CLI safety/policy options in tabs (resume, continue-on-error, name-policy, jobs, symlink-mode, strict-names, deterministic, layout/file-time) | Enhancement | P2 |
-| `GUI-02` | Add Explorer/browser tab with tree, metadata, per-file copy-out, hashes and previews (reuse `XisoExplorer`/`XisoImage`) | Missing | P2 |
-| `GUI-03` | Add missing verbs/panels (Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE info) | Missing | P2 |
+| `GUI-02` | Add Explorer/browser tab with tree, metadata, per-file copy-out, hashes and previews (reuse `XisoExplorer`/`XisoImage`) | Implemented | P2 |
+| `GUI-03` | Add missing verbs/panels (Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE info) | Implemented | P2 |
 | `GUI-04` | In-process library backend instead of shelling out to CLI, with structured progress/cancel | Enhancement | P3 |
 
 - **Status (2026-12-20): `GUI-01` implemented.** Extract/Unpack expose
@@ -1143,6 +1143,16 @@ of two directions explicitly:
   `--continue-on-error`, `--jobs` and `--report-json`. Command builders,
   self-test argv contracts, view-model conflict checks and GUI tests cover the
   new controls.
+- **Status (2026-12-20): `GUI-02`/`GUI-03` implemented.** Added a standalone
+  **Explorer** tab backed directly by `XisoImageFactory.Open` (`ExplorerViewModel`
+  + `ExplorerTreeNode`) with a tree, format/volume/title metadata, bounded
+  4 KiB text/hex previews plus XBE/XEX metadata, per-file/full-image hashes,
+  validation, copy-out and clean close/error handling across ISO/split/CISO/CCI/
+  GOD/ZAR/STFS. Added **Split / Join**, **Copy-in**, **Verify** (single/batch
+  `verify-hashes` and `verify-dat`), **Disc info** (sidecar/export/JSON options)
+  and **XEX / XBE** info tabs with pickers and CLI argv builders; `SelfTest`
+  checks every new builder and `GuiPanelsTests` round-trips synthetic fixtures
+  through the CLI and Explorer view-model.
 - Original note: `GUI-01` is the lowest-effort win: current Extract tab lacks
   checkboxes for `--skip-existing`, `--continue-on-error`, `--name-policy`,
   `--jobs`; Create tab lacks `--strict-names`, `--deterministic`,
@@ -1152,10 +1162,11 @@ of two directions explicitly:
   should remain standalone, implement a basic explorer using
   `XisoImage`/`XisoExplorer`, or explicitly link to XISOStudio for advanced
   workflows. Coordinate so features are not duplicated unnecessarily.
-- `GUI-04`: currently the GUI stages/invokes the CLI process; direct library
-  calls would remove process startup/CLI parsing overhead and give typed
-  progress/errors, but keep CLI fallback for compatibility and headless smoke
-  tests.
+- `GUI-04`: currently the GUI stages/invokes the CLI process for conversion
+  verbs; direct library calls would remove process startup/CLI parsing overhead
+  and give typed progress/errors, but keep CLI fallback for compatibility and
+  headless smoke tests. The Explorer tab is already in-process through
+  `IXisoImage`/`IXisoExplorer`.
 
 ---
 
@@ -1296,6 +1307,15 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-20 (thirteenth): `GUI-02` standalone Explorer tab backed
+  by `XisoImageFactory.Open` (`ExplorerViewModel`/`ExplorerTreeNode`) with
+  tree, metadata, bounded previews, copy-out, per-file/full-image hashes,
+  validation and STFS/ZAR/container parity; `GUI-03` Split/Join, Copy-in,
+  Verify hashes/DAT, Disc info and XEX/XBE info panels with CLI builders,
+  pickers, self-test coverage and synthetic round-trip tests
+  (`GuiPanelsTests.cs`); suite 2548/4 on net11 and 2450/4 on each of
+  net8/net9/net10; build 0 warnings; InspectCode 0; format/docs/completions/GUI
+  self-test clean.
 - Backlog pass 2026-12-20 (twelfth): `API-05` unified `IXisoImage`/`IXisoExplorer`
   contracts with `XisoImage`/`XisoExplorer` adapters, `StfsImage` and
   `XisoImageFactory.Open`/`TryOpen`/`XisoImage.OpenAny`; `API-06` typed path-miss

@@ -56,12 +56,12 @@ public partial class MainWindow : Window
 
     // TabControl order in MainWindow.axaml.
     private const int ExtractTab = 0;
-    private const int CreateTab = 1;
-    private const int RewriteTab = 2;
-    private const int RebuildTab = 3;
-    private const int DecompressTab = 6;
-    private const int XboxTab = 7;
-    private const int BatchTab = 9;
+    private const int CreateTab = 2;
+    private const int RewriteTab = 3;
+    private const int RebuildTab = 4;
+    private const int DecompressTab = 7;
+    private const int XboxTab = 8;
+    private const int BatchTab = 10;
 
     /// <summary>
     /// Initializes the window and subscribes drag-over/drop handlers.
@@ -1264,4 +1264,177 @@ public partial class MainWindow : Window
             LogGuiMessage($"[GUI] Browse failed: {ex.Message}");
         }
     }
+
+    // ---- Explorer / GUI-02 pickers ----
+
+    private Task PickFileIntoAsync(IReadOnlyList<FilePickerFileType> filters, string title,
+        Action<MainViewModel, string> assign, string context)
+    {
+        return RunPickerAsync(async vm =>
+        {
+            string? picked = await PickSingleFileAsync(filters, title).ConfigureAwait(false);
+            if (picked is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => assign(vm, picked));
+            }
+        }, context);
+    }
+
+    private Task PickFolderIntoAsync(string title, Action<MainViewModel, string> assign, string context)
+    {
+        return RunPickerAsync(async vm =>
+        {
+            string? picked = await PickFolderAsync(title).ConfigureAwait(false);
+            if (picked is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => assign(vm, picked));
+            }
+        }, context);
+    }
+
+    private Task PickSaveIntoAsync(string title, string? suggestedName, Action<MainViewModel, string> assign,
+        string context)
+    {
+        return RunPickerAsync(async vm =>
+        {
+            string? picked = await PickSaveAsync(title, suggestedName).ConfigureAwait(false);
+            if (picked is not null)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => assign(vm, picked));
+            }
+        }, context);
+    }
+
+    private Task AddFilesIntoAsync(IReadOnlyList<FilePickerFileType> filters, string title,
+        Action<MainViewModel, List<string>> assign, string context)
+    {
+        return RunPickerAsync(async vm =>
+        {
+            List<string> picked = await PickFilesAsync(filters, title, allowMultiple: true).ConfigureAwait(false);
+            if (picked.Count != 0)
+            {
+                await Dispatcher.UIThread.InvokeAsync(() => assign(vm, picked));
+            }
+        }, context);
+    }
+
+    private async Task RunPickerAsync(Func<MainViewModel, Task> pick, string context)
+    {
+        try
+        {
+            MainViewModel vm = Vm;
+            await pick(vm).ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Browse failed: {Context}", context);
+            LogGuiMessage($"[GUI] {context} failed: {ex.Message}");
+        }
+    }
+
+    private async void BrowseExplorerSourceFile_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([ImageFilter], "Select image or package",
+            (vm, path) => vm.Explorer.SourcePath = path, "Browse explorer source file");
+
+    private async void BrowseExplorerSourceFolder_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFolderIntoAsync("Select GOD header or .data folder",
+            (vm, path) => vm.Explorer.SourcePath = path, "Browse explorer source folder");
+
+    private async void BrowseExplorerCopyFile_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickSaveIntoAsync("Copy-out destination file", "copied.bin",
+            (vm, path) => vm.Explorer.CopyDestination = path, "Browse explorer copy file");
+
+    private async void BrowseExplorerCopyFolder_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFolderIntoAsync("Copy-out destination folder",
+            (vm, path) => vm.Explorer.CopyDestination = path, "Browse explorer copy folder");
+
+    // ---- Split / Join pickers ----
+
+    private async void BrowseSpImage_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([IsoFilter], "Select plain ISO image",
+            (vm, path) => vm.SpImage = path, "Browse split source");
+
+    private async void BrowseSpOutput_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickSaveIntoAsync("Split output base", "game.iso",
+            (vm, path) => vm.SpOutput = path, "Browse split output");
+
+    private async void BrowseJpPart_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([IsoFilter], "Select first split part (*.1.iso)",
+            (vm, path) => vm.JpPart = path, "Browse join first part");
+
+    private async void BrowseJpOutput_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickSaveIntoAsync("Joined ISO output", "joined.iso",
+            (vm, path) => vm.JpOutput = path, "Browse join output");
+
+    // ---- Copy-in pickers ----
+
+    private async void BrowseCiImage_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([IsoFilter], "Select target ISO image",
+            (vm, path) => vm.CiImage = path, "Browse copy-in target");
+
+    private async void BrowseCiHostFile_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([], "Select host file",
+            (vm, path) => vm.CiHost = path, "Browse copy-in host file");
+
+    private async void BrowseCiHostFolder_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFolderIntoAsync("Select host directory",
+            (vm, path) => vm.CiHost = path, "Browse copy-in host directory");
+
+    // ---- Verify hashes/DAT pickers ----
+
+    private async void BrowseVhImage_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([ImageFilter], "Select image to verify",
+            (vm, path) => vm.VhImage = path, "Browse verify-hashes image");
+
+    private async void BrowseVhHashFile_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([], "Select hash sidecar",
+            (vm, path) => vm.VhHashFile = path, "Browse verify-hashes sidecar");
+
+    private async void BrowseVhBatchDir_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFolderIntoAsync("Select batch verify directory",
+            (vm, path) => vm.VhBatchDir = path, "Browse verify-hashes batch directory");
+
+    private async void BrowseVdDat_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([], "Select DAT file",
+            (vm, path) => vm.VdDat = path, "Browse verify-dat DAT");
+
+    private async void AddVdImages_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await AddFilesIntoAsync([ImageFilter], "Add images to verify-dat",
+            (vm, paths) => vm.VdImages = AppendLines(vm.VdImages, paths), "Add verify-dat images");
+
+    // ---- Disc info pickers ----
+
+    private async void BrowseDiSource_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([ImageFilter], "Select disc image",
+            (vm, path) => vm.DiSource = path, "Browse disc-info source");
+
+    private async void BrowseDiSectors_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([], "Select sectors.txt",
+            (vm, path) => vm.DiSectors = path, "Browse disc-info sectors");
+
+    private async void BrowseDiDmi_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([], "Select DMI sidecar",
+            (vm, path) => vm.DiDmi = path, "Browse disc-info DMI");
+
+    private async void BrowseDiSs_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([], "Select SS sidecar",
+            (vm, path) => vm.DiSs = path, "Browse disc-info SS");
+
+    private async void BrowseDiExportSectors_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickSaveIntoAsync("Export sectors.txt", "sectors.txt",
+            (vm, path) => vm.DiExportSectors = path, "Browse disc-info sectors export");
+
+    private async void BrowseDiExportSs_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickSaveIntoAsync("Export SS sidecar", "SS.bin",
+            (vm, path) => vm.DiExportSs = path, "Browse disc-info SS export");
+
+    private async void BrowseDiExportDmi_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickSaveIntoAsync("Export DMI sidecar", "DMI.bin",
+            (vm, path) => vm.DiExportDmi = path, "Browse disc-info DMI export");
+
+    // ---- XEX / XBE info picker ----
+
+    private async void BrowseXiSource_ClickAsync(object? sender, RoutedEventArgs e) =>
+        await PickFileIntoAsync([], "Select image or executable",
+            (vm, path) => vm.XiSource = path, "Browse XEX/XBE source");
 }

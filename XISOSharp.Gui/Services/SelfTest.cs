@@ -138,6 +138,47 @@ internal static class SelfTest
                 ]);
             Check("batch", CliCommands.Batch("dir", recursive: true, "-r", "out", overwrite: false),
                 ["--batch", "dir", "--batch-recursive", "-d", "out", "-r", "-n"]);
+            Check("split", CliCommands.Split("a.iso", "out", "half", overwrite: true),
+                ["split", "--size", "half", "-o", "out", "-y", "a.iso"]);
+            Check("split-default", CliCommands.Split("a.iso", null, null, overwrite: false),
+                ["split", "-n", "a.iso"]);
+            Check("join", CliCommands.Join("a.1.iso", "joined.iso", overwrite: false),
+                ["join", "-o", "joined.iso", "-n", "a.1.iso"]);
+            Check("copy-in",
+                CliCommands.CopyIn("a.iso", "mods", "/mods", noBackup: true, allowGrow: true, dryRun: true,
+                    namePolicy: "sanitize", symlinkMode: "reject"),
+                [
+                    "--no-backup", "--allow-grow", "--dry-run", "--name-policy", "sanitize",
+                    "--symlink-mode", "reject", "--copy-in", "a.iso", "mods", "/mods"
+                ]);
+            Check("verify-hashes-single", CliCommands.VerifyHashesSingle("a.iso", "a.hash", ignoreExtra: true),
+                ["verify-hashes", "--ignore-extra", "a.iso", "a.hash"]);
+            Check("verify-hashes-batch",
+                CliCommands.VerifyHashesBatch("dir", recursive: true, outputName: "{name}.hash",
+                    skipExisting: true, continueOnError: true, jobs: 4),
+                [
+                    "verify-hashes", "--batch", "dir", "--batch-recursive", "--output-name", "{name}.hash",
+                    "--skip-existing", "--continue-on-error", "--jobs", "4"
+                ]);
+            Check("verify-dat",
+                CliCommands.VerifyDat("a.dat", ["x.iso", "dir"], recursive: true, jobs: 2,
+                    continueOnError: true),
+                ["verify-dat", "--recursive", "--jobs", "2", "--continue-on-error", "a.dat", "x.iso", "dir"]);
+            Check("disc-info",
+                CliCommands.DiscInfo("a.iso", sectors: "sectors.txt", dmi: "DMI.bin", ss: "SS.bin",
+                    skipSectors: 16, json: true, exportSectors: "out.txt", exportSs: "out.ss",
+                    exportDmi: "out.dmi", dryRun: true, noBackup: true, overwrite: true),
+                [
+                    "disc-info", "--json", "--sectors", "sectors.txt", "--dmi", "DMI.bin", "--ss", "SS.bin",
+                    "--skip-sectors", "16", "--export-sectors", "out.txt", "--export-ss", "out.ss",
+                    "--export-dmi", "out.dmi", "--dry-run", "--no-backup", "-y", "a.iso"
+                ]);
+            Check("xbe-info", CliCommands.XbeInfo("a.iso", "/default.xbe"),
+                ["--xbe-info", "a.iso", "/default.xbe"]);
+            Check("xbe-info-loose", CliCommands.XbeInfo("default.xbe", json: true),
+                ["--json", "--xbe-info", "default.xbe"]);
+            Check("xex-info", CliCommands.XexInfo("a.iso", "/default.xex", json: true),
+                ["--json", "--xex-info", "a.iso", "/default.xex"]);
 
             log(failures == 0 ? "SELF-TEST: all passed" : $"SELF-TEST: {failures} failure(s)");
             if (failures != 0)

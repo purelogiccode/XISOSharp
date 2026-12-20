@@ -132,7 +132,7 @@ sit at the repository root with no grouping folders.
 |---|---|
 | `XISOSharp` | Class library (NuGet package `XISOSharp`) — complete read/write engine |
 | `XISOSharp.Cli` | Command-line tool `XISOSharp` and `XISOSharp.Cli` dotnet tool (extract-xiso-compatible flags) |
-| `XISOSharp.Gui` | Avalonia desktop app (dark-only, shells out to the CLI) |
+| `XISOSharp.Gui` | Avalonia desktop app (dark-only; in-process Explorer via `IXisoImage`, shell-out panels for the remaining verbs) |
 | `XISOSharpTester` | WPF GUI for batch regression testing against the reference C tool (Windows-only) |
 | `XISOSharp.Tests` | xUnit test suite |
 | `XISOSharp.Benchmarks` | BenchmarkDotNet benchmarks (AVL tree, Boyer-Moore, sector math + end-to-end pack/list/extract/hash/CISO/CCI/large-image I/O) |

@@ -240,6 +240,94 @@
         </ScrollViewer>
       </TabItem>
 
+      <TabItem Header="Explorer" ToolTip.Tip="Browse ISO/split/CISO/CCI/GOD/ZAR/STFS through the unified IXisoImage API">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+          <Grid Classes="row" ColumnDefinitions="150,*,Auto,Auto">
+            <TextBlock Text="Image or package" VerticalAlignment="Center" ToolTip.Tip="ISO/split/CISO/CCI/GOD/ZAR/STFS path" />
+            <TextBox Grid.Column="1" Text="{Binding Explorer.SourcePath}" PlaceholderText="game.iso / 4D5307E6 / package"
+                     ToolTip.Tip="Open any supported image or package through XisoImageFactory" />
+            <Button Grid.Column="2" Content="File." Click="BrowseExplorerSourceFile_ClickAsync" Margin="6,0,0,0"
+                    ToolTip.Tip="Pick an image or STFS package" />
+            <Button Grid.Column="3" Content="Folder." Click="BrowseExplorerSourceFolder_ClickAsync" Margin="6,0,0,0"
+                    ToolTip.Tip="Pick a GOD header folder or .data folder" />
+          </Grid>
+          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
+            <Button Classes="accent" Content="Open" Command="{Binding Explorer.OpenCommand}"
+                    ToolTip.Tip="Open through XisoImageFactory" />
+            <Button Content="Close" Command="{Binding Explorer.CloseCommand}" ToolTip.Tip="Close the open image" />
+            <TextBlock Text="{Binding Explorer.Status}" Classes="hint" VerticalAlignment="Center"
+                       ToolTip.Tip="Explorer status" />
+          </StackPanel>
+          <Grid Grid.Row="2" ColumnDefinitions="300,*" ColumnSpacing="10">
+            <Border Background="{DynamicResource AppLogBrush}" BorderBrush="{DynamicResource AppBorderBrush}"
+                    BorderThickness="1" CornerRadius="10" Padding="4">
+              <TreeView Name="ExplorerTree" ItemsSource="{Binding Explorer.Tree}"
+                        SelectedItem="{Binding Explorer.SelectedNode, Mode=TwoWay}"
+                        ToolTip.Tip="Image tree from IXisoExplorer.ListChildren">
+                <TreeView.ItemTemplate>
+                  <TreeDataTemplate x:DataType="vm:ExplorerTreeNode" ItemsSource="{Binding Children}">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <TextBlock Text="{Binding DisplayName}" />
+                      <TextBlock Text="{Binding SizeText}" Foreground="{DynamicResource AppTextMutedBrush}"
+                                 FontSize="11" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </TreeDataTemplate>
+                </TreeView.ItemTemplate>
+              </TreeView>
+            </Border>
+            <ScrollViewer Grid.Column="1">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="section" Text="Image metadata" Margin="0"
+                           ToolTip.Tip="Format, volume, length, optimization and title metadata" />
+                <TextBox Text="{Binding Explorer.MetadataText}" IsReadOnly="True" AcceptsReturn="True"
+                         MinHeight="110" MaxHeight="170" Classes="log" ToolTip.Tip="Unified image metadata" />
+                <TextBlock Classes="section" Text="Selected node" Margin="0,8,0,0"
+                           ToolTip.Tip="Selected tree node metadata" />
+                <TextBox Text="{Binding Explorer.SelectedDetails}" IsReadOnly="True" AcceptsReturn="True"
+                         MinHeight="70" Classes="log" ToolTip.Tip="Path, type, size, start sector and attributes" />
+                <TextBlock Classes="section" Text="Bounded preview (4 KiB)" Margin="0,8,0,0"
+                           ToolTip.Tip="Reads at most the first 4 KiB via the IXisoImage range-read overload" />
+                <TextBox Text="{Binding Explorer.PreviewText}" IsReadOnly="True" AcceptsReturn="True"
+                         Height="170" Classes="log" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         ToolTip.Tip="Text/hex preview plus XBE/XEX metadata" />
+                <Grid ColumnDefinitions="Auto,150,*" ColumnSpacing="6" Margin="0,8,0,0">
+                  <TextBlock Text="Hash algorithm" VerticalAlignment="Center"
+                             ToolTip.Tip="Per-file digest algorithm" />
+                  <ComboBox Grid.Column="1" ItemsSource="{Binding Explorer.HashAlgorithms}"
+                            SelectedItem="{Binding Explorer.HashAlgorithm}"
+                            ToolTip.Tip="SHA-256, MD5, SHA-1, SHA-384 or SHA-512" />
+                  <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6">
+                    <Button Content="Hash file" Command="{Binding Explorer.HashSelectedCommand}"
+                            ToolTip.Tip="Hash the selected file" />
+                    <Button Content="Hash image" Command="{Binding Explorer.ComputeImageHashCommand}"
+                            ToolTip.Tip="Compute full logical-image hashes (CRC32/MD5/SHA-1/SHA-256/SHA3-256)" />
+                    <Button Content="Validate" Command="{Binding Explorer.ValidateImageCommand}"
+                            ToolTip.Tip="Run the format integrity audit" />
+                  </StackPanel>
+                </Grid>
+                <TextBox Text="{Binding Explorer.HashResult}" IsReadOnly="True" AcceptsReturn="True"
+                         MinHeight="60" MaxHeight="130" Classes="log" ToolTip.Tip="Hash result" />
+                <TextBox Text="{Binding Explorer.ValidationText}" IsReadOnly="True" AcceptsReturn="True"
+                         MinHeight="44" MaxHeight="100" Classes="log" ToolTip.Tip="Validation result" />
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                  <TextBlock Text="Copy out to" VerticalAlignment="Center"
+                             ToolTip.Tip="Destination file or folder" />
+                  <TextBox Grid.Column="1" Text="{Binding Explorer.CopyDestination}"
+                           PlaceholderText="copy destination path"
+                           ToolTip.Tip="Destination path for copy-out (directory destination for a selected directory)" />
+                  <Button Grid.Column="2" Content="File." Click="BrowseExplorerCopyFile_ClickAsync"
+                          ToolTip.Tip="Pick a destination file" />
+                  <Button Grid.Column="3" Content="Folder." Click="BrowseExplorerCopyFolder_ClickAsync"
+                          ToolTip.Tip="Pick a destination folder" />
+                </Grid>
+                <Button Content="Copy out" Command="{Binding Explorer.CopyOutCommand}"
+                        HorizontalAlignment="Left" ToolTip.Tip="Copy the selected file or directory out" />
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+        </Grid>
+      </TabItem>
+
       <TabItem Header="Create" ToolTip.Tip="Build a new XISO image from a source directory">
         <ScrollViewer>
           <StackPanel>
@@ -727,6 +815,303 @@
                        ToolTip.Tip="Runs the chosen mode on every .iso found in the directory" />
             <Button Classes="accent" Content="Run batch" Command="{Binding RunBatchCommand}" IsEnabled="{Binding CanRun}" Margin="0,12,0,0" HorizontalAlignment="Left"
                     ToolTip.Tip="Start the batch run" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Split / Join" ToolTip.Tip="Split a plain ISO into FATX-friendly parts or join a split set">
+        <ScrollViewer>
+          <StackPanel>
+            <TextBlock Classes="section" Text="Split ISO" ToolTip.Tip="Split a plain ISO into sector-aligned parts" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Source ISO" VerticalAlignment="Center" ToolTip.Tip="Plain .iso/.xiso image to split" />
+              <TextBox Grid.Column="1" Text="{Binding SpImage}" PlaceholderText="game.iso"
+                       ToolTip.Tip="Plain ISO image (compressed/GOD/STFS inputs must be converted first)" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseSpImage_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the source ISO" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Part size (--size)" VerticalAlignment="Center"
+                         ToolTip.Tip="Part size in bytes (K/M/G suffix) or 'half'; empty uses the FATX default" />
+              <TextBox Grid.Column="1" Text="{Binding SpSize}" PlaceholderText="(default ~4 GiB; e.g. 640M or half)"
+                       ToolTip.Tip="Part size in bytes with optional K/M/G suffix, or 'half'" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Output base (-o)" VerticalAlignment="Center" ToolTip.Tip="Optional base path for .1.iso/.2.iso parts" />
+              <TextBox Grid.Column="1" Text="{Binding SpOutput}" PlaceholderText="(default: next to the source)"
+                       ToolTip.Tip="Optional output base path (parts become base.1.iso, base.2.iso, ...)" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseSpOutput_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the split output base" />
+            </Grid>
+            <Button Classes="accent" Content="Split" Command="{Binding RunSplitCommand}" Margin="0,12,0,0"
+                    HorizontalAlignment="Left" ToolTip.Tip="Split the ISO into sector-aligned parts" />
+            <TextBlock Classes="section" Text="Join split parts" ToolTip.Tip="Reassemble parts starting at the first *.1.iso part" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="First part (*.1.iso)" VerticalAlignment="Center" ToolTip.Tip="First split part; subsequent parts are discovered automatically" />
+              <TextBox Grid.Column="1" Text="{Binding JpPart}" PlaceholderText="game.1.iso"
+                       ToolTip.Tip="Path to the first split part (*.1.iso)" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseJpPart_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the first split part" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Output ISO (-o)" VerticalAlignment="Center" ToolTip.Tip="Optional joined ISO output path" />
+              <TextBox Grid.Column="1" Text="{Binding JpOutput}" PlaceholderText="(auto-derived)"
+                       ToolTip.Tip="Optional output path for the joined ISO" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseJpOutput_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the joined ISO output path" />
+            </Grid>
+            <Button Classes="accent" Content="Join" Command="{Binding RunJoinCommand}" Margin="0,12,0,0"
+                    HorizontalAlignment="Left" ToolTip.Tip="Join the split part set" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Copy-in" ToolTip.Tip="Copy a host file or directory into a plain ISO image (in-place patch)">
+        <ScrollViewer>
+          <StackPanel>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Target ISO" VerticalAlignment="Center" ToolTip.Tip="Plain ISO image to patch in place" />
+              <TextBox Grid.Column="1" Text="{Binding CiImage}" PlaceholderText="game.iso"
+                       ToolTip.Tip="Plain .iso/.xiso target image" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseCiImage_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the target ISO" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto,Auto">
+              <TextBlock Text="Host file or dir" VerticalAlignment="Center" ToolTip.Tip="File or directory to copy into the image" />
+              <TextBox Grid.Column="1" Text="{Binding CiHost}" PlaceholderText="mods or replacement.bin"
+                       ToolTip.Tip="Host file or directory source" />
+              <Button Grid.Column="2" Content="File." Click="BrowseCiHostFile_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick a host file" />
+              <Button Grid.Column="3" Content="Folder." Click="BrowseCiHostFolder_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick a host directory to merge recursively" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="In-image path" VerticalAlignment="Center" ToolTip.Tip="Target path inside the image (replace/add; directories merge)" />
+              <TextBox Grid.Column="1" Text="{Binding CiInternalPath}" PlaceholderText="/"
+                       ToolTip.Tip="Image-internal path, e.g. /config.ini or / (merge into root)" />
+              <Button Grid.Column="2" Content="Copy in" Command="{Binding RunCopyInCommand}" Margin="6,0,0,0"
+                      ToolTip.Tip="Copy the host path into the image" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*" Margin="0,8,0,0">
+              <TextBlock Text="Name policy" VerticalAlignment="Center" ToolTip.Tip="Create-time name handling (--name-policy)" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding CreateNamePolicies}" SelectedItem="{Binding CiNamePolicy}"
+                        HorizontalAlignment="Left" Width="160"
+                        ToolTip.Tip="Warn (default), sanitize unsupported names, or auto-rename collisions" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*">
+              <TextBlock Text="Symlink mode" VerticalAlignment="Center" ToolTip.Tip="Link handling policy (--symlink-mode)" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding SymlinkModes}" SelectedItem="{Binding CiSymlinkMode}"
+                        HorizontalAlignment="Left" Width="160"
+                        ToolTip.Tip="Follow (default), skip links, or reject links with a named error" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,10,0,0">
+              <CheckBox Content="No backup (--no-backup)" IsChecked="{Binding CiNoBackup}"
+                        ToolTip.Tip="Skip the .old backup of the pre-patch image" />
+              <CheckBox Content="Allow grow (--allow-grow)" IsChecked="{Binding CiAllowGrow}"
+                        ToolTip.Tip="Append sectors when data or tables do not fit existing free space" />
+              <CheckBox Content="Dry run (--dry-run)" IsChecked="{Binding CiDryRun}"
+                        ToolTip.Tip="Validate paths, conflicts, allocation and table rebuilds without writing" />
+            </StackPanel>
+            <CheckBox Content="Strict names (--strict-names)" IsChecked="{Binding CiStrictNames}" Margin="0,4,0,0"
+                      ToolTip.Tip="Fail on Xbox name-rule violations; conflicts with sanitize/auto-rename" />
+            <TextBlock Classes="hint" Margin="0,8,0,0"
+                       Text="Writes are transactional with bounded streaming copy-in; the CLI answers any overwrite prompt from the shared Overwrite checkbox. Copy-in works on plain ISO/XISO images only." />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Verify" ToolTip.Tip="Verify .hash sidecars and Redump/No-Intro XML DAT entries">
+        <ScrollViewer>
+          <StackPanel>
+            <TextBlock Classes="section" Text="Verify hashes" ToolTip.Tip="Verify a per-file .hash sidecar or a batch directory of images" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Mode" VerticalAlignment="Center" ToolTip.Tip="Single image + sidecar, or batch directory" />
+              <ComboBox Grid.Column="1" ItemsSource="{Binding VerifyHashModes}" SelectedItem="{Binding VhMode}"
+                        HorizontalAlignment="Left" Width="140"
+                        ToolTip.Tip="Single image or batch directory" />
+            </Grid>
+            <StackPanel IsVisible="{Binding VhIsSingle}">
+              <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+                <TextBlock Text="Image" VerticalAlignment="Center" ToolTip.Tip="Image to verify against its .hash sidecar" />
+                <TextBox Grid.Column="1" Text="{Binding VhImage}" PlaceholderText="game.iso"
+                         ToolTip.Tip="Supported image or container" />
+                <Button Grid.Column="2" Content="Browse." Click="BrowseVhImage_ClickAsync" Margin="6,0,0,0"
+                        ToolTip.Tip="Pick the image" />
+              </Grid>
+              <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+                <TextBlock Text="Hash sidecar" VerticalAlignment="Center" ToolTip.Tip=".hash sidecar generated by --petrify or file-hashes" />
+                <TextBox Grid.Column="1" Text="{Binding VhHashFile}" PlaceholderText="game.hash"
+                         ToolTip.Tip="Hash sidecar file" />
+                <Button Grid.Column="2" Content="Browse." Click="BrowseVhHashFile_ClickAsync" Margin="6,0,0,0"
+                        ToolTip.Tip="Pick the hash sidecar" />
+              </Grid>
+              <CheckBox Content="Ignore extra files in image (--ignore-extra)" IsChecked="{Binding VhIgnoreExtra}"
+                        ToolTip.Tip="Report extra image files but do not fail on them" />
+            </StackPanel>
+            <StackPanel IsVisible="{Binding VhIsBatch}">
+              <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+                <TextBlock Text="Batch directory" VerticalAlignment="Center" ToolTip.Tip="Directory containing images and companion .hash sidecars" />
+                <TextBox Grid.Column="1" Text="{Binding VhBatchDir}" PlaceholderText="images"
+                         ToolTip.Tip="Directory scanned for supported images" />
+                <Button Grid.Column="2" Content="Browse." Click="BrowseVhBatchDir_ClickAsync" Margin="6,0,0,0"
+                        ToolTip.Tip="Pick the batch directory" />
+              </Grid>
+              <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+                <TextBlock Text="Sidecar template" VerticalAlignment="Center" ToolTip.Tip="Optional --output-name template for sidecar lookup" />
+                <TextBox Grid.Column="1" Text="{Binding VhOutputName}" PlaceholderText="(default: &lt;stem&gt;.hash)"
+                         ToolTip.Tip="Template tokens: {name}/{stem}/{index}/{format}" />
+              </Grid>
+              <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+                <TextBlock Text="Parallel jobs" VerticalAlignment="Center" ToolTip.Tip="Batch verify workers (--jobs 1..64)" />
+                <NumericUpDown Grid.Column="1" Value="{Binding VhJobs}" Minimum="1" Maximum="64"
+                               HorizontalAlignment="Left" Width="120"
+                               ToolTip.Tip="Verify images in parallel; output stays ordered" />
+              </Grid>
+              <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,4,0,0">
+                <CheckBox Content="Recursive" IsChecked="{Binding VhBatchRecursive}"
+                          ToolTip.Tip="Include subdirectories" />
+                <CheckBox Content="Skip missing sidecars (--skip-existing)" IsChecked="{Binding VhSkipExisting}"
+                          ToolTip.Tip="Treat images without sidecars as skipped" />
+                <CheckBox Content="Continue on error" IsChecked="{Binding VhContinueOnError}"
+                          ToolTip.Tip="Keep going after mismatches or per-image errors" />
+              </StackPanel>
+            </StackPanel>
+            <Button Classes="accent" Content="Verify hashes" Command="{Binding RunVerifyHashesCommand}"
+                    Margin="0,10,0,0" HorizontalAlignment="Left"
+                    ToolTip.Tip="Verify .hash sidecar hashes" />
+
+            <TextBlock Classes="section" Text="Verify DAT" ToolTip.Tip="Match images by whole-image size and MD5/SHA-1/CRC32 against a Redump-style DAT" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="DAT file" VerticalAlignment="Center" ToolTip.Tip="Plain, .gz or .zip XML DAT file" />
+              <TextBox Grid.Column="1" Text="{Binding VdDat}" PlaceholderText="game.dat"
+                       ToolTip.Tip="Redump/No-Intro/Logiqx XML DAT (plain, gzip or zip)" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseVdDat_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the DAT file" />
+            </Grid>
+            <TextBlock Text="Images or directories (one per line)" Margin="0,6,0,2"
+                       ToolTip.Tip="Images or directories to verify against the DAT" />
+            <TextBox Text="{Binding VdImages}" AcceptsReturn="True" Height="70"
+                     ToolTip.Tip="One image or directory path per line" />
+            <Button Content="Add files." Click="AddVdImages_ClickAsync" HorizontalAlignment="Left" Margin="0,4,0,0"
+                    ToolTip.Tip="Add image files to verify" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Parallel jobs" VerticalAlignment="Center" ToolTip.Tip="DAT verification workers (--jobs 1..64)" />
+              <NumericUpDown Grid.Column="1" Value="{Binding VdJobs}" Minimum="1" Maximum="64"
+                             HorizontalAlignment="Left" Width="120"
+                             ToolTip.Tip="Hash images in parallel; output stays ordered" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,4,0,0">
+              <CheckBox Content="Recursive (--recursive)" IsChecked="{Binding VdRecursive}"
+                        ToolTip.Tip="Expand directory inputs recursively" />
+              <CheckBox Content="Continue on error" IsChecked="{Binding VdContinueOnError}"
+                        ToolTip.Tip="Report per-image errors and continue" />
+            </StackPanel>
+            <Button Classes="accent" Content="Verify DAT" Command="{Binding RunVerifyDatCommand}"
+                    Margin="0,10,0,0" HorizontalAlignment="Left"
+                    ToolTip.Tip="Verify images against the DAT" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="Disc info" ToolTip.Tip="Inspect XGD/Redump disc layout and export/validate DMI/SS/sectors sidecars">
+        <ScrollViewer>
+          <StackPanel>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Disc image" VerticalAlignment="Center" ToolTip.Tip="Image/container to inspect" />
+              <TextBox Grid.Column="1" Text="{Binding DiSource}" PlaceholderText="game.iso"
+                       ToolTip.Tip="Plain/Redump/container image" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseDiSource_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the disc image" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Sectors file" VerticalAlignment="Center" ToolTip.Tip="Optional --sectors sidecar" />
+              <TextBox Grid.Column="1" Text="{Binding DiSectors}" PlaceholderText="(optional) sectors.txt"
+                       ToolTip.Tip="Optional security-sector ranges file" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseDiSectors_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the sectors file" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="DMI sidecar" VerticalAlignment="Center" ToolTip.Tip="Optional --dmi sidecar" />
+              <TextBox Grid.Column="1" Text="{Binding DiDmi}" PlaceholderText="(optional) DMI.bin"
+                       ToolTip.Tip="Optional DMI.bin path" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseDiDmi_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the DMI sidecar" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="SS sidecar" VerticalAlignment="Center" ToolTip.Tip="Optional --ss sidecar" />
+              <TextBox Grid.Column="1" Text="{Binding DiSs}" PlaceholderText="(optional) SS.bin"
+                       ToolTip.Tip="Optional security-sector SS.bin path" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseDiSs_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the SS sidecar" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Skip sectors" VerticalAlignment="Center" ToolTip.Tip="Optional --skip-sectors count (0 = unset)" />
+              <NumericUpDown Grid.Column="1" Value="{Binding DiSkipSectors}" Minimum="0" Maximum="1000000"
+                             HorizontalAlignment="Left" Width="140"
+                             ToolTip.Tip="Skip this many 2048-byte sectors before the filesystem" />
+            </Grid>
+            <TextBlock Classes="section" Text="Sidecar exports" ToolTip.Tip="Optionally export validated sectors.txt, SS and DMI sidecars" />
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Export sectors.txt" VerticalAlignment="Center" ToolTip.Tip="Write validated sectors.txt" />
+              <TextBox Grid.Column="1" Text="{Binding DiExportSectors}" PlaceholderText="(optional) sectors.txt"
+                       ToolTip.Tip="Output sectors.txt path" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseDiExportSectors_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the sectors.txt output path" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Export SS" VerticalAlignment="Center" ToolTip.Tip="Write resolved SS sidecar" />
+              <TextBox Grid.Column="1" Text="{Binding DiExportSs}" PlaceholderText="(optional) SS.bin"
+                       ToolTip.Tip="Output SS sidecar path" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseDiExportSs_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the SS output path" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Export DMI" VerticalAlignment="Center" ToolTip.Tip="Write resolved DMI sidecar" />
+              <TextBox Grid.Column="1" Text="{Binding DiExportDmi}" PlaceholderText="(optional) DMI.bin"
+                       ToolTip.Tip="Output DMI sidecar path" />
+              <Button Grid.Column="2" Content="Save as." Click="BrowseDiExportDmi_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick the DMI output path" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="16" Margin="0,10,0,0">
+              <CheckBox Content="JSON output (--json)" IsChecked="{Binding DiJson}"
+                        ToolTip.Tip="Print versioned machine-readable layout JSON" />
+              <CheckBox Content="Dry run (--dry-run)" IsChecked="{Binding DiDryRun}"
+                        ToolTip.Tip="Preview sidecar exports without writing" />
+              <CheckBox Content="No backup (--no-backup)" IsChecked="{Binding DiNoBackup}"
+                        ToolTip.Tip="Skip .old backups for overwritten sidecars" />
+            </StackPanel>
+            <Button Classes="accent" Content="Disc info" Command="{Binding RunDiscInfoCommand}"
+                    Margin="0,10,0,0" HorizontalAlignment="Left"
+                    ToolTip.Tip="Inspect the disc layout and sidecars" />
+          </StackPanel>
+        </ScrollViewer>
+      </TabItem>
+
+      <TabItem Header="XEX / XBE" ToolTip.Tip="Parse Xbox 360 XEX2 and original-Xbox XBEH executable metadata">
+        <ScrollViewer>
+          <StackPanel>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="Image or executable" VerticalAlignment="Center" ToolTip.Tip="Image/container path, or a loose .xex/.xbe file" />
+              <TextBox Grid.Column="1" Text="{Binding XiSource}" PlaceholderText="game.iso or default.xbe"
+                       ToolTip.Tip="Image, container, or loose .xex/.xbe executable" />
+              <Button Grid.Column="2" Content="Browse." Click="BrowseXiSource_ClickAsync" Margin="6,0,0,0"
+                      ToolTip.Tip="Pick an image or loose executable" />
+            </Grid>
+            <Grid Classes="row" ColumnDefinitions="150,*,Auto">
+              <TextBlock Text="In-image path" VerticalAlignment="Center" ToolTip.Tip="Executable path inside the image; empty for a loose file" />
+              <TextBox Grid.Column="1" Text="{Binding XiInternalPath}" PlaceholderText="(empty for a loose file) /default.xbe"
+                       ToolTip.Tip="In-image path such as /default.xbe or /default.xex" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,10,0,0">
+              <Button Classes="accent" Content="XBE info" Command="{Binding RunXbeInfoCommand}"
+                      ToolTip.Tip="Parse XBEH header and certificate metadata" />
+              <Button Classes="accent" Content="XEX info" Command="{Binding RunXexInfoCommand}"
+                      ToolTip.Tip="Parse XEX2 header, security info and XDBF title metadata" />
+            </StackPanel>
+            <TextBlock Classes="section" Text="Parsed executable info" ToolTip.Tip="CLI output from --xbe-info / --xex-info" />
+            <TextBox Text="{Binding XiResultText}" IsReadOnly="True" AcceptsReturn="True" Height="300"
+                     Classes="log" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     ToolTip.Tip="XBE/XEX metadata output" />
           </StackPanel>
         </ScrollViewer>
       </TabItem>

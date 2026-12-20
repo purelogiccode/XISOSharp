@@ -242,23 +242,70 @@ public sealed class StfsImage : IXisoImage
     /// <inheritdoc />
     public int ReadFile(string internalPath, Span<byte> buffer, long fileOffset)
     {
+        ThrowIfDisposed();
         ArgumentOutOfRangeException.ThrowIfNegative(fileOffset);
-        using Stream stream = OpenReadStream(internalPath);
-        if (buffer.IsEmpty || fileOffset >= stream.Length)
+        string path = Normalize(internalPath);
+        if (!_nodes.TryGetValue(path, out ExplorerNode? node))
+            throw new XisoPathNotFoundException(internalPath);
+        if (node.IsDirectory)
+            throw new InvalidDataException($"Cannot read a directory: {internalPath}");
+        if (!_entries.TryGetValue(path, out StfsEntry? entry))
+            throw new XisoPathNotFoundException(internalPath);
+        if (buffer.IsEmpty || fileOffset >= entry.Size)
             return 0;
-        stream.Seek(fileOffset, SeekOrigin.Begin);
-        int toRead = (int)Math.Min(buffer.Length, stream.Length - fileOffset);
-        int total = 0;
-        while (total < toRead)
+
+        // Streamed range read: stops after the requested window instead of
+        // spooling/reading a large STFS file past the preview range.
+        int requested = (int)Math.Min(buffer.Length, entry.Size - fileOffset);
+        byte[] range = new byte[requested];
+        RangeReadState state = new(range, fileOffset, requested);
+        try
         {
-            int read = stream.Read(buffer[total..toRead]);
-            if (read <= 0)
-                break;
-            total += read;
+            _package.ReadFileChunks(entry, state, static (s, chunk, offset, count) =>
+            {
+                long chunkStart = s.Position;
+                long chunkEnd = chunkStart + count;
+                long overlapStart = Math.Max(chunkStart, s.Offset);
+                long overlapEnd = Math.Min(chunkEnd, s.Offset + s.Requested);
+                if (overlapEnd > overlapStart)
+                {
+                    int source = (int)(overlapStart - chunkStart);
+                    int destination = (int)(overlapStart - s.Offset);
+                    int length = (int)(overlapEnd - overlapStart);
+                    Buffer.BlockCopy(chunk, offset + source, s.Buffer, destination, length);
+                    s.Total += length;
+                }
+
+                s.Position = chunkEnd;
+                if (s.Total >= s.Requested)
+                    throw new StopRangeReadException();
+            });
+        }
+        catch (StopRangeReadException)
+        {
+            // Requested range is complete.
         }
 
-        return total;
+        range.AsSpan(0, state.Total).CopyTo(buffer);
+        return state.Total;
     }
+
+    private sealed class RangeReadState(byte[] buffer, long offset, int requested)
+    {
+        internal byte[] Buffer { get; } = buffer;
+
+        internal long Offset { get; } = offset;
+
+        internal int Requested { get; } = requested;
+
+        internal long Position { get; set; }
+
+        internal int Total { get; set; }
+    }
+
+#pragma warning disable RCS1194 // Implement exception constructors — private control-flow sentinel
+    private sealed class StopRangeReadException : Exception;
+#pragma warning restore RCS1194
 
     /// <inheritdoc />
     public void CopyOut(string internalPath, string destinationPath, UnpackOptions? options = null,
