@@ -4288,7 +4288,11 @@ public static class XisoReader
     /// <returns>Entry information, or <c>null</c> if the path does not exist.</returns>
     /// <exception cref="InvalidDataException">Thrown when the image is invalid.</exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
-    public static EntryInfo? GetEntryInfo(Stream imageStream, string imageName, string internalPath)
+    public static EntryInfo? GetEntryInfo(Stream imageStream, string imageName, string internalPath) =>
+        GetEntryInfo(imageStream, imageName, internalPath, null);
+
+    internal static EntryInfo? GetEntryInfo(Stream imageStream, string imageName, string internalPath,
+        int? skipSectors)
     {
         if (string.IsNullOrEmpty(internalPath) || string.Equals(internalPath, "/", StringComparison.Ordinal))
             return null;
@@ -4306,7 +4310,7 @@ public static class XisoReader
         IReadOnlyList<EntryInfo> entries;
         try
         {
-            entries = ListDirectory(imageStream, imageName, dirPath);
+            entries = ListDirectory(imageStream, imageName, dirPath, skipSectors);
         }
         catch (InvalidDataException)
         {
@@ -5430,11 +5434,15 @@ public static class XisoReader
     /// <exception cref="InvalidDataException">Thrown when the image is invalid or path is a directory.</exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
     public static byte[]? ComputeFileHash(Stream imageStream, string imageName, string internalPath,
-        HashAlgorithmName algorithm)
+        HashAlgorithmName algorithm) =>
+        ComputeFileHash(imageStream, imageName, internalPath, algorithm, null);
+
+    internal static byte[]? ComputeFileHash(Stream imageStream, string imageName, string internalPath,
+        HashAlgorithmName algorithm, int? skipSectors)
     {
         string isoPath = imageName;
         Stream fs = imageStream;
-        EntryInfo? entry = GetEntryInfo(fs, isoPath, internalPath);
+        EntryInfo? entry = GetEntryInfo(fs, isoPath, internalPath, skipSectors);
         if (entry == null)
             return null;
 
@@ -5448,7 +5456,7 @@ public static class XisoReader
             return hasher.ComputeHash(Array.Empty<byte>());
         }
 
-        VolumeInfo volInfo = GetVolumeInfo(fs);
+        VolumeInfo volInfo = GetVolumeInfo(fs, isoPath, skipSectors);
         if (!volInfo.IsValid)
             throw new XisoFormatException($"Not a valid XISO: {isoPath}");
 

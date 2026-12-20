@@ -130,10 +130,11 @@ public sealed class CliConversionFileTimeTests : IDisposable
         (int rejectExit, string rejectOutput) = Run("convert", iso, Path.Combine(work, "bad.zar"),
             "--file-time", OtherFileTime.ToString(), "-y");
         Assert.Equal(1, rejectExit);
-        Assert.Contains("only applies when writing a plain .iso output", rejectOutput, StringComparison.Ordinal);
+        Assert.Contains("ZArchive output does not store a volume FILETIME", rejectOutput, StringComparison.Ordinal);
 
         // Batch ZAR -> ISO applies --file-time to every converted ISO; batch
-        // ISO -> ZAR rejects the flag instead of silently dropping it.
+        // ISO -> ZAR accepts deterministic output (the archive is deterministic
+        // by design) but rejects a non-zero FILETIME.
         string batchDir = CreateTempDir("xiso_cli_filetime_zar_batch");
         File.Copy(zar, Path.Combine(batchDir, "a.zar"));
         File.Copy(zar, Path.Combine(batchDir, "b.zar"));
@@ -144,10 +145,15 @@ public sealed class CliConversionFileTimeTests : IDisposable
         Assert.Equal(OtherFileTime, XisoReader.GetFileTimeRaw(Path.Combine(batchDir, "b.iso")));
 
         (int batchRejectExit, string batchRejectOutput) = Run("convert", "--batch", batchDir,
-            "--format", "zar", "--deterministic", "-y");
+            "--format", "zar", "--file-time", OtherFileTime.ToString(), "-y");
         Assert.Equal(1, batchRejectExit);
-        Assert.Contains("only applies when writing a plain .iso output", batchRejectOutput,
+        Assert.Contains("ZArchive output does not store a volume FILETIME", batchRejectOutput,
             StringComparison.Ordinal);
+
+        (int deterministicBatchExit, string deterministicBatchOutput) = Run("convert", "--batch",
+            batchDir, "--format", "zar", "--deterministic", "-y");
+        Assert.True(deterministicBatchExit == 0, deterministicBatchOutput);
+        Assert.True(File.Exists(Path.Combine(batchDir, "a.zar")));
     }
 
     [Fact]
@@ -199,10 +205,12 @@ public sealed class CliConversionFileTimeTests : IDisposable
         Assert.Equal(KnownFileTime, XisoReader.GetFileTimeRaw(cso));
         Assert.Equal(KnownFileTime, XisoReader.GetFileTimeRaw(cci));
 
-        (int rejectExit, string rejectOutput) = Run("convert", god, Path.Combine(work, "reject.cci"),
-            "--deterministic", "-y");
-        Assert.Equal(1, rejectExit);
-        Assert.Contains("only applies when writing a plain .iso output", rejectOutput, StringComparison.Ordinal);
+        string deterministicCci = Path.Combine(work, "god-deterministic.cci");
+        string overriddenCso = Path.Combine(work, "god-overridden.cso");
+        Assert.Equal(0, Run("convert", god, deterministicCci, "--deterministic", "-y").Exit);
+        Assert.Equal(0, Run("convert", god, overriddenCso, "--file-time", OtherFileTime.ToString(), "-y").Exit);
+        Assert.Equal(0UL, XisoReader.GetFileTimeRaw(deterministicCci));
+        Assert.Equal(OtherFileTime, XisoReader.GetFileTimeRaw(overriddenCso));
     }
 
     [Fact]

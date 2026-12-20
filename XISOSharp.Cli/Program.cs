@@ -10147,6 +10147,8 @@ internal static class Program
         bool removeUpdate = false;
         string? format = null;
         int zarLevel = 6;
+        int? skipSectors = null;
+        int? prependSectors = null;
         ulong? createFileTime = null;
         bool deterministic = false;
         CliValidationFlags validation = new();
@@ -10184,6 +10186,38 @@ internal static class Program
                 else
                 {
                     Logger.LogErr("Error: convert --format requires iso or zar\n");
+                    return 1;
+                }
+            }
+            else if (string.Equals(a, "--skip-sectors", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length &&
+                    int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out int skipValue) && skipValue >= 0)
+                {
+                    skipSectors = skipValue;
+                    i++;
+                }
+                else
+                {
+                    Logger.LogErr(
+                        "Error: --skip-sectors requires a non-negative integer (number of 2048-byte sectors)\n");
+                    return 1;
+                }
+            }
+            else if (string.Equals(a, "--prepend-sectors", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < args.Length &&
+                    int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out int prependValue) && prependValue >= 0)
+                {
+                    prependSectors = prependValue;
+                    i++;
+                }
+                else
+                {
+                    Logger.LogErr(
+                        "Error: --prepend-sectors requires a non-negative integer (number of 2048-byte sectors)\n");
                     return 1;
                 }
             }
@@ -10305,17 +10339,27 @@ internal static class Program
             }
 
             string batchFormat = format ?? "zar";
-            if (createFileTime.HasValue &&
-                !string.Equals(batchFormat, "iso", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(batchFormat, "zar", StringComparison.OrdinalIgnoreCase))
             {
-                Logger.LogErr(
-                    "Error: --file-time/--deterministic on convert only applies when writing a plain .iso output\n");
-                return 1;
+                if (prependSectors is > 0)
+                {
+                    Logger.LogErr(
+                        "Error: ZArchive output cannot represent prepended sectors; omit --prepend-sectors or use --format iso\n");
+                    return 1;
+                }
+
+                if (createFileTime is > 0)
+                {
+                    Logger.LogErr(
+                        "Error: ZArchive output does not store a volume FILETIME; omit --file-time or use 0/--deterministic\n");
+                    return 1;
+                }
             }
 
             batch.AssumeYes = assumeYes;
             batch.AssumeNo = assumeNo;
-            return RunConvertBatch(batch, batchFormat, zarLevel, validation, removeUpdate, createFileTime);
+            return RunConvertBatch(batch, batchFormat, zarLevel, validation, removeUpdate, createFileTime,
+                skipSectors, prependSectors);
         }
 
         if (format != null)
@@ -10327,30 +10371,74 @@ internal static class Program
         if (positionals.Count != 2)
         {
             Logger.LogErr(
-                "Error: convert requires <source.zar|source.iso|god|stfs> <output.iso|output.zar|output.cci|output.cso>\n");
+                "Error: convert requires <source.iso|xiso|img|cso|cci|god|stfs|zar> <output.iso|output.cso|output.cci|output.zar>\n");
             return 1;
         }
 
         string source = positionals[0];
         string output = positionals[1];
-        bool sourceStfs = StfsPackage.IsStfsPackage(source);
-        bool outputIso = Path.GetExtension(output).Equals(".iso", StringComparison.OrdinalIgnoreCase);
-
-        if (sourceStfs && !outputIso)
+        if (!File.Exists(source) && !Directory.Exists(source))
         {
-            Logger.LogErr(
-                "Error: an STFS package can be converted to .iso; extract it for other targets (XISOSharp -x)\n");
+            Logger.LogErr($"Error: source image not found: {source}\n");
             return 1;
         }
 
-        if (createFileTime.HasValue && !outputIso)
+        XisoConversionFormat outputFormat;
+        try
+        {
+            outputFormat = XisoConverter.GetOutputFormat(output);
+        }
+        catch (ArgumentException ex)
+        {
+            Logger.LogErr($"Error: {ex.Message}\n");
+            return 1;
+        }
+
+        string? convertRefusal = CliOutputGuard.CheckImageOutput(source, output);
+        if (convertRefusal == null)
+            convertRefusal = CheckGodHeaderCollision(source, output);
+        if (convertRefusal == null)
+            convertRefusal = CheckConvertPartsCollision(source, output);
+        if (convertRefusal != null)
+        {
+            Logger.LogErr(convertRefusal);
+            return 1;
+        }
+
+        if (File.Exists(source) && StfsPackage.IsStfsPackage(source) && skipSectors is > 0)
         {
             Logger.LogErr(
-                "Error: --file-time/--deterministic on convert only applies when writing a plain .iso output\n");
+                "Error: --skip-sectors is not supported for STFS packages; the package has no disc-sector layout\n");
             return 1;
+        }
+
+        if (outputFormat == XisoConversionFormat.Zar)
+        {
+            if (prependSectors is > 0)
+            {
+                Logger.LogErr(
+                    "Error: ZArchive output cannot represent prepended sectors; omit --prepend-sectors or use a .iso/.cso/.cci target\n");
+                return 1;
+            }
+
+            if (createFileTime is > 0)
+            {
+                Logger.LogErr(
+                    "Error: ZArchive output does not store a volume FILETIME; omit --file-time or use 0/--deterministic\n");
+                return 1;
+            }
         }
 
         if (!OverwritePrompt.ConfirmOverwrite(output, assumeYes, assumeNo)) return 1;
+
+        XisoConversionOptions conversionOptions =
+            BuildConversionOptions(zarLevel, createFileTime, removeUpdate, skipSectors, prependSectors);
+        XisoValidationOptions validationOptions = new()
+        {
+            RemoveSystemUpdate = removeUpdate,
+            SkipSectors = skipSectors,
+            OutputSkipSectors = prependSectors is > 0 ? prependSectors : null,
+        };
 
         int Finish(int conversionRc, string sourcePath, string outputPath)
         {
@@ -10360,7 +10448,9 @@ internal static class Program
                 return 1;
             }
 
-            int finalRc = validation.Requested ? CliValidation.Run(validation, sourcePath, outputPath) : 0;
+            int finalRc = validation.Requested
+                ? CliValidation.Run(validation, sourcePath, outputPath, validationOptions)
+                : 0;
             BatchConversion.WriteSingleReport(batch, "convert", sourcePath, outputPath,
                 finalRc == 0 ? 0 : finalRc == 2 ? 2 : 1,
                 finalRc == 0 ? null : finalRc == 2 ? "validation failed" : "failed");
@@ -10369,122 +10459,73 @@ internal static class Program
 
         try
         {
-            if (sourceStfs)
-            {
-                string outputDirectory = Path.GetDirectoryName(Path.GetFullPath(output))!;
-                string? outIso;
-                int rewrite = createFileTime is { } stfsFileTime
-                    ? XisoReader.Rewrite(source, outputDirectory, out outIso,
-                        cancellationToken: default, outputName: Path.GetFileName(output),
-                        skipSectors: null, prependSectors: null, progress: null,
-                        preserveAttributes: false, fileTime: stfsFileTime)
-                    : XisoReader.Rewrite(source, outputDirectory, out outIso,
-                        outputName: Path.GetFileName(output));
-                string actualOutput = outIso ?? output;
-                if (rewrite != 0 || !File.Exists(actualOutput)) return 1;
-                return Finish(rewrite, source, actualOutput);
-            }
-
-            bool sourceGod = XisoImageSource.TryDetect(source, out XisoImageSourceInfo? godInfo) &&
-                             godInfo is not null &&
-                             godInfo.Format == XisoImageFormat.God;
-            if (sourceGod)
-            {
-                string? convertRefusal = CliOutputGuard.CheckImageOutput(source, output);
-                if (convertRefusal == null)
-                    convertRefusal = CheckGodHeaderCollision(source, output);
-                if (convertRefusal != null)
-                {
-                    Logger.LogErr(convertRefusal);
-                    return 1;
-                }
-
-                string outputExtension = Path.GetExtension(output);
-                if (outputExtension.Equals(".iso", StringComparison.OrdinalIgnoreCase))
-                {
-                    int rc = DecompressGodToIso(source, output);
-                    if (rc == 0 && createFileTime is { } godFileTime)
-                        XisoReader.SetFileTime(output, godFileTime);
-                    return Finish(rc, source, output);
-                }
-
-                if (outputExtension.Equals(".cci", StringComparison.OrdinalIgnoreCase))
-                {
-                    // The explicit output path is the artifact: do not turn it
-                    // into a .1.cci set just because the default split point is
-                    // set.
-                    int rc = XisoCci.CompressToCci(
-                        source, output, splitBytes: 0, overwrite: true);
-                    return Finish(rc, source, output);
-                }
-
-                if (outputExtension.Equals(".cso", StringComparison.OrdinalIgnoreCase))
-                {
-                    return Finish(CisoWriter.CompressToCso(source, output), source, output);
-                }
-
-                Logger.LogErr(
-                    "Error: a GOD container can be converted to .iso, .cci or .cso; " +
-                    "convert it to ISO first for other targets\n");
-                return 1;
-            }
-
-            bool sourceZar = IsZarPath(source);
-            bool outputZar = IsZarPath(output);
-            if (sourceZar && !outputZar)
-            {
-                int rc = XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate);
-                if (rc == 0 && createFileTime is { } zarFileTime)
-                    XisoReader.SetFileTime(output, zarFileTime);
-                return Finish(rc, source, output);
-            }
-
-            if (!sourceZar && outputZar)
-            {
-                if (!File.Exists(source))
-                {
-                    Logger.LogErr($"Error: source image not found: {source}\n");
-                    return 1;
-                }
-
-                bool created;
-                if (removeUpdate)
-                {
-                    using FileStream isoFs = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
-                    created = XisoZarchive.CreateZar(isoFs, 0, output, removeUpdate: true, quiet: Logger.Quiet,
-                        compressor: CreateZarCompressor(zarLevel));
-                }
-                else
-                {
-                    created = XisoZarchive.CreateZar(source, output,
-                        compressor: CreateZarCompressor(zarLevel));
-                }
-
-                return Finish(created ? 0 : 1, source, output);
-            }
-
-            Logger.LogErr(
-                "Error: convert supports .zar -> .iso, .iso -> .zar, STFS -> .iso, and GOD -> .iso/.cci/.cso\n");
-            return 1;
+            XisoConverter.Convert(source, output, outputFormat, conversionOptions);
+            return Finish(0, source, output);
         }
         catch (Exception ex)
         {
-            if (positionals.Count >= 2)
-                BatchConversion.WriteSingleReport(batch, "convert", positionals[0], positionals[1], 1, ex.Message);
+            BatchConversion.WriteSingleReport(batch, "convert", source, output, 1, ex.Message);
             Logger.LogErr($"Error converting: {ex.Message}\n");
             return 1;
+        }
+    }
+
+    private static XisoConversionOptions BuildConversionOptions(int zarLevel, ulong? fileTime, bool removeUpdate,
+        int? skipSectors, int? prependSectors) =>
+        new()
+        {
+            SkipSectors = skipSectors,
+            PrependSectors = prependSectors,
+            RemoveSystemUpdate = removeUpdate,
+            FileTime = fileTime,
+            ZarCompressor = CreateZarCompressor(zarLevel),
+            Quiet = Logger.Quiet,
+        };
+
+    private static string? CheckConvertPartsCollision(string source, string output)
+    {
+        try
+        {
+            if (XisoImageSource.TryDetect(source, out XisoImageSourceInfo? info) && info is not null)
+            {
+                foreach (string part in info.Parts)
+                {
+                    if (XisoPaths.AreSamePath(part, output))
+                    {
+                        return $"Error: output {output} is part of the input {source}; choose another name\n";
+                    }
+                }
+            }
+
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "CheckConvertPartsCollision failed for {Source}", source);
+            return $"Error: could not verify output {output} against {source} ({ex.Message}); refusing to overwrite\n";
         }
     }
 
     /// <summary>
     /// Phase 5: <c>convert --batch --format iso|zar</c>. <c>zar</c> (the
     /// default) packs every plain ISO into a ZArchive; <c>iso</c> expands every
-    /// ZArchive back to a plain ISO.
+    /// ZArchive back to a plain ISO. Both directions use the direct
+    /// <see cref="XisoConverter"/> pipeline.
     /// </summary>
     private static int RunConvertBatch(BatchOptions batch, string format, int zarLevel,
-        CliValidationFlags validation, bool removeUpdate = false, ulong? fileTime = null)
+        CliValidationFlags validation, bool removeUpdate = false, ulong? fileTime = null,
+        int? skipSectors = null, int? prependSectors = null)
     {
         bool toZar = string.Equals(format, "zar", StringComparison.OrdinalIgnoreCase);
+        XisoConversionFormat outputFormat = toZar ? XisoConversionFormat.Zar : XisoConversionFormat.Iso;
+        XisoConversionOptions conversionOptions =
+            BuildConversionOptions(zarLevel, fileTime, removeUpdate, skipSectors, prependSectors);
+        XisoValidationOptions validationOptions = new()
+        {
+            RemoveSystemUpdate = removeUpdate,
+            SkipSectors = skipSectors,
+            OutputSkipSectors = prependSectors is > 0 ? prependSectors : null,
+        };
 
         List<string> sources;
         try
@@ -10514,27 +10555,12 @@ internal static class Program
             (_, output) => [output],
             (source, output) =>
             {
-                if (toZar)
-                {
-                    if (!removeUpdate)
-                    {
-                        return XisoZarchive.CreateZar(source, output,
-                            compressor: CreateZarCompressor(zarLevel)) ? 0 : 1;
-                    }
-
-                    using FileStream isoFs = new(source, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
-                    return XisoZarchive.CreateZar(isoFs, 0, output, removeUpdate: true, quiet: Logger.Quiet,
-                        compressor: CreateZarCompressor(zarLevel)) ? 0 : 1;
-                }
-
-                int rc = XisoZarchive.ConvertZarToIso(source, output, overwrite: true, removeUpdate);
-                if (rc == 0 && fileTime is { } convertedFileTime)
-                    XisoReader.SetFileTime(output, convertedFileTime);
-                return rc;
+                XisoConverter.Convert(source, output, outputFormat, conversionOptions);
+                return 0;
             },
             CliOutputGuard.CheckImageOutput,
             validation.Requested
-                ? (source, output) => CliValidation.Run(validation, source, output)
+                ? (source, output) => CliValidation.Run(validation, source, output, validationOptions)
                 : null);
     }
 
@@ -12446,17 +12472,19 @@ internal static class Program
                                                        split <image> [images...] [--size <bytes|half>] [--output <base>] [--batch <dir>]  Split ISO into sector-aligned
                                                                              .1.iso/.2.iso… parts (default 0xFF000000 = 4 GiB − 16 MiB FATX cap; 'half' splits in two).
                                                        join <first.1.iso> [...] [--output <file>]  Reassemble split parts (output validated as XISO).
-                                                       convert [--validate*] [--remove-update] [--file-time <v>|--deterministic] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso>
-                                                                             Convert ZArchive to ISO, ISO to ZArchive, a GOD container
-                                                                             to ISO/CCI/CISO, or an STFS package to ISO. Existing
-                                                                             outputs follow -y/-n. Image conversions preserve the
-                                                                             source volume FILETIME (STFS -> ISO defaults to now;
-                                                                             ZAR -> ISO defaults to 0); --file-time/--deterministic
-                                                                             applies when writing a plain .iso output (0 =
-                                                                             deterministic) and is rejected for ZAR/CCI/CISO outputs.
-                                                                             --batch <dir> --format iso|zar converts a whole
-                                                                             directory (default format: zar; --file-time/--deterministic
-                                                                             applies to --format iso only).
+                                                       convert [--validate*] [--remove-update] [--skip-sectors <n>] [--prepend-sectors <n>] [--file-time <v>|--deterministic]
+                                                               <src.zar|src.iso|xiso|img|cso|cci|god|stfs> <out.iso|out.cso|out.cci|out.zar>
+                                                                             Direct streaming conversion: plain/split ISO, CISO, CCI,
+                                                                             GOD/SVOD, STFS and ZAR sources to .iso, .cso, .cci or
+                                                                             .zar. Existing outputs follow -y/-n. No host directory
+                                                                             is extracted; a bounded temp ISO is used only where CISO/
+                                                                             CCI need a rewritable logical stream. --skip-sectors strips
+                                                                             a Redump video partition, --prepend-sectors writes empty
+                                                                             leading sectors, --remove-update filters $SystemUpdate,
+                                                                             and --file-time/--deterministic set/preserve the volume
+                                                                             FILETIME. ZAR output is deterministic and cannot represent
+                                                                             prepended sectors or a non-zero --file-time. --batch <dir>
+                                                                             --format iso|zar converts a whole directory (default zar).
                                                        Batch/multi-image reporting and naming:
                                                        --skip-existing      Extract/unpack/copy-out: skip files already on
                                                                             disk with matching sizes. Batch verbs: skip sources
@@ -12523,11 +12551,13 @@ internal static class Program
                                                                            begins N sectors (2048 bytes each) into the
                                                                            file. Use for Redump images where a video
                                                                            partition precedes the game partition.
-                                                                           Valid in extract, list, tree, rewrite, unpack, and filetime modes.
+                                                                           Valid in extract, list, tree, rewrite, unpack,
+                                                                           filetime, decompress and convert modes.
                                                      --prepend-sectors N  Write the output image with N empty sectors
                                                                            before the XISO filesystem, leaving room for
-                                                                           a video partition. Valid in create (-c) and
-                                                                           rewrite (-r) mode. Combine with --skip-sectors
+                                                                           a video partition. Valid in create (-c),
+                                                                           rewrite (-r), decompress and convert (except
+                                                                           ZAR output) modes. Combine with --skip-sectors
                                                                            for round-trip Redump-style reconstruction.
                                                      --layout <file>      Create (-c), --pack <dir> and build-image:
                                                                            place matching files/directories at the sectors
@@ -12547,10 +12577,12 @@ internal static class Program
                                                                           deterministic timestamp so identical input
                                                                           produces byte-identical output. Valid in
                                                                           create (-c), --pack, build-image, directory
-                                                                          compress, decompress and convert to .iso.
-                                                     --deterministic      Alias for --file-time 0, also accepted with
-                                                                           -r/rewrite, directory compress, decompress and
-                                                                           convert to .iso so repacking is reproducible.
+                                                                          compress, decompress and convert (non-ZAR
+                                                                          targets; ZAR accepts only 0/omitted).
+                                                     --deterministic      Alias for --file-time 0, accepted with
+                                                                           -r/rewrite, directory compress, decompress
+                                                                           and every convert target (ZAR is inherently
+                                                                           deterministic) so repacking is reproducible.
                                                      --strict-names       Fail before writing when a path component is
                                                                            over the Xbox 42-character limit or outside
                                                                            Latin-1; the default warns and packs. Use

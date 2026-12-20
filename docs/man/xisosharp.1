@@ -85,7 +85,7 @@ xisosharp \- create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc im
 \fBjoin\fR [\fB\-\-output\fR \fIfile\fR] \fIfirst.1.iso\fR [...]
 .br
 .B XISOSharp
-\fBconvert\fR [\fB\-\-file-time\fR \fIvalue\fR|\fB\-\-deterministic\fR] \fIsource\fR \fIoutput\fR [\fB\-y\fR|\fB\-n\fR]
+\fBconvert\fR [\fB\-\-validate*\fR] [\fB\-\-remove-update\fR] [\fB\-\-skip-sectors\fR \fIN\fR] [\fB\-\-prepend-sectors\fR \fIN\fR] [\fB\-\-file-time\fR \fIvalue\fR|\fB\-\-deterministic\fR] \fIsource\fR \fIoutput\fR [\fB\-y\fR|\fB\-n\fR]
 .SH DESCRIPTION
 .B XISOSharp
 is a pure managed .NET tool for Xbox disc images. It is a port of
@@ -256,13 +256,18 @@ Split a plain ISO into sector-aligned parts.
 Reassemble split parts and validate the result.
 .TP
 .B convert \fIsource\fR \fIoutput\fR
-Convert between ISO and ZAR, decompress a GOD container to ISO/CISO/CCI, or
-convert an XBLA/XBLIG STFS package to an optimized ISO (extract and repack;
-the package is not modified). Image conversions preserve the source volume
-FILETIME where the format carries it (ZAR synthesizes deterministic \fI0\fR);
-\fB\-\-file-time\fR/\fB\-\-deterministic\fR apply when writing a plain
-\fI.iso\fR output (including \fB\-\-batch \-\-format iso\fR) and are rejected
-for ZAR/CCI/CISO outputs.
+Direct streaming conversion from plain ISO/Redump, split ISO, CISO, CCI, GOD,
+ZAR and XBLA/XBLIG STFS sources to \fI.iso\fR, \fI.cso\fR, \fI.cci\fR or
+\fI.zar\fR without extracting a host directory (STFS is read lazily from its
+file table; a bounded temporary ISO is used only where CISO/CCI need a
+seekable rewritten stream). \fB\-\-remove-update\fR, \fB\-\-skip-sectors\fR and
+\fB\-\-prepend-sectors\fR apply during the transform; image conversions
+preserve the source volume FILETIME where the format carries it (ZAR
+synthesizes deterministic \fI0\fR and rejects non-zero \fB\-\-file-time\fR
+and \fB\-\-prepend-sectors\fR). ZAR output is inherently deterministic;
+\fB\-\-file-time\fR/\fB\-\-deterministic\fR apply to ISO/CISO/CCI outputs.
+Inline validation honors the transform options. Output paths that match any
+part of the source container are refused before writing.
 .SH OPTIONS
 .SS General
 .TP
@@ -313,7 +318,8 @@ Print usage and exit 0.
 .TP
 .B \-\-skip-sectors \fIN\fR
 Treat the XISO filesystem as starting \fIN\fR sectors into the file (Redump
-images with a video partition).
+images with a video partition). Accepted by extraction/listing/rewrite/unpack,
+decompress and convert (except STFS packages).
 .TP
 .B \-\-skip-existing
 Skip files that already exist with matching sizes (resume an interrupted
@@ -411,6 +417,8 @@ Report whether the optimized tag is present.
 .TP
 .B \-\-prepend-sectors \fIN\fR
 Write \fIN\fR empty sectors before the XISO filesystem (video-partition room).
+Accepted by create, rewrite, decompress and convert to ISO/CISO/CCI; ZAR
+output cannot represent prepended sectors.
 .TP
 .B \-\-layout \fIfile\fR
 Pack entries at the sectors named by a sector-layout JSON/text file.
@@ -421,11 +429,14 @@ extract-xiso parity defaults.
 .TP
 .B \-\-file-time \fIvalue\fR
 Fixed FILETIME for create, pack, build-image, directory compress, decompress
-and plain-\fI.iso\fR convert outputs (ISO-8601, raw, hex, \fInow\fR or \fI0\fR).
+and convert to ISO/CISO/CCI (ISO-8601, raw, hex, \fInow\fR or \fI0\fR). ZAR
+output accepts only \fI0\fR or an omitted value because the archive does not
+store a volume descriptor.
 .TP
 .B \-\-deterministic
 Alias for \fB\-\-file-time 0\fR; also accepted for rewrite, directory
-compress, decompress and convert to \fI.iso\fR.
+compress, decompress and every convert target (ZAR is inherently
+deterministic).
 .TP
 .B \-\-strict-names
 Fail before writing when a path component exceeds the Xbox 42-character limit

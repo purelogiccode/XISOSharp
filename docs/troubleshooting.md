@@ -166,11 +166,12 @@ destination path and this fix instead of surfacing the raw Windows message.
 ### `Cannot rewrite STFS package ...` / converting an STFS package
 
 An XBLA/XBLIG STFS package is a file table, not a sector image, so it cannot be
-rewritten in place. Convert it to a new optimized ISO with
-`XISOSharp convert <package> <out.iso>` or
-`XisoReader.Rewrite(package, outputDirectory, out isoPath)`: the package file
-table is extracted to a temporary directory and packed with
-`XisoWriter.CreateXiso`. The source package is only read.
+rewritten in place. Convert it directly with `XISOSharp convert <package>`
+to `.iso`/`.cso`/`.cci`/`.zar`: `XisoConverter` streams the package file table
+without extracting a host directory (CISO/CCI rewrite stages use a bounded temp
+file). For the legacy extract-and-repack optimized ISO path use
+`XisoReader.Rewrite(package, outputDirectory, out isoPath)`; the source package
+is only read.
 
 ### `petrify` battle Skipped: oracle emits unreadable skeleton
 

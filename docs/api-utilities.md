@@ -11,6 +11,7 @@ helpers, format constants, records, enums, delegates, and exceptions.
 - [XisoExplorer & XisoAttributes](#xisoexplorer--xisoattributes)
 - [Constants](#constants)
 - [XisoValidator](#xisovalidator)
+- [XisoConverter](#xisoconverter)
 - [XisoDiscInfo](#xisodiscinfo)
 - [XisoDat](#xisodat)
 - [XisoNameRules](#xisonamerules)
@@ -149,6 +150,7 @@ Overloads: `VerifyXiso(IBlockDevice)`, `AuditXiso(IBlockDevice)` (plus `AuditXis
 | `XisoDat` | `Parse` / `Verify`: Redump-style XML DAT (`game/rom` size + MD5/SHA-1/CRC32) matching with verified/ambiguous/not-in-DAT and missing-entry reports |
 | `SymlinkMode` | `Follow` (default), `Skip` or `Reject` for create/pack/remap/Apply source walks |
 | `XisoImageSource` | `TryDetect` / `IsSupportedImage` / `IsCompressedImage` / `IsGodImage` / `OpenRead` / `OpenBlockDevice` / `StripImageSuffix` across ISO, split ISO, CISO, CCI, GOD/SVOD, ZAR and STFS packages; split recognition validates contiguous parts and rejects missing/mixed/malformed parts (including multi-digit CCI parts) with clear `InvalidDataException` diagnostics |
+| `XisoConverter` / `XisoConversionOptions` / `XisoConversionFormat` | Direct stream/transcode pipelines from sector/STFS sources to ISO, CISO, CCI or ZAR with `SkipSectors`, `PrependSectors`, `RemoveSystemUpdate`, deterministic FILETIME, compression codecs, progress/cancellation and bounded temp only for seekable CISO/CCI rewrite stages |
 
 See [Archival](archival.md) and [Compression](compression.md).
 
@@ -283,15 +285,39 @@ already-masked `ExplorerNode.Attributes` / `EntryInfo.Attributes`.
 | Method | Description |
 |---|---|
 | `ValidationResult ValidateConversion(string sourcePath, string outputPath, bool verifyChecksums = false)` | Compare two trees' file counts, paths, sizes, and optional SHA-256. Either side may be ISO, CISO/CCI (single or split), a split plain-ISO set, GOD, STFS package, `.zar` archive, or a host directory. When `Logger.MediaEnable` is enabled, the expected `.xbe` media-enable patch is accepted during checksum comparison |
-| `ValidationResult ValidateConversion(string sourcePath, string outputPath, XisoValidationOptions options)` | Same with explicit `VerifyChecksums`, directory `ExcludePatterns`/`RemoveSystemUpdate`/`SymlinkMode`, and `RemapRules` (build-image mapping) |
+| `ValidationResult ValidateConversion(string sourcePath, string outputPath, XisoValidationOptions options)` | Same with explicit `VerifyChecksums`, directory `ExcludePatterns`/`RemoveSystemUpdate`/`SymlinkMode`, `RemapRules` (build-image mapping), and `SkipSectors`/`OutputSkipSectors` for source/output Redump/prepended offsets |
 | `ValidationResult ValidateConversion(Stream source, string sourceName, Stream output, string outputName, XisoValidationOptions? options = null)` / `IBlockDevice` pair | Compare two already-open logical image streams or block-device views; both remain open |
 | `void LogResult(ValidationResult result, string sourcePath, string outputPath, bool checksumsVerified = false)` | Print the `[VALIDATE]` summary (checksum line reports `MATCH (SHA-256 verified)` or `SKIPPED`) |
 | `void WriteReport(ValidationResult result, string sourcePath, string outputPath, string reportPath)` | Write a JSON report |
 
 `XisoValidationOptions` (in `XISOSharp.Models`) carries `VerifyChecksums`,
-`ExcludePatterns`, `RemoveSystemUpdate`, `SymlinkMode` and `RemapRules` for
-directory/remapped sources. `Logger.MediaEnable` defaults to `true` (matching
+`ExcludePatterns`, `RemoveSystemUpdate`, `SymlinkMode`, `RemapRules`,
+`SkipSectors` (source offset) and `OutputSkipSectors` (prepended output offset).
+`Logger.MediaEnable` defaults to `true` (matching
 `extract-xiso`); disable it to require strict byte-identical `.xbe` hashes.
+
+## XisoConverter
+
+`public static class XisoConverter` is the direct streaming conversion matrix
+used by the CLI `convert` verb.
+
+| Member | Description |
+|---|---|
+| `GetOutputFormat(string outputPath)` | Infer `Iso`/`Ciso`/`Cci`/`Zar` from `.iso`/`.xiso`/`.img`/`.cso`/`.cci`/`.zar` |
+| `Convert(string sourcePath, string outputPath, XisoConversionOptions? options = null)` | Convert to the format inferred from the output path |
+| `Convert(string sourcePath, string outputPath, XisoConversionFormat outputFormat, XisoConversionOptions? options = null)` | Convert to an explicit container; atomic temp output and input-part collision refusal |
+| `ConvertToIso` / `ConvertToCso` / `ConvertToCci` / `ConvertToZar` | Typed convenience overloads |
+| `Convert(Stream sourceImageStream, string sourceName, Stream outputStream, XisoConversionFormat outputFormat, XisoConversionOptions? options = null)` / `ConvertToIso(Stream, string, Stream, ...)` | Stream-to-stream direct transform for sector views (ISO/split/CISO/CCI/GOD/ZAR virtual) |
+
+`XisoConversionOptions` controls `SkipSectors`, `PrependSectors`,
+`RemoveSystemUpdate`, `FileTime` (`0` = deterministic), `PreserveAttributes`,
+`CisoLevel`, `CisoVersion`, `CciLevel`, `Jobs`, `ZarCompressor`, `Quiet`,
+`Progress`, `ZarProgress`, `CancellationToken` and `Log`. XBLA/XBLIG STFS
+sources use a lazy `ISourceFilesystem` over `StfsPackage.CopyTo` and support
+all four targets. Plain output is byte-copied when no rewrite option is active;
+rewrites/packs/compression stream directly. ZAR output rejects
+`PrependSectors > 0` and non-zero `FileTime` because the archive stores only
+the file tree.
 
 ## XisoDiscInfo
 

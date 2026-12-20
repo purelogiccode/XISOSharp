@@ -134,7 +134,10 @@ destination streams and `ISourceFilesystem` trees (`MemoryFilesystem` or custom
 virtual stores). ZArchive stores the file tree, not the volume descriptor, so
 the synthesized virtual ISO uses the deterministic FILETIME `0`; pass
 `--file-time <value>`/`--deterministic` to `convert` when writing a plain ISO
-from a `.zar` if another timestamp is needed.
+from a `.zar` if another timestamp is needed. `convert` can also pack GOD,
+STFS and container sources directly into `.zar` via `XisoConverter`
+(`--skip-sectors`/`--remove-update`/`--deterministic`; prepended sectors and
+non-zero FILETIME are rejected for ZAR output).
 
 Read side: `XisoZarchive.ListZar` (path or `Stream`, optional `removeUpdate`),
 `ExtractZar` (path or `Stream` source; host directory or `IFilesystem` target;

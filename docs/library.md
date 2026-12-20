@@ -97,6 +97,7 @@ Internal data structures stay in `XISOSharp.DataStructures`.
 | `XisoSkeleton.Apply` | Skeleton overlay: restore original file data into a petrified skeleton (path, stream or block-device sources/targets), optionally verifying the `.hash`; the exact inverse of `Petrify` |
 | `XbeAssets` | XBE logo / `$$XTIMAGE` / `$$XSIMAGE` extraction with BCL-only PNG and DDS output |
 | `XisoImageSource` / `XisoImageFormat` / `XisoImageSourceInfo` | Unified detection and open (`TryDetect`, `OpenRead`, `OpenBlockDevice`, `StripImageSuffix`) for ISO, split ISO, CISO, CCI, GOD/SVOD, split variants, ZAR and STFS packages |
+| `XisoConverter` / `XisoConversionOptions` / `XisoConversionFormat` | Direct streaming conversion matrix (`ISO/CISO/CCI/GOD/ZAR/STFS` → `ISO/CISO/CCI/ZAR`) with `SkipSectors`, `PrependSectors`, `RemoveSystemUpdate`, `FileTime`, CISO/CCI codec options, progress/cancellation and bounded temp only where container writers need a seekable rewritten stream |
 | `XisoCci` / `CciBlockDevice` | CCI/CCIM compression, extraction, stream APIs (`CompressStream`/`DecompressStream`), level capability profiles, default names and random access (CCISharp-backed) |
 | `XisoZarchive` / `ZarBlockDevice` | ZAR creation/listing/extraction/conversion from paths, streams, `IBlockDevice` views and `ISourceFilesystem` targets/sources; nested `$SystemUpdate` filtering, `IProgress` reports, cancellation, parallel extraction and virtual XISO view |
 | `VirtualXisoBlockDevice` | In-memory virtual XISO sector source over an `ISourceFilesystem` (or `FromDirectory`), with cached metadata, lazy file extents, `OpenRead` stream view and `WriteTo` materialization |
@@ -135,6 +136,12 @@ if (XisoImageSource.TryDetect(path, out XisoImageSourceInfo? info) && info is no
 using Stream image = XisoImageSource.OpenRead(@"C:\games\game.1.cci");
 using IBlockDevice dev = XisoImageSource.OpenBlockDevice(@"C:\games\game.1.iso");
 using IBlockDevice god = XisoImageSource.OpenBlockDevice(@"C:\games\4D5307E6"); // or its .data folder
+
+// Direct container transforms without extracting a host directory:
+XisoConverter.Convert(@"C:\games\4D5307E6", @"C:\games\game.cci",
+    new XisoConversionOptions { RemoveSystemUpdate = true, FileTime = 0 });
+XisoConverter.ConvertToZar(@"C:\games\game.redump.iso", @"C:\games\game.zar",
+    new XisoConversionOptions { SkipSectors = 16 });
 ```
 
 ## Open-once facade
@@ -162,7 +169,7 @@ AuditResult audit = image.Validate();
 | `Ciso` / `SplitCiso` | `.cso`/`.1.cso`, magic sniff fallback | `CisoBlockDevice` |
 | `Cci` / `SplitCci` | `.cci`/`.1.cci`, magic sniff fallback | `CciBlockDevice` |
 | `Zar` | `.zar` | Not a sector image; use `XisoZarchive.ExtractZar`/`ConvertZarToIso` |
-| `Stfs` | XContent/STFS header content (even when misnamed `.iso`) | Not a sector image; use `StfsSharp.StfsPackage` or `XisoReader.Rewrite` to convert to ISO |
+| `Stfs` | XContent/STFS header content (even when misnamed `.iso`) | Not a sector image; use `StfsSharp.StfsPackage`, `XisoConverter` (`convert`) for ISO/CISO/CCI/ZAR, or `XisoReader.Rewrite` for an optimized ISO |
 
 `OpenRead`/`OpenBlockDevice` throw `FileNotFoundException`, `InvalidDataException`
 or `NotSupportedException` (ZAR/STFS) rather than returning a partially valid view.

@@ -84,7 +84,7 @@ neither app depends on the XISOSharp compatibility facades removed in 1.9.0.
 |---|---|
 | [XISOSharp.Core](XISOSharp/) | Core library (`NuGet: XISOSharp`) - full read/write engine, `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15, strong-named |
 | [XISOSharp.Cli](XISOSharp.Cli/) | CLI/dotnet tool (`NuGet: XISOSharp.Cli`, command `xisosharp`; release bundle binary `XISOSharp(.exe)`) - extract-xiso-compatible flags + 35+ extra modes |
-| [XISOSharp.Tests](XISOSharp.Tests/) | xUnit suite (2384 passed / 1 opt-in skip on net11.0; 2300 / 1 on net8/9/10) - snapshot `test_fixture.iso` + corruption resilience + in-place repair + salvage rebuild + XBE/XEX parsing + XDBF/XSRC 360 title metadata + XBE logo/title/save images + disc-format identity + `MemoryBlockDevice` + `xdvdfs-cli` split-CSO interop + CCI/libCCI interop + split-ISO input + ZAR input + GOD/SVOD read-only input + XBLA/XBLIG STFS package listing/extraction + STFS-to-ISO conversion + SHA-1 hash-tree validation + StfsSharp integration + pathological TOC chains (list/tree/extract/rewrite/audit/ranges/repair/salvage/ZAR) + batch container conversion + JSON output/preallocation + explicit sector-layout packing + parallel extraction (ISO/CISO/split, resume, continue-on-error, CLI `--jobs`) + concurrent creation and extraction (independent overlapping creates, CWD-free writer and reader) + safe-extract name policy (reject/sanitize/skip) + GOD and XBLA/XBLIG header title metadata + disc/DAT/hash-sidecar/skeleton-overlay/name-rule/symlink/host-I/O suites + reference extract-xiso legacy-layout interop + unpack-resume/output-guard/`-d`-edge-case/stream-API/filesystem-destination/explorer/split-join/robustness/remap-escape/symlink coverage + process-runner/update-checker/overwrite-prompt/bug-report/internals/GUI-command/folder-picker coverage |
+| [XISOSharp.Tests](XISOSharp.Tests/) | xUnit suite (2511 passed / 4 skipped on net11.0; 2420 / 4 on net8/9/10) - snapshot `test_fixture.iso` + corruption resilience + in-place repair + salvage rebuild + XBE/XEX parsing + XDBF/XSRC 360 title metadata + XBE logo/title/save images + disc-format identity + `MemoryBlockDevice` + `xdvdfs-cli` split-CSO interop + CCI/libCCI interop + split-ISO input + ZAR input + GOD/SVOD read-only input + XBLA/XBLIG STFS package listing/extraction + STFS-to-ISO conversion + SHA-1 hash-tree validation + StfsSharp integration + pathological TOC chains (list/tree/extract/rewrite/audit/ranges/repair/salvage/ZAR) + batch container conversion + JSON output/preallocation + explicit sector-layout packing + parallel extraction (ISO/CISO/split, resume, continue-on-error, CLI `--jobs`) + concurrent creation and extraction (independent overlapping creates, CWD-free writer and reader) + safe-extract name policy (reject/sanitize/skip) + GOD and XBLA/XBLIG header title metadata + disc/DAT/hash-sidecar/skeleton-overlay/name-rule/symlink/host-I/O suites + reference extract-xiso legacy-layout interop + unpack-resume/output-guard/`-d`-edge-case/stream-API/filesystem-destination/explorer/split-join/robustness/remap-escape/symlink coverage + direct conversion pipeline (`XisoConverter`) matrix/transform/validation coverage + process-runner/update-checker/overwrite-prompt/bug-report/internals/GUI-command/folder-picker coverage |
 | [XISOSharp.Benchmarks](XISOSharp.Benchmarks/) | BenchmarkDotNet (AVL, Boyer-Moore, sector math) |
 | [XISOSharpTester](XISOSharpTester/) | WPF GUI — batch regression vs `extract-xiso.exe` |
 | [XISOSharp.BattleTests](XISOSharp.BattleTests/) | CLI-vs-reference battle harness over a random sample of real ISOs (default 1 of `H:\XBOXTest`, seeded): `extract-xiso.exe` (reference build `202609111233`; `list`/`extract`/`rewrite`), `xdvdfs.exe` 0.8.3 (`checksum`/`md5`/`unpack`/`pack`/`cso` round-trip), `xboxkit.exe` 0.7 (`petrify`/`video`/`random`/`seed`/`trim`/`wipe`/`zar`/`rebuild`) — outputs compared byte-for-byte, per-exe timings reported |
@@ -431,7 +431,11 @@ XISOSharp convert game.zar game.iso
 # GOD/SVOD read-only input (header file or its .data folder)
 XISOSharp -l "4D5307E6"                                     # list/extract/checksum/hash/validate
 XISOSharp decompress "4D5307E6" game.iso                    # -> title-named ISO by default
-XISOSharp convert "4D5307E6" game.cci                       # or .cso
+XISOSharp convert "4D5307E6" game.cci                       # or .cso/.zar
+
+# Direct conversion pipeline (ISO/split/CISO/CCI/GOD/ZAR/STFS -> ISO/CISO/CCI/ZAR)
+XISOSharp convert --skip-sectors 16 --remove-update --deterministic game.redump.iso game.cci -y
+XISOSharp convert --remove-update --deterministic game.stfs game.zar -y
 
 # Plain-ISO split/join (FATX-friendly) + deterministic checksum
 XISOSharp split --size half game.iso                        # -> game.1.iso/game.2.iso
@@ -670,6 +674,16 @@ if (XisoImageSource.TryDetect("game.1.cci", out XisoImageSourceInfo? source) && 
 using Stream imageView = XisoImageSource.OpenRead("game.1.cci"); // decompressed/concatenated view
 using IBlockDevice imageDev = XisoImageSource.OpenBlockDevice("game.1.iso");
 using var godVolume = StfsSharp.GodVolume.Open("4D5307E6"); // GOD header or its .data folder
+
+// Direct conversion pipeline: sector/STFS sources -> ISO/CISO/CCI/ZAR without a host directory
+XisoConverter.Convert("game.redump.iso", "game.cci", new XisoConversionOptions
+{
+    SkipSectors = 16,
+    RemoveSystemUpdate = true,
+    FileTime = 0, // deterministic
+});
+XisoConverter.ConvertToZar("package.stfs", "package.zar",
+    new XisoConversionOptions { RemoveSystemUpdate = true });
 
 // ZAR input: list, extract, convert, and the ISO-equivalent tree checksum
 IReadOnlyList<ZarEntry> zarEntries = XisoZarchive.ListZar("game.zar");

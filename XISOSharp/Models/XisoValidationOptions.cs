@@ -18,8 +18,23 @@ public sealed record XisoValidationOptions
     public IReadOnlyList<string>? ExcludePatterns { get; init; }
 
     /// <summary>
-    /// When <c>true</c>, a source directory is expected to omit
-    /// <c>**/$SystemUpdate/**</c> entries (matching the create-time <c>-s</c> flag).
+    /// Optional number of 2048-byte sectors skipped before the source image's
+    /// XISO filesystem (Redump/XGD video partition). <c>null</c> keeps automatic
+    /// header probing.
+    /// </summary>
+    public int? SkipSectors { get; init; }
+
+    /// <summary>
+    /// Optional number of 2048-byte sectors skipped before the output image's
+    /// XISO filesystem (for outputs produced with <c>--prepend-sectors</c>).
+    /// <c>null</c> keeps automatic header probing.
+    /// </summary>
+    public int? OutputSkipSectors { get; init; }
+
+    /// <summary>
+    /// When <c>true</c>, a source directory or image is expected to omit
+    /// <c>**/$SystemUpdate/**</c> entries (matching the create-time <c>-s</c> /
+    /// <c>--remove-update</c> flag).
     /// </summary>
     public bool RemoveSystemUpdate { get; init; }
 

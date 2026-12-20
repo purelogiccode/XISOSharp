@@ -247,6 +247,13 @@ NDJSON events while human logs stay on stderr.
 
 Multi-file handling: `compress` accepts `sourceDir` or `image.iso`; when given a directory it first builds an ISO (via `XisoWriter.CreateXiso` pipeline) then wraps via `CisoWriter`.
 
+Direct cross-container transforms use `XisoConverter` / `convert`: plain/split
+ISO, CISO, CCI, GOD and ZAR sources stream into ISO/CISO/CCI/ZAR without an
+extracted host directory (STFS uses a lazy `ISourceFilesystem`), applying
+`--skip-sectors`, `--prepend-sectors`, `--remove-update`, deterministic FILETIME
+and inline validation. A bounded temporary ISO file is created only when a
+CISO/CCI writer needs a seekable rewritten logical stream.
+
 ---
 
 ## API surface

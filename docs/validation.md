@@ -52,7 +52,7 @@ unreadable/unsupported validation exits `1`.
 | `-r` rewrite, `--pack <iso>` | source image (`.old`) → rewritten image |
 | `-c <dir>`, `--pack <dir>` | source directory → created image (`-X`, `-s` and `--symlink-mode` are mirrored) |
 | `build-image` | remapped source tree derived from the map rules → output image |
-| `convert` (single and `--batch`) | source ZAR/ISO/GOD/STFS → output ISO/ZAR/CCI/CSO |
+| `convert` (single and `--batch`) | source ISO/split/CISO/CCI/GOD/STFS/ZAR → output ISO/CSO/CCI/ZAR (`--skip-sectors`, `--remove-update` and output `--prepend-sectors` mirrored) |
 | `compress` (`cso`, `cci`), `decompress` (`uncso`, `decso`, `uncci`) (single and `--batch`) | source (directory/image/container) → output container/ISO |
 | `rebuild` | source XISO/ZAR → rebuilt Redump image |
 | `--wipe`, `--trim`, `--zar` (and aliases `--best`/`--all`/`--compress`) | each complete file-tree output those modes produce is validated against the source image |
@@ -70,10 +70,14 @@ failed, removes its incomplete/invalid output, and keeps the source when
 `--delete-source` was requested.
 
 > [!NOTE]
-> `--skip-sectors` / `--prepend-sectors` cannot be combined with validation flags —
-> the validator reads both images at their standard detected offsets (Redump game
-> partitions at known offsets are auto-detected, so the common case needs no
-> flags). The CLI rejects the combination explicitly (TODO #22).
+> `convert` accepts `--skip-sectors`, `--prepend-sectors` and `--remove-update`
+> together with inline validation; the CLI mirrors them through
+> `XisoValidationOptions.SkipSectors`, `OutputSkipSectors` and
+> `RemoveSystemUpdate`. Other conversion modes and standalone `validate` still
+> do not accept those transform flags alongside validation; Redump game
+> partitions at known offsets are auto-detected so the common case needs no
+> offset flag. `ValidateConversion` also honors `RemoveSystemUpdate` for image,
+> STFS and `.zar` sources (not just host directories).
 
 ## Directory and remapped inputs
 
@@ -91,10 +95,12 @@ walks it recursively:
 The library overload
 `ValidateConversion(sourcePath, outputPath, XisoValidationOptions)` exposes the
 same walking policies used by create (`ExcludePatterns`, `RemoveSystemUpdate`,
-`SymlinkMode`) and remap packing (`RemapRules`). Inline `-c` validation passes the
-command's excludes/`-s`/symlink mode automatically; inline `build-image` validation
-derives the expected tree from the map rules so renamed, filtered or reorganized
-trees compare cleanly.
+`SymlinkMode`) and remap packing (`RemapRules`), plus `SkipSectors` for a
+Redump/offset source image and `OutputSkipSectors` for a prepended output image.
+Inline `-c` validation passes the command's excludes/`-s`/symlink mode
+automatically; inline `convert` passes `--skip-sectors`, `--remove-update` and
+`--prepend-sectors`; inline `build-image` validation derives the expected tree
+from the map rules so renamed, filtered or reorganized trees compare cleanly.
 
 ## What is compared
 

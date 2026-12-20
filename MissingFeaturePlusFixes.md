@@ -88,8 +88,8 @@ not requests to duplicate those applications.
 | `INP-02` | Delete, rename/move, mkdir and attribute mutation in images | Missing | P2 |
 | `INP-03` | Copy-in from streams, `ISourceFilesystem`, `IBlockDevice`; container outputs; copy-in options | Partial | P1 |
 | `INP-04` | Transactional safety and progress/cancellation for patching | Enhancement | P2 |
-| `INP-05` | Direct transform pipelines (STFS/GOD/compressed/split → CISO/CCI/ZAR) without temp ISO | Missing | P2 |
-| `INP-06` | Timestamp/determinism parity for directory-based `compress`/`convert` | Partial | P2 |
+| `INP-05` | Direct transform pipelines (STFS/GOD/compressed/split → ISO/CISO/CCI/ZAR) without temp ISO/tree | Implemented | P2 |
+| `INP-06` | Timestamp/determinism parity for directory-based `compress`/`convert` | Implemented | P2 |
 | `FIX-01` | Rewrite `-s` removes `$SystemUpdate` contents but leaves the folder entry | Fix | P1 |
 
 ### `INP-01` — Growable in-place patching
@@ -207,8 +207,23 @@ not requests to duplicate those applications.
 - **Tests:** injected failure between data/table/header writes, no-backup
   rollback, cancellation at every stage.
 
-### `INP-05` — Direct transformation pipelines
+### `INP-05` - Direct transformation pipelines
 
+- **Status (2026-12-20): Implemented.** Added `XisoConverter` /
+  `XisoConversionOptions` / `XisoConversionFormat` and routed CLI `convert`
+  (single and batch) through the direct matrix: plain/Redump/split ISO, CISO,
+  CCI, GOD/SVOD, ZAR virtual views and STFS packages convert to `.iso`/`.cso`/
+  `.cci`/`.zar` without extracting a host directory. STFS uses a lazy
+  `ISourceFilesystem` over `StfsPackage.CopyTo`; sector views stream through
+  `XisoImageSource.OpenRead`; rewrites apply `SkipSectors`, `PrependSectors`,
+  `RemoveSystemUpdate` and deterministic FILETIME; plain output byte-copies
+  when no transform is active; a bounded temp ISO is used only where CISO/CCI
+  need a seekable rewritten stream. `convert` also accepts `--skip-sectors`,
+  `--prepend-sectors`, `--remove-update`, `--file-time`/`--deterministic` and
+  inline `--validate*` (validation options gained source/output skip offsets
+  and image `RemoveSystemUpdate` filtering), with unified input-part/output
+  collision guards. Covered by `XisoConverterTests` and
+  `CliConvertPipelineTests`.
 - **Workarounds observed:**
   - XISOStudio extracts STFS to a temporary ISO before compressing to CISO/CCI
     and repacks with `RepackWithoutSystemUpdate` for filtered conversions.
@@ -804,7 +819,7 @@ implementation is needed**.
 |---|---|---|---|
 | `STF-01` | Expose `StfsPackageInfo`/`GodVolumeInfo` layout and `Validate` reports in CLI/JSON | Enhancement | P2 |
 | `STF-02` | STFS/GOD progress/cancellation and extraction option parity | Enhancement | P2 |
-| `STF-03` | Direct STFS/GOD streaming pipelines to ISO/CISO/CCI/ZAR (`INP-05`) | Enhancement | P2 |
+| `STF-03` | Direct STFS/GOD streaming pipelines to ISO/CISO/CCI/ZAR (`INP-05`: implemented) | Implemented | P2 |
 | `STF-04` | Detection/factory/adapter reuse and public GOD adapter docs | Enhancement | P3 |
 | `STF-05` | Sibling integration-doc drift and XISOSharp contract docs | Enhancement | P3 |
 
@@ -833,9 +848,16 @@ implementation is needed**.
   `ExtractTo` is whole-call and throws on the first unsafe/truncated entry;
   per-entry recovery or parallel extraction would require upstream StfsSharp
   support (do not fake it in XISOSharp).
-- **`STF-03`:** `XisoReader.RewriteStfsPackage` extracts an STFS package to a
-  temporary directory and repacks it; direct STFS/GOD streaming pipelines
-  should consume `StfsPackage.CopyTo`/`ReadFileChunks` and
+- **`STF-03`:** **Status (2026-12-20): Implemented via `INP-05`.**
+  `XisoConverter` exposes STFS as a lazy `ISourceFilesystem` over
+  `StfsPackage.CopyTo` and packs it directly to ISO/CISO/CCI/ZAR (with a bounded
+  temp ISO only for CISO/CCI), sharing `--remove-update`, deterministic FILETIME
+  and validation policy with the sector/GOD/ZAR pipelines; GOD streams directly
+  through `XisoImageSource.OpenRead`. The older
+  `XisoReader.RewriteStfsPackage` temp-directory path remains for compatibility.
+- **`STF-03` detail (historical):** `XisoReader.RewriteStfsPackage` extracts an
+  STFS package to a temporary directory and repacks it; direct STFS/GOD streaming
+  pipelines should consume `StfsPackage.CopyTo`/`ReadFileChunks` and
   `GodVolumeStream`/`GodVolume` into ISO/CISO/CCI/ZAR without a temp tree
   (keeping bounded temp files only where the target format needs random
   access). Share naming, deterministic file time, skip-sectors and validation

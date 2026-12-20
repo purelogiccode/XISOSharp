@@ -884,11 +884,11 @@ Read and write the Windows FILETIME field of the volume descriptor
 `--set-filetime <image> <value>` (ISO-8601, decimal raw, `0x` hex, `'now'`,
 or `'0'`); `--file-time <value>` fixes the stamp at create time (`-c`,
 `--pack`, `build-image`, directory `compress`), overrides `decompress` output,
-and sets plain-ISO `convert` outputs (STFS repack, GOD/ZAR conversion, and
-`--batch --format iso`). Rewrite preserves the source timestamp unless
-`--deterministic` (or the `fileTime` overload) is used; CISO/CCI and GOD image
-conversions preserve the logical image bytes, while ZAR synthesizes deterministic
-`0` because the archive does not store the descriptor.
+and sets `convert` outputs (`XisoConverter`/CLI: ISO/CISO/CCI rewrites/packs;
+ZAR accepts only `0`/omitted because the archive stores no descriptor). Rewrite
+preserves the source timestamp unless `--deterministic` (or the `fileTime`
+overload) is used; CISO/CCI/GOD image conversions preserve the logical image
+bytes, while ZAR synthesizes deterministic `0`.
 
 ## Disc offset probing
 

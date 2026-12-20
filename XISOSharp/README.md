@@ -58,7 +58,11 @@ for strict byte-for-byte comparison. The 2.1.0 feature set adds
 extracts a single-file XBLA/XBLIG package's file table and repacks it as an
 optimized XISO, leaving the package untouched. Detection is content-based (the
 new `XisoImageFormat.Stfs`), so a package misnamed `.iso` is refused by the
-sector-image APIs with an actionable message. The 2.0.1 compatibility matrix
+sector-image APIs with an actionable message. New **direct conversion pipelines**
+(`XisoConverter`) convert plain/split ISO, CISO, CCI, GOD/SVOD, ZAR and STFS
+sources to ISO, CISO, CCI or ZAR without extracting a host directory, applying
+skip/prepend sectors, `$SystemUpdate` filtering, deterministic FILETIME and
+optional CLI validation. The 2.0.1 compatibility matrix
 remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15.
 The 1.9.1 GUI folder-picker fixes carry forward, and the drive-root/non-local
 selection fix resolves Avalonia's relative URIs through `TryGetLocalPath`.
@@ -112,6 +116,8 @@ Full documentation (getting started, CLI reference, archival workflows, library 
   - [Listing Files in an XISO](#listing-files-in-an-xiso)
   - [Rewriting an XISO](#rewriting-an-xiso)
   - [Creating an XISO from a Directory](#creating-an-xiso-from-a-directory)
+  - [Packing from a Source Filesystem](#packing-from-a-source-filesystem)
+  - [Direct conversion pipelines](#direct-conversion-pipelines)
 - [Auditing, Repairing, and Salvaging an XISO](#auditing-repairing-and-salvaging-an-xiso)
   - [Progress Reporting](#progress-reporting)
   - [Cancellation Support](#cancellation-support)
@@ -488,6 +494,20 @@ untouched:
 ```csharp
 int rc = XisoReader.Rewrite(@"C:\games\XBLA-title", @"C:\games\iso", out string? isoPath);
 // isoPath = C:\games\iso\XBLA-title.iso (a standard optimized XISO)
+```
+
+For direct STFS/GOD/container conversion to ISO, CISO, CCI or ZAR without a
+temporary directory, use `XisoConverter`:
+
+```csharp
+XisoConverter.Convert(@"C:\games\XBLA-title", @"C:\games\title.cci",
+    new XisoConversionOptions
+    {
+        RemoveSystemUpdate = true,
+        FileTime = 0, // deterministic
+    });
+XisoConverter.ConvertToZar(@"C:\games\game.redump.iso", @"C:\games\game.zar",
+    new XisoConversionOptions { SkipSectors = 16, RemoveSystemUpdate = true });
 ```
 
 `XisoChecksum.ComputeStfsChecksum` hashes the same sorted-path tree
@@ -1867,6 +1887,44 @@ file streams as copy sources, and file-path, writable `Stream` or
 `IBlockDevice` targets. For containers, split sets, GOD/STFS and ZAR sources,
 `CopyIntoNewImage` repacks the patched tree into a new plain ISO without
 mutating the source.
+
+### Direct conversion pipelines
+
+`XisoConverter` provides the same streaming conversion matrix as the CLI's
+`convert` verb: plain/Redump/split ISO, CISO, CCI, GOD/SVOD, ZAR and XBLA/XBLIG
+STFS sources to ISO, CISO, CCI or ZAR. Sector sources stream through
+`XisoImageSource.OpenRead`; STFS is exposed as a lazy `ISourceFilesystem` over
+`StfsPackage.CopyTo`. No host directory is extracted; a bounded temporary ISO
+file is used only where CISO/CCI need a seekable rewritten logical stream.
+
+```csharp
+using XISOSharp.Models;
+
+XisoConverter.Convert(@"C:\games\game.redump.iso", @"C:\games\game.cso",
+    new XisoConversionOptions
+    {
+        SkipSectors = 16,
+        RemoveSystemUpdate = true,
+        FileTime = 0,
+        CisoLevel = 9,
+    });
+
+using MemoryStream isoStream = new();
+XisoConverter.ConvertToIso(
+    File.OpenRead(@"C:\games\game.1.cci"),
+    "game.1.cci",
+    isoStream,
+    new XisoConversionOptions { FileTime = 0 });
+```
+
+`XisoConversionFormat` selects `Iso`, `Ciso`, `Cci` or `Zar` explicitly (or
+`GetOutputFormat(path)` infers it from the extension). ZAR output is inherently
+deterministic and rejects prepended sectors or a non-zero `FileTime`.
+`XisoValidationOptions.SkipSectors`, `OutputSkipSectors` and
+`RemoveSystemUpdate` let `XisoValidator.ValidateConversion` compare transformed
+Redump/filtered trees. The CLI `convert` verb (including the GUI ZAR tab) routes
+through this pipeline; image/container outputs use atomic temp files and
+refuse paths that collide with any source container part.
 
 ### Sparse Outputs
 

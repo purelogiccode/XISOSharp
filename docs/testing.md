@@ -92,6 +92,7 @@ Highlights:
 | Redump DAT verification (`XisoDat` parse/verify, verified/ambiguous/not-in-DAT/missing, CLI text/JSON) | `XisoDatTests.cs` |
 | GUI Xbox 360 tab (GOD/STFS argv parity, title panel formatting, asset builder) | `GuiXbox360Tests.cs`, `MainViewModelTests.cs`, `CliCommandsTests.cs` |
 | CLI conversion FILETIME parity and GUI-01 safety/policy options | `CliConversionFileTimeTests.cs`, `BacklogBatch5Tests.cs`, `CliCommandsTests.cs`, `MainViewModelTests.cs` |
+| Direct container/STFS conversion pipelines (`INP-05`) | `XisoConverterTests.cs`, `CliConvertPipelineTests.cs` |
 
 Conventions:
 

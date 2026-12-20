@@ -398,8 +398,9 @@ sources are pinned:
    `RemapFilesystem.BuildImage`; the default `null` keeps current-time (create)
    or source-preserved (rewrite) behavior. CLI: `--file-time <value>` on create
    (`-c`), `--pack`, `build-image`, directory `compress`, `decompress`, and
-   plain-`.iso` `convert` outputs (values: ISO-8601, decimal raw, `0x` hex,
-   `'now'`, `'0'` - same syntax as `--set-filetime`).
+   `convert` ISO/CISO/CCI outputs (values: ISO-8601, decimal raw, `0x` hex,
+   `'now'`, `'0'` - same syntax as `--set-filetime`); ZAR output accepts only
+   `0` or an omitted value.
 
 ## CISO
 

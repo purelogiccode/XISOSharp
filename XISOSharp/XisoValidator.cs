@@ -78,8 +78,9 @@ public static class XisoValidator
             throw new ArgumentException("Source and output streams must be different.", nameof(outputStream));
 
         options ??= new XisoValidationOptions();
-        ValidationSide sourceSide = ValidationSide.OpenStream(sourceStream, sourceName);
-        ValidationSide outputSide = ValidationSide.OpenStream(outputStream, outputName);
+        ValidationSide sourceSide = ValidationSide.OpenStream(sourceStream, sourceName, options, options.SkipSectors);
+        ValidationSide outputSide = ValidationSide.OpenStream(outputStream, outputName, options,
+            options.OutputSkipSectors);
         return ValidateSides(sourceSide, outputSide, options);
     }
 
@@ -277,7 +278,7 @@ public static class XisoValidator
     private static void CollectEntries(string isoPath, string currentPath, List<FileTreeEntry> entries,
         // Threaded recursion-depth bound (#16 hardening); kept explicit by design.
         // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
-        int depth = 0)
+        int depth = 0, bool removeSystemUpdate = false)
     {
         // Hardening (#16): bound subdirectory descent - a corrupt subdir cycle
         // previously recursed until the stack overflowed.
@@ -291,12 +292,18 @@ public static class XisoValidator
 
         foreach (EntryInfo entry in dirEntries)
         {
+            if (removeSystemUpdate && entry.IsDirectory &&
+                string.Equals(entry.Name, "$SystemUpdate", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             string fullPath = currentPath.TrimEnd('/') + "/" + entry.Name;
 
             if (entry.IsDirectory)
             {
                 entries.Add(new FileTreeEntry(fullPath, 0, true));
-                CollectEntries(isoPath, fullPath, entries, depth + 1);
+                CollectEntries(isoPath, fullPath, entries, depth + 1, removeSystemUpdate);
             }
             else
             {
@@ -307,7 +314,7 @@ public static class XisoValidator
 
     // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
     private static void CollectEntries(Stream imageStream, string imageName, string currentPath,
-        List<FileTreeEntry> entries, int depth = 0)
+        List<FileTreeEntry> entries, int? skipSectors = null, bool removeSystemUpdate = false, int depth = 0)
     {
         if (depth > Constants.MaxTocDepth)
         {
@@ -315,14 +322,21 @@ public static class XisoValidator
                 $"invalid TOC entry at '{currentPath}': maximum directory depth {Constants.MaxTocDepth} exceeded (possible directory cycle).");
         }
 
-        IReadOnlyList<EntryInfo> dirEntries = XisoReader.ListDirectory(imageStream, imageName, currentPath);
+        IReadOnlyList<EntryInfo> dirEntries =
+            XisoReader.ListDirectory(imageStream, imageName, currentPath, skipSectors);
         foreach (EntryInfo entry in dirEntries)
         {
+            if (removeSystemUpdate && entry.IsDirectory &&
+                string.Equals(entry.Name, "$SystemUpdate", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
             string fullPath = currentPath.TrimEnd('/') + "/" + entry.Name;
             if (entry.IsDirectory)
             {
                 entries.Add(new FileTreeEntry(fullPath, 0, true));
-                CollectEntries(imageStream, imageName, fullPath, entries, depth + 1);
+                CollectEntries(imageStream, imageName, fullPath, entries, skipSectors, removeSystemUpdate, depth + 1);
             }
             else
             {
@@ -332,21 +346,25 @@ public static class XisoValidator
     }
 
     private static byte[]? ComputeStreamFileHashWithMediaEnablePatch(Stream imageStream, string imageName,
-        string internalPath)
+        string internalPath, int? skipSectors = null)
     {
-        EntryInfo? entry = XisoReader.GetEntryInfo(imageStream, imageName, internalPath);
+        EntryInfo? entry = XisoReader.GetEntryInfo(imageStream, imageName, internalPath, skipSectors);
         if (entry is null || entry.IsDirectory)
             return null;
         if (entry.FileSize == 0)
             return MediaEnableHasher.ComputeHash(HashAlgorithmName.SHA256, 0, static (_, _, _) => 0);
 
-        VolumeInfo volume = XisoReader.GetVolumeInfo(imageStream, imageName);
+        VolumeInfo volume = XisoReader.GetVolumeInfo(imageStream, imageName, skipSectors);
         if (!volume.IsValid)
             throw new XisoFormatException($"Not a valid XISO: {imageName}");
         imageStream.Seek(((long)entry.StartSector * Constants.SectorSize) + volume.DiscLseek, SeekOrigin.Begin);
         return MediaEnableHasher.ComputeHash(HashAlgorithmName.SHA256, entry.FileSize,
             (buffer, offset, count) => imageStream.Read(buffer, offset, count));
     }
+
+    private static bool IsSystemUpdatePath(string path) =>
+        path.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries)
+            .Any(static segment => string.Equals(segment, "$SystemUpdate", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>
     /// Logs the validation result to the console using the [VALIDATE] prefix.
@@ -521,25 +539,28 @@ public static class XisoValidator
 
         internal byte[]? ComputePatchedHash(string internalPath) => _computePatchedHash(internalPath);
 
-        internal static ValidationSide OpenStream(Stream imageStream, string imageName)
+        internal static ValidationSide OpenStream(Stream imageStream, string imageName,
+            XisoValidationOptions options, int? skipSectors)
         {
             List<FileTreeEntry> entries = [];
-            CollectEntries(imageStream, imageName, "/", entries);
+            CollectEntries(imageStream, imageName, "/", entries, skipSectors, options.RemoveSystemUpdate);
             return new ValidationSide(
                 entries,
-                path => XisoReader.ComputeFileHash(imageStream, imageName, path, HashAlgorithmName.SHA256),
-                path => ComputeStreamFileHashWithMediaEnablePatch(imageStream, imageName, path));
+                path => XisoReader.ComputeFileHash(imageStream, imageName, path, HashAlgorithmName.SHA256,
+                    skipSectors),
+                path => ComputeStreamFileHashWithMediaEnablePatch(imageStream, imageName, path, skipSectors));
         }
 
         internal static ValidationSide Open(string path, XisoValidationOptions options, bool isSource)
         {
+            int? skipSectors = isSource ? options.SkipSectors : options.OutputSkipSectors;
             if (Directory.Exists(path))
             {
                 // A GOD .data directory is a container, not a host source folder.
                 if (XisoImageSource.TryDetect(path, out XisoImageSourceInfo? info) &&
                     info is not null && info.Format == XisoImageFormat.God)
                 {
-                    return CreateImageSide(path);
+                    return CreateImageSide(path, options, skipSectors);
                 }
 
                 return CreateDirectorySide(path, options, isSource);
@@ -547,32 +568,57 @@ public static class XisoValidator
 
             if (StfsSharp.StfsPackage.IsStfsPackage(path))
             {
-                return CreateStfsSide(path);
+                return CreateStfsSide(path, options);
             }
 
             if (IsZarPath(path))
             {
-                return CreateZarSide(path);
+                return CreateZarSide(path, options);
             }
 
-            return CreateImageSide(path);
+            return CreateImageSide(path, options, skipSectors);
         }
 
-        private static ValidationSide CreateImageSide(string isoPath)
+        private static ValidationSide CreateImageSide(string isoPath, XisoValidationOptions options,
+            int? skipSectors)
         {
             List<FileTreeEntry> entries = [];
-            CollectEntries(isoPath, "/", entries);
+            if (skipSectors.HasValue)
+            {
+                using (Stream stream = XisoImageSource.OpenRead(isoPath))
+                {
+                    CollectEntries(stream, isoPath, "/", entries, skipSectors, options.RemoveSystemUpdate);
+                }
+
+                return new ValidationSide(
+                    entries,
+                    path =>
+                    {
+                        using Stream stream = XisoImageSource.OpenRead(isoPath);
+                        return XisoReader.ComputeFileHash(stream, isoPath, path, HashAlgorithmName.SHA256,
+                            skipSectors);
+                    },
+                    path =>
+                    {
+                        using Stream stream = XisoImageSource.OpenRead(isoPath);
+                        return ComputeStreamFileHashWithMediaEnablePatch(stream, isoPath, path, skipSectors);
+                    });
+            }
+
+            CollectEntries(isoPath, "/", entries, removeSystemUpdate: options.RemoveSystemUpdate);
             return new ValidationSide(
                 entries,
                 path => XisoReader.ComputeFileHash(isoPath, path, HashAlgorithmName.SHA256),
                 path => XisoReader.ComputeFileHashWithMediaEnablePatch(isoPath, path, HashAlgorithmName.SHA256));
         }
 
-        private static ValidationSide CreateZarSide(string zarPath)
+        private static ValidationSide CreateZarSide(string zarPath, XisoValidationOptions options)
         {
             List<FileTreeEntry> entries = [];
             foreach (ZarEntry entry in XisoZarchive.ListZar(zarPath))
             {
+                if (options.RemoveSystemUpdate && IsSystemUpdatePath(entry.Path))
+                    continue;
                 entries.Add(new FileTreeEntry(entry.Path, (long)entry.Size, entry.IsDirectory));
             }
 
@@ -582,13 +628,15 @@ public static class XisoValidator
                 path => XisoZarchive.ComputeFileHashWithMediaEnablePatch(zarPath, path, HashAlgorithmName.SHA256));
         }
 
-        private static ValidationSide CreateStfsSide(string packagePath)
+        private static ValidationSide CreateStfsSide(string packagePath, XisoValidationOptions options)
         {
             List<FileTreeEntry> entries = [];
             using (StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(packagePath))
             {
                 foreach (StfsSharp.Models.StfsEntry entry in package.Entries)
                 {
+                    if (options.RemoveSystemUpdate && IsSystemUpdatePath(entry.Path))
+                        continue;
                     string path = "/" + entry.Path.TrimStart('/');
                     entries.Add(new FileTreeEntry(path, entry.IsDirectory ? 0 : entry.Size, entry.IsDirectory));
                 }

@@ -78,6 +78,7 @@ C:XISOSharp.Models.Xgd1ChallengeEntry(System.Byte,System.Byte,System.UInt32,Syst
 C:XISOSharp.Models.Xgd2ChallengeEntry(System.Byte,System.Byte,System.Byte,System.Byte,System.UInt32,System.UInt32,System.Int32)
 C:XISOSharp.Models.XisoAuditOptions()
 C:XISOSharp.Models.XisoCciEncodingProfile(System.Int32,XISOSharp.Models.XisoCciEncoder,System.Int32,XISOSharp.Models.XisoCciParity,System.String)
+C:XISOSharp.Models.XisoConversionOptions()
 C:XISOSharp.Models.XisoDiscLayout(System.String,XISOSharp.XisoImageFormat,System.Boolean,System.Int64,System.Int64,XISOSharp.Models.VolumeInfo,System.String,System.String,System.Nullable<System.Int32>,System.Boolean,System.String,System.Nullable<System.Int32>,System.String,System.String,XISOSharp.Models.DiscPartition,XISOSharp.Models.DiscPartition,XISOSharp.Models.DiscPartition,XISOSharp.Models.DiscPhysicalFormatInfo,System.String,System.Collections.Generic.IReadOnlyList<XISOSharp.Models.DiscSecuritySectorRange>,System.Collections.Generic.IReadOnlyList<System.String>)
 C:XISOSharp.Models.XisoExplorerOptions()
 C:XISOSharp.Models.XisoLayoutEntry(System.String,System.UInt32,System.Nullable<System.UInt32>,System.Nullable<System.UInt32>,System.Nullable<System.Boolean>)
@@ -297,6 +298,11 @@ F:XISOSharp.XgdTables.WavePvd:System.String[]
 F:XISOSharp.XgdTables.XisoLength:System.Int64[]
 F:XISOSharp.XgdTables.XisoOffset:System.Int64[]
 F:XISOSharp.XisoCci.DefaultSplitBytes:System.Int64
+F:XISOSharp.XisoConversionFormat.Cci:XISOSharp.XisoConversionFormat
+F:XISOSharp.XisoConversionFormat.Ciso:XISOSharp.XisoConversionFormat
+F:XISOSharp.XisoConversionFormat.Iso:XISOSharp.XisoConversionFormat
+F:XISOSharp.XisoConversionFormat.Zar:XISOSharp.XisoConversionFormat
+F:XISOSharp.XisoConversionFormat.value__:System.Int32
 F:XISOSharp.XisoDetectionFailure.AccessDenied:XISOSharp.XisoDetectionFailure
 F:XISOSharp.XisoDetectionFailure.EmptyPath:XISOSharp.XisoDetectionFailure
 F:XISOSharp.XisoDetectionFailure.InvalidMagic:XISOSharp.XisoDetectionFailure
@@ -678,6 +684,11 @@ M:XISOSharp.Models.XisoCciEncodingProfile.Equals(System.Object)->System.Boolean
 M:XISOSharp.Models.XisoCciEncodingProfile.Equals(XISOSharp.Models.XisoCciEncodingProfile)->System.Boolean
 M:XISOSharp.Models.XisoCciEncodingProfile.GetHashCode()->System.Int32
 M:XISOSharp.Models.XisoCciEncodingProfile.ToString()->System.String
+M:XISOSharp.Models.XisoConversionOptions.<Clone>$()->XISOSharp.Models.XisoConversionOptions
+M:XISOSharp.Models.XisoConversionOptions.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.XisoConversionOptions.Equals(XISOSharp.Models.XisoConversionOptions)->System.Boolean
+M:XISOSharp.Models.XisoConversionOptions.GetHashCode()->System.Int32
+M:XISOSharp.Models.XisoConversionOptions.ToString()->System.String
 M:XISOSharp.Models.XisoDiscLayout.<Clone>$()->XISOSharp.Models.XisoDiscLayout
 M:XISOSharp.Models.XisoDiscLayout.Deconstruct(out System.String,out XISOSharp.XisoImageFormat,out System.Boolean,out System.Int64,out System.Int64,out XISOSharp.Models.VolumeInfo,out System.String,out System.String,out System.Nullable<System.Int32>,out System.Boolean,out System.String,out System.Nullable<System.Int32>,out System.String,out System.String,out XISOSharp.Models.DiscPartition,out XISOSharp.Models.DiscPartition,out XISOSharp.Models.DiscPartition,out XISOSharp.Models.DiscPhysicalFormatInfo,out System.String,out System.Collections.Generic.IReadOnlyList<XISOSharp.Models.DiscSecuritySectorRange>,out System.Collections.Generic.IReadOnlyList<System.String>)->System.Void
 M:XISOSharp.Models.XisoDiscLayout.Equals(System.Object)->System.Boolean
@@ -853,6 +864,15 @@ M:XISOSharp.XisoChecksum.ComputeZarChecksum(System.String,System.Boolean,System.
 M:XISOSharp.XisoChecksum.ComputeZarChecksum(System.String,System.Threading.CancellationToken)->System.Byte[]
 M:XISOSharp.XisoChecksum.ComputeZarChecksumHex(System.String,System.Boolean,System.Threading.CancellationToken)->System.String
 M:XISOSharp.XisoChecksum.ComputeZarChecksumHex(System.String,System.Threading.CancellationToken)->System.String
+M:XISOSharp.XisoConverter.Convert(System.IO.Stream,System.String,System.IO.Stream,XISOSharp.XisoConversionFormat,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.Convert(System.String,System.String,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.Convert(System.String,System.String,XISOSharp.XisoConversionFormat,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.ConvertToCci(System.String,System.String,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.ConvertToCso(System.String,System.String,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.ConvertToIso(System.IO.Stream,System.String,System.IO.Stream,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.ConvertToIso(System.String,System.String,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.ConvertToZar(System.String,System.String,XISOSharp.Models.XisoConversionOptions)->System.Void
+M:XISOSharp.XisoConverter.GetOutputFormat(System.String)->XISOSharp.XisoConversionFormat
 M:XISOSharp.XisoDat.ExpandImageInputs(System.Collections.Generic.IReadOnlyList<System.String>,System.Boolean)->System.Collections.Generic.IReadOnlyList<System.String>
 M:XISOSharp.XisoDat.Parse(System.IO.Stream,System.String,System.Threading.CancellationToken)->System.Collections.Generic.IReadOnlyList<XISOSharp.DatRom>
 M:XISOSharp.XisoDat.Parse(System.String,System.Threading.CancellationToken)->System.Collections.Generic.IReadOnlyList<XISOSharp.DatRom>
@@ -1627,6 +1647,21 @@ P:XISOSharp.Models.XisoCciEncodingProfile.Description:System.String:get;set;
 P:XISOSharp.Models.XisoCciEncodingProfile.Encoder:XISOSharp.Models.XisoCciEncoder:get;set;
 P:XISOSharp.Models.XisoCciEncodingProfile.Level:System.Int32:get;set;
 P:XISOSharp.Models.XisoCciEncodingProfile.ReferenceParity:XISOSharp.Models.XisoCciParity:get;set;
+P:XISOSharp.Models.XisoConversionOptions.CancellationToken:System.Threading.CancellationToken:get;set;
+P:XISOSharp.Models.XisoConversionOptions.CciLevel:System.Int32:get;set;
+P:XISOSharp.Models.XisoConversionOptions.CisoLevel:System.Int32:get;set;
+P:XISOSharp.Models.XisoConversionOptions.CisoVersion:System.Byte:get;set;
+P:XISOSharp.Models.XisoConversionOptions.FileTime:System.Nullable<System.UInt64>:get;set;
+P:XISOSharp.Models.XisoConversionOptions.Jobs:System.Int32:get;set;
+P:XISOSharp.Models.XisoConversionOptions.Log:XISOSharp.Logging.XisoLogOptions:get;set;
+P:XISOSharp.Models.XisoConversionOptions.PrependSectors:System.Nullable<System.Int32>:get;set;
+P:XISOSharp.Models.XisoConversionOptions.PreserveAttributes:System.Boolean:get;set;
+P:XISOSharp.Models.XisoConversionOptions.Progress:System.IProgress<XISOSharp.Models.ProgressInfo>:get;set;
+P:XISOSharp.Models.XisoConversionOptions.Quiet:System.Boolean:get;set;
+P:XISOSharp.Models.XisoConversionOptions.RemoveSystemUpdate:System.Boolean:get;set;
+P:XISOSharp.Models.XisoConversionOptions.SkipSectors:System.Nullable<System.Int32>:get;set;
+P:XISOSharp.Models.XisoConversionOptions.ZarCompressor:ZArchiveSharp.IZarBlockCompressor:get;set;
+P:XISOSharp.Models.XisoConversionOptions.ZarProgress:System.IProgress<ZArchiveSharp.Pipeline.ZarProgress>:get;set;
 P:XISOSharp.Models.XisoDiscLayout.DiscFormat:System.String:get;set;
 P:XISOSharp.Models.XisoDiscLayout.Dmi:XISOSharp.Models.DiscManufacturingInfo:get;set;
 P:XISOSharp.Models.XisoDiscLayout.FileLength:System.Int64:get;set;
@@ -1673,8 +1708,10 @@ P:XISOSharp.Models.XisoRebuildOptions.AllowMissingSecuritySectors:System.Boolean
 P:XISOSharp.Models.XisoRebuildOptions.AllowMissingVideo:System.Boolean:get;set;
 P:XISOSharp.Models.XisoRebuildOptions.Playable:XISOSharp.Models.XisoRebuildOptions:get;
 P:XISOSharp.Models.XisoValidationOptions.ExcludePatterns:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
+P:XISOSharp.Models.XisoValidationOptions.OutputSkipSectors:System.Nullable<System.Int32>:get;set;
 P:XISOSharp.Models.XisoValidationOptions.RemapRules:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.RemapRule>:get;set;
 P:XISOSharp.Models.XisoValidationOptions.RemoveSystemUpdate:System.Boolean:get;set;
+P:XISOSharp.Models.XisoValidationOptions.SkipSectors:System.Nullable<System.Int32>:get;set;
 P:XISOSharp.Models.XisoValidationOptions.SymlinkMode:XISOSharp.Models.SymlinkMode:get;set;
 P:XISOSharp.Models.XisoValidationOptions.VerifyChecksums:System.Boolean:get;set;
 P:XISOSharp.Models.XisoXrdDirectoryEntry.Offset:System.UInt32:get;set;
@@ -1895,6 +1932,7 @@ T:XISOSharp.Models.XisoAuditOptions
 T:XISOSharp.Models.XisoCciEncoder
 T:XISOSharp.Models.XisoCciEncodingProfile
 T:XISOSharp.Models.XisoCciParity
+T:XISOSharp.Models.XisoConversionOptions
 T:XISOSharp.Models.XisoDiscLayout
 T:XISOSharp.Models.XisoExplorerOptions
 T:XISOSharp.Models.XisoLayoutEntry
@@ -1928,6 +1966,8 @@ T:XISOSharp.XgdTables
 T:XISOSharp.XisoAttributes
 T:XISOSharp.XisoCci
 T:XISOSharp.XisoChecksum
+T:XISOSharp.XisoConversionFormat
+T:XISOSharp.XisoConverter
 T:XISOSharp.XisoDat
 T:XISOSharp.XisoDetectionDiagnostic
 T:XISOSharp.XisoDetectionFailure

@@ -108,8 +108,10 @@ byte-preserving Latin-1. The OS must still have long paths enabled
   supported for reading and writing but is legacy.
 - In-place `--repair`, `--copy-in`, `--set-filetime`, `-r` (rewrite) and `split`
   refuse compressed, GOD, STFS and split containers; decompress/join/extract
-  first. An STFS package can be converted to a new ISO with `convert` or
-  `XisoReader.Rewrite` (extract + repack); only the in-place rewrite is refused.
+  first. An STFS package can be converted to ISO/CISO/CCI/ZAR with
+  `convert`/`XisoConverter` (streaming from the package file table), or to an
+  optimized ISO with `XisoReader.Rewrite` (extract + repack); only the in-place
+  rewrite is refused.
 - `--copy-in` is fixed-size by default; pass `--allow-grow` (or
   `XisoPatchOptions.AllowGrow`) to append sectors and update the volume
   descriptor total-sector fields when a tightly packed image has no free space.
@@ -132,7 +134,10 @@ byte-preserving Latin-1. The OS must still have long paths enabled
   targets of `XisoPatcher.CopyIntoImage` do not create `.old` backups (the
   caller owns the snapshot). In-place patching still targets plain writable
   sector images; container/STFS/GOD/split sources can be patched to a new plain
-  ISO with `XisoPatcher.CopyIntoNewImage`.
+  ISO with `XisoPatcher.CopyIntoNewImage`. Direct conversion across ISO/split/
+  CISO/CCI/GOD/ZAR/STFS and ISO/CISO/CCI/ZAR targets is available through
+  `XisoConverter` (and CLI `convert`), using a bounded temp ISO only where the
+  CISO/CCI writers need a seekable rewritten stream.
 
 ## Platforms and support
 

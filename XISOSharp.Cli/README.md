@@ -30,9 +30,9 @@ XISOSharp.Cli`, command `xisosharp`) carries forward. The CLI behavior is
 unchanged apart from fixes, and the `net8.0`/`net9.0` SourceLink pin stays at
 10.0.403 so Release builds remain warning-free. The 2.1.0 feature set adds
 **STFS-to-ISO conversion**
-(`XISOSharp convert <package> <out.iso>`: extract the package file table, then
-repack it as an optimized XISO) and content-based STFS detection, including
-packages misnamed `.iso`. Host-I/O diagnostics now recognize the FAT32 4 GB
+(`XISOSharp convert <package> <out.iso>`; direct streaming conversion now also
+targets `.cso`/`.cci`/`.zar` through `XisoConverter`) and content-based STFS
+detection, including packages misnamed `.iso`. Host-I/O diagnostics now recognize the FAT32 4 GB
 limit. The tool still multi-targets .NET 8, .NET 9, .NET 10 and .NET 11 with
 C# 15. Release bundles remain Windows `.zip`, Linux `.tar.gz` and macOS
 `.dmg`, with the net11.0 executable. The 1.9.0 feature set carries forward:
@@ -143,7 +143,9 @@ XISOSharp apply-skeleton <skeleton.xiso> <source-dir> -o <out.iso> [--hash <file
 XISOSharp xex-image <image> <path>|game.xex --type thumbnail -o <out.png>
 XISOSharp split [--size <bytes|half>] [--output <base>] <image> [images...] [--batch <dir>]
 XISOSharp join [--output <file>] <first.1.iso> [...]
-XISOSharp convert [--file-time <value>|--deterministic] <src.zar|src.iso|god|stfs> <out.iso|out.zar|out.cci|out.cso> [--batch <dir> --format iso|zar]
+XISOSharp convert [--validate*] [--remove-update] [--skip-sectors <n>] [--prepend-sectors <n>]
+    [--file-time <value>|--deterministic] <src.zar|src.iso|xiso|img|cso|cci|god|stfs>
+    <out.iso|out.cso|out.cci|out.zar> [--batch <dir> --format iso|zar]
 ```
 
 Rules: flags must precede positional arguments (the first non-flag token ends option
@@ -187,7 +189,7 @@ printed and the tool exits 1.
 | `disc-info <image>` | XGD/Redump layout inspector: XGD type/wave, video/game partitions, PFI layer break, security sectors, DMI/SS sidecar parsing and cross-validation warnings (`--json`, `--sectors`, `--dmi`, `--ss`, `--skip-sectors`) |
 | `dmi-info <file>` / `ss-info <file>` | Parse DMI or full security-sector metadata (`--json`, `--recursive`; `ss-info --sectors-out <file>` exports `sectors.txt`) |
 | `rebuild --rebuild-mode playable` / `--allow-missing-filler` | Lossy/playable rebuild: zero-fill missing filler/security sectors with explicit non-Redump warnings (`--allow-missing-video` writes game-partition XISO only) |
-| `convert --remove-update` | Exclude `$SystemUpdate` from ZAR creation/conversion |
+| `convert --remove-update` / `-s` | Exclude `$SystemUpdate` from converted ISO/CISO/CCI images and ZAR archives |
 | `clean-ss` / `repair-ss` / `rebuild-ss` | Fixed-angle clean, challenge-table repair, or rebuild a 2048-byte SS from a raw 2064-byte lead-out sector (`--dry-run`, `--no-backup`, `-o`; `clean-ss` also `--ssv2`, `--fix`) |
 | `apply-skeleton <skeleton> <dir> -o <out>` | Restore a `--petrify` skeleton from a source tree; verifies the optional `.hash` (`--strict-names`; `.hash` must cover every file) |
 | `xex-image <image> <path> --type thumbnail -o <out.png>` | Export the XDBF `0x8000` thumbnail; a loose `.xex` is accepted |
@@ -202,7 +204,7 @@ printed and the tool exits 1.
 | `--is-optimized <image>` | Print whether the image carries the optimized tag (supports `--skip-sectors`) |
 | `--batch <dir>` (+ `--batch-recursive`) | Process supported images (`.iso`/`.xiso`/`.img`/`.cso`/`.cci`/`.zar`/`.stfs`, split sets collapsed to `.1`) for extract/`--unpack`/list/tree/rewrite/audit/checksum/hash/file-hashes/verify-hashes/verify-dat, or the verb's inputs (`compress`/`decompress`/`convert`/`split`) |
 | `compress` (`cso`, `cci`) / `decompress` (`uncso`, `decso`, `uncci`) | CISO v2 LZ4 (default) / v1 DEFLATE, CCI LZ4 and GOD/SVOD round-trip (`--format`, `--ciso-*`, `--cci-*`, `--batch`); image inputs preserve volume FILETIME, directory compression accepts `--file-time`/`--deterministic`, decompression can override the output FILETIME |
-| `convert` | ZArchive to ISO / ISO to ZArchive / GOD to ISO, CCI or CISO / STFS to ISO (`--batch --format iso\|zar` for whole directories); preserves source FILETIME where the format carries one (ZAR synthesizes deterministic 0), and `--file-time`/`--deterministic` sets plain `.iso` output timestamps |
+| `convert` | Direct streaming conversion matrix: plain/split ISO, CISO, CCI, GOD/SVOD, ZAR and STFS sources to `.iso`/`.cso`/`.cci`/`.zar` without a host directory; applies `--skip-sectors`, `--prepend-sectors`, `--remove-update`, `--file-time`/`--deterministic` and inline `--validate*`; preserves source FILETIME where representable (ZAR synthesizes deterministic 0 and rejects non-zero time/prepend); `--batch --format iso\|zar` for whole directories |
 | `build-image` / `image-spec` | xdvdfs-parity ordered packing from globs / TOML spec generation |
 | `--video` / `--random` / `--seed` / `--wipe` / `--trim` / `--petrify` / `--update` / `--zar` | Redump archival verbs (`--jobs`/`--policy` for `--zar`; `--all`/`--best`/`--compress` aliases; `--security-sectors` for rebuild) |
 | `rebuild` | Rebuild a lossless Redump image from components (`-o <redump.iso>`) |
@@ -223,12 +225,12 @@ printed and the tool exits 1.
 | `-s` | Skip `$SystemUpdate` folder (create: implies `-X "**/$SystemUpdate/**"`) |
 | `-v`, `--version` | Print the version banner plus XISOSharp/CCISharp/ZArchiveSharp/runtime/commit details and exit |
 | `-X <glob>` | Create mode only: exclude files/dirs by glob (repeatable; `/` separator, case-insensitive) |
-| `--skip-sectors N` | Filesystem starts N sectors into the file (Redump video partition); extract/list/tree/rewrite/unpack/filetime; not checksum/hash/file-hashes/verify-hashes/verify-dat/container conversions |
-| `--prepend-sectors N` | Write N empty sectors before the filesystem (create/rewrite) |
+| `--skip-sectors N` | Filesystem starts N sectors into the file (Redump video partition); extract/list/tree/rewrite/unpack/filetime/decompress/convert; not checksum/hash/file-hashes/verify-hashes/verify-dat/STFS |
+| `--prepend-sectors N` | Write N empty sectors before the filesystem (create/rewrite/decompress/convert except ZAR) |
 | `--layout <file>` | Create/`--pack`/`build-image`: pack at fixed sectors from a `--sector-layout --json` file or a `path=sector` text spec; unlisted entries are first-fit |
 | `--preserve-attrs` | Rewrite: keep source RO/HID/SYS/NOR bits instead of DIR/ARC defaults |
-| `--file-time <value>` | Fixed volume FILETIME on create/pack/build-image, directory `compress`, `decompress`, and `convert` to a plain `.iso` output (ISO-8601, decimal, `0x` hex, `now`, `0` = deterministic) |
-| `--deterministic` | Alias for `--file-time 0`; accepted for create, `--pack`, rewrite, directory `compress`, `decompress`, `convert` to `.iso` and `build-image` |
+| `--file-time <value>` | Fixed volume FILETIME on create/pack/build-image, directory `compress`, `decompress`, and `convert` to ISO/CISO/CCI (ISO-8601, decimal, `0x` hex, `now`, `0` = deterministic); ZAR accepts only `0`/omitted |
+| `--deterministic` | Alias for `--file-time 0`; accepted for create, `--pack`, rewrite, directory `compress`, `decompress`, every `convert` target (ZAR is inherently deterministic) and `build-image` |
 | `--strict-names` | Fail before writing when a component exceeds the Xbox 42-character limit or is outside Latin-1 (default warns). Conflicts with create `--name-policy sanitize\|auto-rename` |
 | `--skip-existing` | Extract/unpack/copy-out: skip files already on disk with matching sizes (resume). Batch conversions/file-hashes: skip sources whose complete output/sidecar exists; verify-hashes batch skips missing sidecars |
 | `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure; file-hashes/verify-hashes/verify-dat report per-item errors |
