@@ -185,7 +185,28 @@ public enum ValidationIssueType
     SizeMismatch,
 
     /// <summary>File checksums differ between source and output.</summary>
-    ChecksumMismatch
+    ChecksumMismatch,
+
+    /// <summary>
+    /// Entry attributes differ between source and output (or from the canonical
+    /// XDVDFS directory/file attributes when comparing a host directory).
+    /// </summary>
+    AttributeMismatch,
+
+    /// <summary>
+    /// An output entry carries non-canonical attribute bits when
+    /// <see cref="XisoValidationOptions.RequireDeterministicAttributes"/> is set.
+    /// </summary>
+    NonDeterministicAttribute,
+
+    /// <summary>The volume descriptor FILETIME differs between source and output.</summary>
+    VolumeTimestampMismatch,
+
+    /// <summary>Two file or directory table extents overlap in the sector layout.</summary>
+    SectorLayoutOverlap,
+
+    /// <summary>The internal free-sector gap layout differs between source and output.</summary>
+    SectorLayoutGapMismatch
 }
 
 /// <summary>
@@ -203,7 +224,15 @@ public record ValidationIssue(
     long SourceSize,
     long OutputSize,
     byte[]? SourceHash,
-    byte[]? OutputHash);
+    byte[]? OutputHash)
+{
+    /// <summary>
+    /// Optional structured detail for policy-check issues (for example
+    /// <c>source 0x24, output 0x20</c> or the overlapping sector extents).
+    /// <c>null</c> for tree/checksum issues whose fields already carry the data.
+    /// </summary>
+    public string? Detail { get; init; }
+}
 
 /// <summary>
 /// Result of a post-conversion validation comparing source and output XISO images.

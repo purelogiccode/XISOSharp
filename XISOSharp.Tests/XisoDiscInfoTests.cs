@@ -78,18 +78,40 @@ public sealed class XisoDiscInfoTests : IDisposable
         fs.Write(magic);
     }
 
-    private static void WritePfi(FileStream fs, long offset, long dataStart, long dataEnd, long layer0End)
+    private static void WritePfi(FileStream fs, long offset, long dataStart, long dataEnd, long layer0End,
+        int xgdType = 1)
     {
         byte[] sector = new byte[Constants.SectorSize];
-        sector[0] = 0x01; // DVD-ROM book type, part version 1
-        sector[1] = 0x00;
-        sector[2] = 0x50; // two layers, opposite track path
-        sector[3] = 0x00;
+        int bookType = xgdType == 0 ? 0xD : 0xE;
+        sector[0] = (byte)((bookType << 4) | 0x01); // Xbox book type, part version 1
+        sector[1] = 0x0F; // disc size 0, maximum rate 0xF
+        sector[2] = 0x31; // one layer-count bit, opposite track path, layer type 1
+        sector[3] = 0x10; // track density 0, linear density 1
         WriteUInt24BigEndian(sector.AsSpan(5, 3), dataStart);
         WriteUInt24BigEndian(sector.AsSpan(9, 3), dataEnd);
         WriteUInt24BigEndian(sector.AsSpan(13, 3), layer0End);
         fs.Seek(offset, SeekOrigin.Begin);
         fs.Write(sector);
+    }
+
+    private static void WritePfiForImage(FileStream fs, long offset, long length, int xgdType)
+    {
+        long gameStart = XgdTables.XisoOffset[xgdType] / Constants.SectorSize;
+        long gameLength = XgdTables.XisoLength[xgdType] / Constants.SectorSize;
+        long totalSectors = length / Constants.SectorSize;
+        long layer0End = xgdType switch
+        {
+            0 => 0x2033AF,
+            3 => 0x238E0F,
+            _ => 0x20339F,
+        };
+        long layer0Lba = layer0End - 0x30000;
+        long dataStart = 0x30000 + gameStart;
+        long dataFinalLba = Math.Min(totalSectors - 1, gameStart + gameLength - 1);
+        long layer1Complement = (~(layer0End + 1)) & 0xFFFFFF;
+        long layer1Size = dataFinalLba - layer0Lba;
+        long dataEnd = layer1Complement + layer1Size;
+        WritePfi(fs, offset, dataStart, dataEnd, layer0End, xgdType);
     }
 
     private static void WriteSecuritySector(FileStream fs, long offset, params (long Start, long End)[] ranges)
@@ -126,8 +148,7 @@ public sealed class XisoDiscInfoTests : IDisposable
             WriteWave(fs, waveTimestamp);
         }
 
-        WritePfi(fs, gameOffset - (xgdType == 3 ? 0x9800 : 0x1800), 0x30000, length / Constants.SectorSize - 1,
-            0x2033AF);
+        WritePfiForImage(fs, gameOffset - (xgdType == 3 ? 0x9800 : 0x1800), length, xgdType);
         WriteSecuritySector(fs, gameOffset - (xgdType == 3 ? 0x8800 : 0x800), securityRanges);
         _ = redumpType;
         return path;
@@ -184,7 +205,7 @@ public sealed class XisoDiscInfoTests : IDisposable
         Assert.Equal(gameOffset, info.GamePartition.ByteOffset);
         Assert.Equal(XgdTables.XisoLength[1], info.GamePartition.ByteLength);
         Assert.NotNull(info.Pfi);
-        Assert.Equal(0x2033AF, info.Pfi.Layer0EndSector);
+        Assert.Equal(0x20339F, info.Pfi.Layer0EndSector);
         Assert.Equal("embedded", info.SecuritySectorsSource);
         Assert.Equal(2, info.SecuritySectors.Count);
         Assert.Equal(0x100000, info.SecuritySectors[0].StartSector);
@@ -336,7 +357,7 @@ public sealed class XisoDiscInfoTests : IDisposable
         Assert.Equal(gameOffset, root.GetProperty("gamePartition").GetProperty("byteOffset").GetInt64());
         Assert.Equal("embedded", root.GetProperty("securitySectorsSource").GetString());
         Assert.Equal(2, root.GetProperty("securitySectors").GetArrayLength());
-        Assert.True(root.GetProperty("pfi").GetProperty("layer0EndSector").GetInt64() == 0x2033AF);
+        Assert.Equal(0x20339F, root.GetProperty("pfi").GetProperty("layer0EndSector").GetInt64());
     }
 
     [Fact]

@@ -538,6 +538,10 @@ public static class XisoSecuritySector
         long layer1Complement = (~((long)layer0EndRaw + 1)) & 0xFFFFFF;
         long layer1Size = dataFinalRaw - layer1Complement;
         long lbaDataFinal = lbaLayerBreak + layer1Size;
+        if (dataStartRaw < PsnBase)
+            warnings.Add($"Unexpected PFI data start PSN: 0x{dataStartRaw:X}.");
+        if (layer1Size <= 0)
+            warnings.Add($"Unexpected PFI layer-1 size: {layer1Size}.");
 
         int bcaReserved = data[0x10] & 0x7F;
         int bca = (data[0x10] >> 7) & 1;

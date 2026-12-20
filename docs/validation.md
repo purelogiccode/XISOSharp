@@ -19,15 +19,27 @@ The `validate` command compares two existing trees and must be the **first**
 token on the command line (it does not start with `-`):
 
 ```bash
-XISOSharp validate <source> <output> [--validate-checksums] [--validate-strict] [--validate-report <file>]
+XISOSharp validate <source> <output> [--validate-checksums] [--validate-strict]
+    [--validate-attrs] [--validate-deterministic-attrs] [--validate-layout]
+    [--validate-timestamp] [--validate-report <file>]
 ```
 
 | Flag | Effect |
 |---|---|
 | `--validate-checksums` | Additionally verify SHA-256 per file (reads all file data twice; slower). Implies `--validate`. |
 | `--validate-strict` | Retained for parity (mismatches exit 2 with or without it). Implies `--validate`. |
+| `--validate-attrs` | Compare entry attribute bytes (reserved bits masked) for files and directories present on both sides; a host directory source uses the canonical writer defaults (`0x10` directory, `0x20` file). |
+| `--validate-deterministic-attrs` | Require every output entry to use canonical deterministic attributes (directory `0x10`, file `0x20`, no RO/HID/SYS/NOR bits). |
+| `--validate-layout` | Inspect each image side for overlapping file/directory-table sector extents and compare internal free-sector gaps between source and output (leading/trailing free space is ignored so Redump vs game-partition XISO compares cleanly). |
+| `--validate-timestamp` | Compare the volume-descriptor FILETIME between source and output images. |
 | `--validate-report <file>` | Write the result as a JSON report. Implies `--validate`. |
 | `-q` / `-Q` | Apply as usual. |
+
+Library callers can also set `XisoValidationOptions.ExpectedVolumeFileTime` to
+assert an exact output volume FILETIME (for example `0` for deterministic
+images). `VerifySectorGaps` can be set independently of `VerifySectorLayout`.
+All policy checks are opt-in; the default comparison remains file/directory
+paths, sizes, empty directories, and optional checksums.
 
 Either side may be:
 
@@ -108,7 +120,7 @@ from the map rules so renamed, filtered or reorganized trees compare cleanly.
 2. **Paths** — case-insensitive matching per the XDVDFS spec, including empty
    directories.
 3. **File sizes** — byte-accurate.
-4. **Checksums** — SHA-256 per file, only when `--validate-checksums` is given.
+4. **Checksums** - SHA-256 per file, only when `--validate-checksums` is given.
    Each side is hashed directly in its native form where possible (host files,
    `.zar` name-tree entries, STFS entries, container-decompressed image data).
    While `Logger.MediaEnable` is enabled (the default, matching `extract-xiso`),
@@ -116,9 +128,19 @@ from the map rules so renamed, filtered or reorganized trees compare cleanly.
    media-enable patch is accepted; disable media-enable patching (`-m` or
    `Logger.MediaEnable = false`) on both creation and validation for strict
    byte-identical comparison.
+5. **Policy checks** (opt-in) - attributes, deterministic attributes, volume
+   timestamp, sector-layout overlaps and internal free-sector gaps. Every image
+   side is read through the same container-aware view as extraction, so CISO,
+   CCI, split sets, GOD, STFS, ZAR and host directories can be compared
+   consistently. Sides without a volume descriptor or sector layout (host
+   directories, ZAR, STFS) skip only the checks that need those fields.
 
 Reported issue types: `MissingInOutput`, `ExtraInOutput`, `SizeMismatch`,
-`ChecksumMismatch`.
+`ChecksumMismatch`, `AttributeMismatch`, `NonDeterministicAttribute`,
+`VolumeTimestampMismatch`, `SectorLayoutOverlap`, `SectorLayoutGapMismatch`.
+Policy-check issues carry an optional `Detail` string (for example
+`source 0x22, output 0x20`, `expected 0x20, output 0x24`, or the overlapping
+sector extents) surfaced in the text log, JSON report and `validate --json`.
 
 Example output:
 
@@ -156,7 +178,10 @@ Error reporting:
 ```
 
 Each issue entry carries `type`, `path`, `sourceSize`, `outputSize`, `sourceHash`, and
-`outputHash` (hashes are lowercase hex, `null` when checksums were not verified).
+`outputHash` (hashes are lowercase hex, `null` when checksums were not verified), plus
+an optional `detail` for policy-check issues. `validate --json` adds a `policy` object
+(`attributes`, `deterministicAttributes`, `sectorLayout`, `volumeTimestamp`) and the
+same `detail` field on each issue.
 
 ## Exit codes
 
@@ -187,6 +212,10 @@ XISOSharp -r --validate --validate-report report.json game.iso
 
 # Validate --trim / --zar outputs inline
 XISOSharp --trim --validate-checksums game.redump.iso
+
+# Policy checks: attributes, deterministic attrs, layout gaps and volume timestamp
+XISOSharp validate --validate-attrs --validate-layout --validate-timestamp game.iso rewritten.iso
+XISOSharp -r --validate-deterministic-attrs --validate-timestamp --validate-layout game.iso
 ```
 
 See also: [CLI Reference](cli.md) · [Redump & Disc Layouts](redump-workflows.md) ·

@@ -25,6 +25,7 @@ _xisosharp_flags=(
     -c -x --unpack --pack -l -t -i --ls
     --xex-info --xbe-info --xbe-image --md5 --sha256
     -V --validate --validate-strict --validate-checksums --validate-report
+    --validate-attrs --validate-deterministic-attrs --validate-layout --validate-timestamp
     --repair --salvage --repair-out --dry-run --dryrun
     --copy-out --copy-in --no-backup --allow-grow --grow
     -r -q -Q -s -D -m -y --yes -n --no
@@ -46,7 +47,7 @@ _xisosharp_flags=(
     --zar-level --deterministic --strict-names --symlink-mode --algorithm --algo --hash --hashes
     --dmi-info --ss-info --clean-ss --repair-ss --rebuild-ss --dmi --ss --ssv2 --fix --recursive
     --allow-missing-filler --allow-missing-security-sectors --allow-missing-video
-    --rebuild-mode --playable --sectors-out --export-sectors --remove-update
+    --rebuild-mode --playable --sectors-out --export-sectors --export-ss --export-dmi --remove-update
     --deep --verify-data --petrify-hash --petrify-algorithm --stfs-info --god-info
     --remove --move --rename --mkdir --set-attrs --xrd
 )

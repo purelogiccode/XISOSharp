@@ -602,9 +602,9 @@ Derived from `References/ParseXboxMetadata-main` (`ParseDMI.py`, `ParseSS.py`,
 | `DISC-01` | DMI sector parser, model, inspection and validation | Missing | P2 |
 | `DISC-02` | Full SS sector parser/model (`SS.bin`/raw sector) and `sectors.txt` bridge | Missing | P1 |
 | `DISC-03` | SS cleaning, challenge-table repair, and raw-2064-sector SS rebuild | Missing | P1/P2 |
-| `DISC-04` | PFI/DMI/SS cross-validation and Redump rebuild integration | Enhancement | P2 |
+| `DISC-04` | PFI/DMI/SS cross-validation and Redump rebuild integration | Implemented | P2 |
 | `DISC-05` | Extended XBE/XEX certificate metadata from ParseXBE/ParseXEX | Partial | P2 |
-| `DISC-06` | Disc-sidecar automation (`DMI.bin`/`SS.bin`/`sectors.txt` discovery/naming) | Enhancement | P2 |
+| `DISC-06` | Disc-sidecar automation (`DMI.bin`/`SS.bin`/`sectors.txt` discovery/naming) | Implemented | P2 |
 
 ### `DISC-01` — DMI sector metadata
 
@@ -722,16 +722,20 @@ warnings/errors instead:
   copy; derive implementation from the format PDFs/spec and behavior tests, do
   not copy Python code verbatim. Do not commit third-party example files.
 
-### `DISC-04` — PFI/DMI/SS cross-validation and archival integration
+### `DISC-04` - PFI/DMI/SS cross-validation and archival integration
 
-- **Status (2026-12-19): Partially implemented.** `XisoDiscInfo.Read` accepts
-  explicit/auto-discovered DMI/SS sidecars, embeds them in `disc-info --json`
-  and cross-validates DMI/SS system, Media ID and security ranges. `rebuild`
-  accepts a 2048-byte `SS.bin`/`SS_*.bin` sidecar for `--security-sectors`
-  (or discovers one beside the XISO when `sectors.txt` is absent), deriving
-  validated `sectors.txt` ranges via `SecuritySectorInfo.ToSectorsTxt()`.
-  Explicit sidecar-export flags and broader PFI/wave fallback validation remain
-  open.
+- **Status (2026-12-20): Implemented.** `XisoDiscInfo.Read` discovers
+  explicit/sibling DMI/SS sidecars, embeds them in `disc-info --json` and
+  validates PFI geometry (version/book type/max rate/disc size/layer type/path/
+  layer counts/reserved/track/linear density/BCA flags and layer break), PFI
+  layer break vs SS layer break, DMI PFI CRC vs PVD wave/PFI metadata, SS PSN
+  data-start/final (PSN base + layer-1 complement coordinates) vs image ranges,
+  SS range-table duplicates/CPR_MAI vs CT01, and DMI Media ID/XeMID consistency.
+  DMI/SS are used as lower-confidence XGD type/wave fallback only when Redump
+  size/PVD wave is inconclusive. `disc-info` adds atomic
+  `--export-ss`/`--export-dmi`/`--export-sectors`; `rebuild` accepts validated
+  `SS.bin`/`SS_*.bin`/`*.ss` or `sectors.txt` sidecars; synthetic XGD1/XGD2/XGD3
+  tests cover the geometry, cross-checks and fallback paths.
 - Extend `XisoDiscInfo`/`disc-info --json` with DMI/SS records and warnings:
   PFI geometry validation (version/book type/max rate/disc size/layer type/
   path/layer counts/reserved/track/linear density/BCA flags), PFI layer break
@@ -784,12 +788,18 @@ Several proposed fields already exist, so keep the delta precise:
   for parser parity (do not commit third-party XEX files into release
   artifacts).
 
-### `DISC-06` — Sidecar discovery and automation
+### `DISC-06` - Sidecar discovery and automation
 
-- **Status (2026-12-19): Partially implemented.** `disc-info` discovers sibling
-  `DMI.bin`, `SS.bin`/`SS_*.bin`; metadata/transform verbs accept files and
-  directories with `--recursive`, `-o`, `--dry-run`, `--no-backup` and atomic
-  writes. Batch sidecar policy/prompt automation remains open.
+- **Status (2026-12-20): Implemented.** `XisoSidecars.Discover`/`Resolve`
+  centralizes discovery for `DMI.bin`/`DMI*.bin`, `SS.bin`/`SS_*.bin`/`*.ss`,
+  `sectors.txt`, `.video.iso`, `.filler`, `.seed` and `su20076000_00000000`
+  companions across `disc-info`, `rebuild` and metadata verbs: explicit options
+  always win, canonical names beat patterned candidates, ambiguous patterned
+  sets are reported and left unselected, and missing explicit paths produce
+  actionable warnings. SS/DMI are validated before cross-validation/rebuild
+  use; `disc-info --export-*`, `ss-info --sectors-out` and SS transform `-o`
+  writes are atomic with `--dry-run`, overwrite prompts, `.old` backups unless
+  `--no-backup`, and never silently overwrite existing reference sidecars.
 - ParseDMI/ParseSS/CleanSS/RepairSS/RebuildSS accept single files or directories
 (recursive `-r`, `DMI*`/`SS*` `.bin` filters, in-place mutation). Give
 XISOSharp consistent discovery rules for `DMI.bin`, `SS.bin`/`*.ss`,
@@ -883,9 +893,9 @@ implementation is needed**.
 | ID | Item | Type | Priority |
 |---|---|---|---|
 | `ARC-01` | Rebuild from trimmed/wiped XISO without filler (playable/lossy mode) | Missing | P2 |
-| `ARC-02` | `sectors.txt` export/generation and security-range tooling | Enhancement | P2 |
+| `ARC-02` | `sectors.txt` export/generation and security-range tooling | Implemented | P2 |
 | `ARC-03` | DAT parser/verifier breadth (schemas, streams, compressed DATs, batch) | Enhancement | P2 |
-| `ARC-04` | Deep data/layout audit and richer conversion validation | Enhancement | P2 |
+| `ARC-04` | Deep data/layout audit and richer conversion validation | Implemented | P2 |
 | `ARC-05` | Broader safe repair/salvage and recovery reporting | Enhancement | P2 |
 | `ARC-06` | Skeleton/hash sidecar algorithms and streaming | Enhancement | P2 |
 
@@ -906,11 +916,16 @@ options for missing security sectors, video partition requirements and
 recomputed sizes. Tests should prove lossless mode still requires sidecars,
 while playable mode produces a structured image with warnings.
 
-### `ARC-02` — Security-sector tooling
+### `ARC-02` - Security-sector tooling
 
-- **Status (2026-12-19): Partially implemented.** `SecuritySectorInfo.ToSectorsTxt()`,
-  `ss-info --sectors-out <file>` and `disc-info --export-sectors <file>` export
-  range sidecars validated by the existing `SecuritySectors` parser.
+- **Status (2026-12-20): Implemented.** `SecuritySectorInfo.ToSectorsTxt()`
+  and `XisoDiscLayout.ToSectorsTxt()` generate `sectors.txt` from detected
+  Redump layout or SS metadata; `SecuritySectors.ParseFile` accepts both text
+  and validated 2048-byte `SS.bin`/`SS_*.bin`/`*.ss` sidecars; `disc-info
+  --export-sectors/--export-ss/--export-dmi` and `ss-info --sectors-out`
+  export atomically with dry-run/backup/overwrite protection; exported files
+  validate against `rebuild --security-sectors`; JSON schema examples are
+  documented in `docs/cli.md` and `docs/archival.md`.
 - `SecuritySectors.Parse` and `XisoDiscInfo` read security ranges; add generation/
 export of a `sectors.txt` sidecar from detected Redump layout or a
 DAT/disc descriptor, validation against `rebuild --security-sectors`, and JSON
@@ -931,15 +946,20 @@ schema examples. This helps archival users repair missing/malformed sidecars.
   define deterministic ordering for mixed archive/container inputs.
 - Harden XML parsing with DTD/entity-expansion regression tests.
 
-### `ARC-04` — Deep audit and validation
+### `ARC-04` - Deep audit and validation
 
-- **Status (2026-12-19): Partially implemented.** Added `XisoAuditOptions` and
+- **Status (2026-12-20): Implemented.** Added `XisoAuditOptions` and
   `XisoReader.AuditXiso(string|IBlockDevice, XisoAuditOptions)` with
   `VerifyData` (end-to-end file extent reads, truncation/unreadable reporting,
   sector overlap detection, per-file MD5/SHA-1/SHA-256 hashes, progress and
-  cancellation) surfaced as CLI `-V --deep`/`--verify-data`. Remaining:
-  `XisoValidator.ValidateConversion` policy checks and container-aware audit
-  comparisons.
+  cancellation) surfaced as CLI `-V --deep`/`--verify-data`. `XisoValidator`
+  adds opt-in policy checks (`VerifyAttributes`, `RequireDeterministicAttributes`,
+  `VerifyVolumeTimestamp`/`ExpectedVolumeFileTime`, `VerifySectorLayout`/
+  `VerifySectorGaps`) across container-aware image views (CISO/CCI/split/GOD/
+  STFS/ZAR/directories) with structured `Detail` issue data in logs, JSON
+  reports and `validate --json`; CLI `--validate-attrs`,
+  `--validate-deterministic-attrs`, `--validate-layout` and
+  `--validate-timestamp` mirror them while checksums remain opt-in.
 - Add optional **data-integrity audit** (verify file extents/readability and
   per-file hash tree, optional sample/full hashing) beyond the current
   structural `AuditXiso` checks; expose `--deep`/`--verify-data`.
@@ -1255,6 +1275,15 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-20 (eleventh): `ARC-04` validator policy checks
+  (`VerifyAttributes`/`RequireDeterministicAttributes`/`VerifyVolumeTimestamp`/
+  `VerifySectorLayout`/`VerifySectorGaps`) with structured `Detail` in
+  logs/reports/JSON and container-aware comparisons; `ARC-02` `sectors.txt`
+  generation/export/validation; `DISC-04` PFI geometry/layer-break, DMI PFI CRC
+  vs wave/PFI, SS PSN data-start/final, range-table/CPR_MAI and Media ID/XeMID
+  cross-validation with lower-confidence DMI/SS fallback; `DISC-06` shared
+  `XisoSidecars` discovery/ambiguity rules, atomic dry-run/backup exports and
+  reference-sidecar overwrite protection. Tests: `ValidationSidecarBatchTests.cs`.
 - Backlog pass 2026-12-20 (tenth): `CLI-01` multi-image extract/unpack
   destination policy and `--output-name` tokens (`{name}`/`{stem}`/`{index}`/
   `{ext}`/`{format}`) with pre-write collision checks; `CLI-02` versioned

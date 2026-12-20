@@ -48,11 +48,11 @@ xisosharp \- create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc im
 \fBfile-hashes\fR [\fB\-\-batch\fR \fIdir\fR [\fB\-\-batch-recursive\fR]] [\fB\-\-output-name\fR \fItemplate\fR] \fIimage\fR ... [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR] [\fB\-\-skip-existing\fR] [\fB\-\-continue-on-error\fR] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-json\fR]
 .br
 .B XISOSharp
-\fBdisc-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-sectors\fR \fIsectors.txt\fR] [\fB\-\-dmi\fR \fIDMI.bin\fR] [\fB\-\-ss\fR \fISS.bin\fR] [\fB\-\-skip-sectors\fR \fIN\fR]
+\fBdisc-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-sectors\fR \fIsectors.txt\fR] [\fB\-\-dmi\fR \fIDMI.bin\fR] [\fB\-\-ss\fR \fISS.bin\fR] [\fB\-\-skip-sectors\fR \fIN\fR] [\fB\-\-export-sectors\fR \fIout.txt\fR] [\fB\-\-export-ss\fR \fIout.bin\fR] [\fB\-\-export-dmi\fR \fIout.bin\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR] [\fB\-y\fR|\fB\-n\fR]
 .br
 \fBdmi-info\fR \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
 .br
-\fBss-info\fR \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR] [\fB\-\-sectors-out\fR \fIout.txt\fR]
+\fBss-info\fR \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR] [\fB\-\-sectors-out\fR \fIout.txt\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR] [\fB\-y\fR|\fB\-n\fR]
 .br
 \fBclean-ss\fR \fIfile\fR [\fB\-o\fR \fIout\fR] [\fB\-\-ssv2\fR] [\fB\-\-fix\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
 .br
@@ -203,15 +203,26 @@ Generate per-file sidecars for ISO, split ISO, CISO, CCI, GOD, STFS or ZAR.
 \fB\-\-continue-on-error\fR reports failed images.
 .TP
 .B disc-info \fIimage\fR
-Report XGD type/wave, video and game partition ranges, PFI layer break,
-security-sector ranges and Redump-size consistency warnings. Parses explicit
-\fB\-\-dmi\fR/\fB\-\-ss\fR sidecars or sibling \fIDMI.bin\fR/\fISS.bin\fR.
+Report XGD type/wave, video and game partition ranges, validated PFI geometry
+and layer break, security-sector ranges and Redump-size consistency warnings.
+Parses explicit \fB\-\-dmi\fR/\fB\-\-ss\fR sidecars or discovered sibling
+\fIDMI.bin\fR, \fISS.bin\fR/\fISS_*.bin\fR/\fI*.ss\fR files; explicit options win
+and ambiguous patterned sidecars are reported, not guessed. Cross-validates PFI
+layer break, DMI PFI CRC vs PVD wave/PFI metadata, DMI Media ID/XeMID, SS PSN
+data start/final and duplicate range tables, and uses DMI/SS as lower-confidence
+XGD type/wave fallback only when the image size/PVD wave is inconclusive.
+\fB\-\-export-sectors\fR, \fB\-\-export-ss\fR and \fB\-\-export-dmi\fR write
+sidecars atomically with overwrite prompts, \fI.old\fR backups unless
+\fB\-\-no-backup\fR, and \fB\-\-dry-run\fR.
 .TP
 .B dmi-info \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
-Parse Xbox DMI metadata (XGD1/XGD2/3, Media ID, PFI CRC, signature, checksum).
+Parse Xbox DMI metadata (XGD1/XGD2/3, Media ID/XeMID, PFI CRC, signature,
+checksum, warnings).
 .TP
-.B ss-info \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
+.B ss-info \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR] [\fB\-\-sectors-out\fR \fIout.txt\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR] [\fB\-y\fR|\fB\-n\fR]
 Parse full Xbox security-sector metadata (layout, ranges, challenges, hashes).
+\fB\-\-sectors-out\fR exports a validated \fIsectors.txt\fR atomically with the
+same overwrite/backup semantics as the \fBdisc-info\fR exports.
 .TP
 .B clean-ss \fIfile\fR [\fB\-o\fR \fIout\fR] [\fB\-\-ssv2\fR] [\fB\-\-fix\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR]
 Fixed-angle clean an XGD1/XGD2/XGD3 security sector (atomic write; in-place
@@ -363,8 +374,9 @@ masked and the directory bit follows the entry type. \fB\-\-recursive\fR applies
 to all descendants of a directory.
 .TP
 .B \-\-no-backup
-Skip the \fI.old\fR backup for \fB\-\-copy-in\fR, mutation verbs and
-\fB\-\-repair\fR.
+Skip the \fI.old\fR backup for \fB\-\-copy-in\fR, mutation verbs,
+\fB\-\-repair\fR and sidecar exports/SS transforms (in-place transforms still
+keep a backup unless this flag is given).
 .TP
 .B \-\-allow-grow, \-\-grow
 With \fB\-\-copy-in\fR or mutation verbs, append sectors when data or rebuilt
@@ -372,7 +384,8 @@ tables do not fit the existing free ranges and update volume descriptors.
 .TP
 .B \-\-dry-run
 With \fB\-\-repair\fR, preview fixes; with \fB\-\-copy-in\fR or mutation verbs,
-validate without writing or creating a backup.
+validate without writing or creating a backup; with \fBdisc-info\fR or
+\fBss-info\fR sidecar exports, preview the output without writing.
 .TP
 .B \-\-recursive
 With \fB\-\-remove\fR remove a non-empty directory subtree; with
@@ -567,14 +580,18 @@ keeping stdout free for \fB\-\-progress-json\fR.
 .B \-\-silent
 Checksum: print only the hash.
 .TP
-.B \-\-validate, \-\-validate-strict, \-\-validate-checksums, \-\-validate-report
+.B \-\-validate, \-\-validate-strict, \-\-validate-checksums, \-\-validate-attrs, \-\-validate-deterministic-attrs, \-\-validate-layout, \-\-validate-timestamp, \-\-validate-report \fIfile\fR
 Validation flags; work with the standalone \fBvalidate\fR verb and inline on
 \fB-r\fR, \fB-c\fR/\fB\-\-pack\fR, \fBconvert\fR, \fBbuild-image\fR, \fBcompress\fR,
 \fBdecompress\fR, \fBrebuild\fR and the file-tree redump outputs
-(\fB\-\-wipe\fR, \fB\-\-trim\fR, \fB\-\-zar\fR). Mismatches exit 2.
+(\fB\-\-wipe\fR, \fB\-\-trim\fR, \fB\-\-zar\fR). Checksums, attributes,
+deterministic attributes, sector-layout overlaps/gaps and volume timestamps are
+opt-in policy checks; mismatches exit 2 and structured issue details appear in
+JSON and reports.
 .TP
 .B \-\-dry-run
-With \fB\-\-repair\fR, preview fixes without changing the file.
+With \fB\-\-repair\fR, preview fixes without changing the file; with sidecar
+exports, preview without writing.
 .TP
 .B \-\-repair-out \fIpath\fR
 With \fB\-\-salvage\fR, choose the rebuilt image path.

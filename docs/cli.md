@@ -24,7 +24,7 @@ exit codes, and batch behavior.
 ```
 XISOSharp [options] [-[lrx]] <file1.xiso> [file2.xiso] ...
 XISOSharp [options] -c <dir> [name] [-c <dir> [name]] ...
-XISOSharp validate <source.iso> <output.iso> [options]
+XISOSharp validate <source.iso> <output.iso> [--validate-checksums] [--validate-attrs] [--validate-deterministic-attrs] [--validate-layout] [--validate-timestamp] [--validate-report <file>]
 XISOSharp rebuild <xiso|game.zar> [video.iso] [filler|seed] [su20076000_00000000] -o <redump.iso>
 XISOSharp build-image [sourceDir] [output.iso] -m "host:image" [-f <toml>] [-O output] [-D|--dry-run]
 XISOSharp image-spec from -O <out> -m "host:image" ... [specPath]
@@ -47,8 +47,9 @@ XISOSharp god-info <header|.data> [--json]
 XISOSharp xrd <image> [-o <out.xrd>] [--json] [--validate]
 XISOSharp --xrd <out.xrd> <image>
 XISOSharp disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--skip-sectors <n>]
+    [--export-sectors <out.txt>] [--export-ss <out.bin>] [--export-dmi <out.bin>] [--dry-run] [--no-backup] [-y|-n]
 XISOSharp dmi-info <file>... [--json] [--recursive]
-XISOSharp ss-info <file>... [--json] [--recursive]
+XISOSharp ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>] [--dry-run] [--no-backup] [-y|-n]
 XISOSharp clean-ss <file> [-o <out>] [--ssv2] [--fix] [--dry-run] [--no-backup]
 XISOSharp repair-ss <file> [-o <out>] [--dry-run] [--no-backup]
 XISOSharp rebuild-ss <raw2064> [-o <out>] [--dry-run] [--no-backup]
@@ -144,9 +145,9 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `verify-hashes --batch <dir> [--batch-recursive] [--output-name <template>] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]` | Batch-verify every discovered image against its companion sidecar (default `<stem>.hash`; `--output-name` resolves the sidecar path with `{format}` = `hash`). `--skip-existing` skips images whose sidecar is missing (reported as `skipped`); `--continue-on-error` keeps going after mismatches/errors. JSON emits `{ schemaVersion, command, success, checked, matched, mismatched, missing, extra, images, skipped, results[], errors? }`. |
 | `verify-dat <dat> <image\|dir>... [--recursive\|--batch] [--jobs <n>] [--continue-on-error] [--json]` | **Verify Redump/No-Intro DAT entries** (`XisoDat.Verify`): parses plain, gzip or zip XML DATs (`game`/`machine`/`software` with `rom`/`disk`/`file` entries; size + MD5/SHA-1/CRC32), hashes each image once, and reports `VERIFIED`, `AMBIGUOUS`, `NOT IN DAT` plus DAT entries not matched by any supplied image. `--recursive`/legacy `--batch` (boolean) expands directory inputs deterministically for supported image extensions (GOD data directories stay one image); `--batch <dir>` is also accepted as a directory-batch form (with `--batch-recursive`). `--jobs` hashes images in parallel; `--continue-on-error` reports unreadable images in optional JSON `errors` and continues. Exit `0` when every supplied image matches exactly one entry and no errors occurred. DTDs and custom entities are rejected. No DAT source is bundled. |
 | `file-hashes [--batch <dir> [--batch-recursive]] [--output-name <template>] <image>... [-o <file>] [--algorithm sha1\|sha256\|md5] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]` | **Generate per-file sidecars** for any supported container through `XisoReader.ComputeFileHashSidecar`. The default output is `<image stem>.hash` in the SHA-1 format `verify-hashes` consumes; `-o -` writes the lines to stdout. Multiple images or `--batch <dir>` generate one sidecar per image (template tokens include `{index}`; `{format}` = `hash`); `--skip-existing` skips images whose sidecar exists, `--continue-on-error` keeps hashing after a failed image and reports `errors`; `-o <file>` is single-image only. JSON for a single explicit image keeps `{ source, output, algorithm, fileCount, totalBytes, entries[] }`; batch output wraps `results[]` plus totals/success/errors. |
-| `disc-info <image> [--json] [--sectors <file>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--export-sectors <out.txt>] [--skip-sectors <n>]` | **Redump/XGD layout inspector** (`XisoDiscInfo.Read`): XGD generation/subtype and wave, video L0/L1 and game-partition byte/sector ranges, PFI presence and layer break, embedded security-sector ranges (falling back to `sectors.txt`), known-Redump-size match, and consistency warnings. Also parses explicit or sibling `DMI.bin` / `SS.bin` (`SS_*.bin`) sidecars, cross-validates system/Media ID/ranges and embeds both records in `--json`. Containers report the game-partition view and mark video/PFI fields unavailable. |
-| `dmi-info <file>... [--json] [--recursive]` | **DMI metadata** (`XisoDmi.Parse`): XGD1/XGD2-3 system byte, XMID/XeMID, FILETIME, XOR key, Media ID, PFI CRC map, Xbox signature, final checksum and warnings. |
-| `ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>]` | **Security-sector metadata** (`XisoSecuritySector.Parse`): XGD1/XGD2/XGD3(+SSv2) layout, embedded PFI/LBA fields, CPR_MAI, CCRT/challenge/response tables, timestamps/GUIDs, range tables, CRC32 hashes, abgx360 filename and warnings. `--sectors-out` exports the ranges as a `sectors.txt` sidecar. |
+| `disc-info <image> [--json] [--sectors <file>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--skip-sectors <n>] [--export-sectors <out.txt>] [--export-ss <out.bin>] [--export-dmi <out.bin>] [--dry-run] [--no-backup] [-y\|-n]` | **Redump/XGD layout inspector** (`XisoDiscInfo.Read`): XGD generation/subtype and wave, video L0/L1 and game-partition byte/sector ranges, validated PFI geometry (book type/version/rates/layer/density/BCA flags and layer break), embedded security-sector ranges (falling back to `sectors.txt` or a validated SS sidecar), known-Redump-size match, and consistency warnings. Discovers explicit or sibling `DMI.bin` / `SS.bin` / `SS_*.bin` / `*.ss` sidecars, cross-validates PFI layer break, DMI PFI CRC vs PVD wave/PFI metadata, DMI Media ID/XeMID, SS PSN data start/final and range tables, and uses sidecars as lower-confidence XGD type/wave fallback only when the image size/PVD wave is inconclusive. Exports `sectors.txt` (`--export-sectors`), the resolved SS sidecar (`--export-ss`) or DMI sidecar (`--export-dmi`) atomically with overwrite prompts, `.old` backup unless `--no-backup`, and `--dry-run`. Containers report the game-partition view and mark video/PFI fields unavailable. |
+| `dmi-info <file>... [--json] [--recursive]` | **DMI metadata** (`XisoDmi.Parse`): XGD1/XGD2-3 system byte, XMID/XeMID, FILETIME, XOR key, Media ID (including empty/non-printable XeMID warnings), PFI CRC map, Xbox signature, final checksum and warnings. |
+| `ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>] [--dry-run] [--no-backup] [-y\|-n]` | **Security-sector metadata** (`XisoSecuritySector.Parse`): XGD1/XGD2/XGD3(+SSv2) layout, embedded PFI/LBA fields, CPR_MAI, CCRT/challenge/response tables, timestamps/GUIDs, range tables, CRC32 hashes, abgx360 filename and warnings. `--sectors-out` exports the ranges as a `sectors.txt` sidecar atomically with overwrite/backup semantics. |
 | `rebuild ... --rebuild-mode playable` / `--allow-missing-filler` | **Lossy/playable rebuild** (`XisoRebuildOptions`/`XisoRedump.RebuildPlayable`): zero-fills missing filler/security-sector gaps, pads trimmed XISOs, emits explicit non-Redump warnings; `--allow-missing-video` writes the game-partition XISO without a video partition. Strict mode still requires filler for trimmed XISOs. |
 | `convert ... --remove-update` / `-s` | Exclude `$SystemUpdate` from converted ISO/CISO/CCI images and ZAR archives (also available through `XisoConversionOptions.RemoveSystemUpdate` and `XisoZarchive` `removeUpdate` overloads). |
 | `clean-ss <file> [-o <out>] [--ssv2] [--fix] [--dry-run] [--no-backup]` | Fixed-angle clean an XGD1/XGD2/XGD3 SS (`XisoSecuritySector.Clean`), Redump SSv1 by default, SSv2 with `--ssv2`, XGD1 stray-data cleanup with `--fix`; atomic write, `.old` backup for in-place unless `--no-backup`. |
@@ -184,7 +185,7 @@ a "decompress/convert/join/extract first" error (use `decompress`, `convert`
 | `--report-json <file>` | Write the same versioned JSON document that `--json` would emit to `<file>` (`-` writes to stdout), keeping stdout free for `--progress-json` or scripting; human logs move to stderr. |
 | `-s` | Skip `$SystemUpdate` entries. On create this is equivalent to `-X "**/$SystemUpdate/**"`; on extract/rewrite it filters `$SystemUpdate` paths while reading. |
 | `-X <glob_pattern>` | **Create mode only.** Exclude files/directories matching the glob pattern. Repeatable. See [Exclude patterns](#exclude-patterns). `WaxGlob` engine also supports `{0}`/`{n}` captures for `build-image`. |
-| `-y`, `--yes` | Always overwrite output files without prompting (`rebuild`, rewrite `-o`, `compress`, `decompress`, redump batch outputs). |
+| `-y`, `--yes` | Always overwrite output files without prompting (`rebuild`, rewrite `-o`, `compress`, `decompress`, redump batch outputs, sidecar exports and SS transforms). Existing exported reference sidecars keep a `.old` backup unless `--no-backup`. |
 | `-n`, `--no` | Never overwrite: refuse when an output file exists (prints `[ERROR] File already exists`, skips the operation). Cannot be combined with `-y`. |
 | `--skip-sectors N` | Treat the image as if the XISO filesystem starts `N` sectors (2048 bytes each) into the file - for Redump images with a video partition. Valid in extract, list, tree, rewrite (`-r`), `--unpack`, `--filetime`, `--set-filetime`, `decompress` and `convert` modes. Rejected with `-c` and with `-i`, `--ls`, `--xex-info`, `--xbe-info`, `--md5`/`--sha256`, `--copy-out`, `--copy-in`, `-V`, standalone `validate`/`--validate*` (inline conversion validation supports it), redump verbs, `checksum`, `--sector-layout`, and `--ranges`; also rejected for XBLA/XBLIG STFS packages. See [Redump & Disc Layouts](redump-workflows.md). |
 | `--prepend-sectors N` | Write the output image with `N` empty sectors before the XISO filesystem, reserving room for a video partition. Valid in create (`-c`), rewrite (`-r`), `decompress`, and `convert` to `.iso`/`.cso`/`.cci` modes; ZAR output cannot represent prepended sectors. See [Redump & Disc Layouts](redump-workflows.md). |
@@ -417,9 +418,13 @@ flavor flags imply `--validate`; a mismatch exits `2`.
 | Flag | Description |
 |---|---|
 | `--validate` | After a conversion, compare the source and output file trees (counts, paths, sizes). |
-| `--validate-checksums` | Also verify SHA-256 checksums per file (slower). Implies `--validate`. |
+| `--validate-checksums` | Also verify SHA-256 checksums per file (opt-in; slower). Implies `--validate`. |
 | `--validate-strict` | Fail with exit code 2 on any mismatch (retained for parity; mismatches now exit 2 with or without it). Implies `--validate`. |
-| `--validate-report <file>` | Write the validation result as a JSON report. Implies `--validate`. Rejected with `--batch` on `convert`/`compress`/`decompress`. |
+| `--validate-attrs` | Compare entry attribute bytes (reserved bits masked); host directories use canonical `0x10`/`0x20`. Implies `--validate`. |
+| `--validate-deterministic-attrs` | Require canonical deterministic output attributes (directory `0x10`, file `0x20`). Implies `--validate`. |
+| `--validate-layout` | Check sector-layout overlaps on both sides and compare internal free-sector gaps. Implies `--validate`. |
+| `--validate-timestamp` | Compare the volume-descriptor FILETIME between source and output images. Implies `--validate`. |
+| `--validate-report <file>` | Write the validation result as a JSON report (policy issues include `detail`). Implies `--validate`. Rejected with `--batch` on `convert`/`compress`/`decompress`. |
 
 ## Mode combinations and restrictions
 
@@ -432,7 +437,7 @@ Enforced at parse time; violations print an error and exit 1:
 | `--layout` without `-c <dir>`, `--pack <dir>` or `build-image` (e.g. with `-r`, `-l`, `--pack <iso>`) | Error |
 | `--preserve-attrs` without `-r` | Error |
 | `--skip-sectors`/`--prepend-sectors` with `-i`, `--ls`, `--xex-info`, `--xbe-info`, hash, `--copy-out`, `--copy-in`, `-V`, `validate`/`--validate*`, redump verbs, `checksum`, `--sector-layout`, or `--ranges` | Error |
-| `--validate`/`--validate-checksums`/`--validate-strict`/`--validate-report` outside `validate`, `-r`, `-c`/`--pack`, conversion verbs (`convert`, `build-image`, `compress`, `decompress`, `rebuild`), or `--wipe`/`--trim`/`--zar` (and aliases containing one) | Error |
+| `--validate`/`--validate-checksums`/`--validate-strict`/`--validate-attrs`/`--validate-deterministic-attrs`/`--validate-layout`/`--validate-timestamp`/`--validate-report` outside `validate`, `-r`, `-c`/`--pack`, conversion verbs (`convert`, `build-image`, `compress`, `decompress`, `rebuild`), or `--wipe`/`--trim`/`--zar` (and aliases containing one) | Error |
 | `-X` without `-c` | Error |
 | `--skip-existing` without extract/`--unpack`/`--copy-out` (e.g. with `-l`, `-t`, `-r`, `-c`, redump verbs) or a batch container verb (`compress`, `decompress`, `convert`, `split`) | Error |
 | `--continue-on-error` without extract/`--unpack`/`--copy-out` or a batch container verb | Error |
@@ -493,13 +498,13 @@ clean stdout stream. Both flags route human logs to stderr just like `--json`.
 | `filetime` | `{ schemaVersion, command, source, iso8601, raw, hex }` |
 | `xex-info` / `xbe-info` | `{ schemaVersion, command, source, path, ...parsed fields }`; `xex-info` adds optional `titleName` / `publisher` / `developer` / `genre` / `description` / `hasThumbnail` when XDBF is present, and `xbe-info` adds `hasLogoBitmap` / `hasTitleImage` / `hasSaveImage`. |
 | `title-info` | GOD: `{ schemaVersion, command, source, kind: "god", headerPath, titleName, titleId, titleIdHex, discNumber, discCount, xexPath?, publisher?, developer?, genre?, description?, hasThumbnail? }`; XBLA/XBLIG: `{ schemaVersion, command, source, kind: "xbla"\|"xblig", packagePath, titleName, titleId, titleIdHex, discNumber, discCount, contentType, xexPath?, publisher?, developer?, genre?, description?, hasThumbnail? }`; XBE: `{ schemaVersion, command, source, kind: "xbe", xbePath, titleName, titleId, titleIdHex, gameRegion, gameRegionName, diskNumber, version }`; XEX: `{ schemaVersion, command, source, kind: "xex", xbePath, xexPath, titleName, titleId, titleIdHex, gameRegion, gameRegionName, diskNumber, version, discCount, publisher?, developer?, genre?, description?, hasThumbnail? }` |
-| `disc-info` | `{ schemaVersion, command, source, format, isContainer, fileLength, totalSectors, volume, discFormat, xgdType, redumpTypeIndex?, redumpSizeMatch, redumpTypeName?, videoTypeIndex?, videoTypeName?, wave?, videoL0?, videoL1?, gamePartition?, pfi?, securitySectorsSource?, securitySectors[], warnings[], dmi?, securitySector? }` |
+| `disc-info` | `{ schemaVersion, command, source, format, isContainer, fileLength, totalSectors, volume, discFormat, xgdType, redumpTypeIndex?, redumpSizeMatch, redumpTypeName?, videoTypeIndex?, videoTypeName?, wave?, videoL0?, videoL1?, gamePartition?, pfi?, securitySectorsSource?, securitySectors[], warnings[], dmi?, securitySector?, dmiSidecarPath?, securitySectorSidecarPath?, sectorsTxtPath? }` (`pfi` also carries `reserved`, `trackDensity`, `linearDensity`, `bcaReserved`, `bca`). |
 | `dmi-info` / `ss-info` / `clean-ss` / `repair-ss` / `rebuild-ss` | Versioned metadata records (`dmi-info`, `ss-info`) and transform result records (`schemaVersion`, `command`, `source`, `output?`, `dryRun`, `written`, `inputBytes`, `outputBytes`). |
 | `file-hashes` | Single image: `{ schemaVersion, command, source, output?, algorithm, fileCount, totalBytes, entries[{ path, size, algorithm, hash }], skipped?, error? }`; batch/multiple images: `{ schemaVersion, command, success, fileCount, totalBytes, results[{ source, output?, algorithm, fileCount, totalBytes, entries[], skipped?, error? }], errors?[] }`. |
 | `xrd` | `{ schemaVersion, command, source, output, isRedumpDump, version, xgdType, xgdTypeName, xgdSubtype, xgdSubtypeName, ringcode, fileCount, directoryCount, videoFileCount, redump/rawXiso/cookedXiso/videoIso/wipedVideoIso?/filler digests, xboxTitleName?, xboxTitleId?, xbox360MediaId?, validated, warnings[] }` |
 | `verify-hashes` | Single image: `{ schemaVersion, command, source, hashFile, passed, checked, matched, mismatched, missing, extra, entries[{ path, status, expectedSha1, actualSha1, algorithm }], skipped?, error? }`; batch: `{ schemaVersion, command, success, checked, matched, mismatched, missing, extra, images, skipped, results[], errors?[] }`. |
 | `verify-dat` | `{ schemaVersion, command, dat, passed, verified, missing, ambiguous, notInDat, images, results[{ image, status, size, md5, sha1, crc, matches[] }], missingRoms[], errors?[] }`; DAT entries are `{ game, name, size, md5, sha1, crc }`. |
-| `validate` | `{ schemaVersion, command, source, output, checksums, passed, sourceSummary, outputSummary, issues[] }` |
+| `validate` | `{ schemaVersion, command, source, output, checksums, passed, sourceSummary, outputSummary, issues[], policy? }`; each issue has `{ type, path, sourceSize, outputSize, sourceHash?, outputHash?, detail? }`, and `policy` reports `{ attributes, deterministicAttributes, sectorLayout, volumeTimestamp }`. |
 | `hash` | `{ schemaVersion, command, hashes[{ source, totalBytes, crc32, md5, sha1, sha256, sha3256 }], errors?[] }` |
 | Mutating/batch verbs (`extract`, `unpack`, `rewrite`, `create`, `copy-out`, `copy-in`, `--remove`/`--move`/`--mkdir`/`--set-attrs`, `repair`, `salvage`, `compress`, `decompress`, `convert`, `split`, `audit`) | `{ schemaVersion, command, success, cancelled, error?, total, converted, skipped, failed, failedValidation, deleted, items[{ source, output, status, exitCode, error? }] }`; item statuses are `ok`, `skipped`, `failed`, `validation_failed`, `cancelled`, or `not_run`. Batch conversion failures return exit `1` (or `2` when every failure is a validation mismatch); cancellations set `cancelled: true`. |
 | `-v` / `--version` | `{ schemaVersion, command, xisoSharp, cciSharp, zArchiveSharp, runtime, os, architecture, commit }` |
@@ -518,6 +523,54 @@ clean stdout stream. Both flags route human logs to stderr just like `--json`.
   versioned `JsonValidation` document (`schemaVersion: 1`).
 - Serialization uses `JsonOutputContext` (System.Text.Json source generation), so
   the trimmed single-file CLI keeps working with no reflection fallback.
+
+### Disc metadata and sidecar JSON examples
+
+```json
+{
+  "schemaVersion": 1,
+  "command": "disc-info",
+  "source": "game.redump.iso",
+  "xgdType": "XGD2",
+  "wave": "XGD2 Wave 3",
+  "pfi": {
+    "byteOffset": 267907072,
+    "bookType": 14,
+    "partVersion": 1,
+    "maximumRate": 15,
+    "layerCount": 1,
+    "layer0EndSector": 2110367,
+    "trackDensity": 0,
+    "linearDensity": 1,
+    "bca": 0
+  },
+  "securitySectorsSource": "embedded",
+  "securitySectors": [
+    { "startSector": 1048576, "endSector": 1052671, "sectorCount": 4096 }
+  ],
+  "warnings": [],
+  "dmiSidecarPath": "DMI.bin",
+  "securitySectorSidecarPath": "SS.bin",
+  "dmi": { "schemaVersion": 1, "command": "dmi-info", "valid": true, "mediaId": "4F24FBB52FD1F0B37DC7ACDE-4CB283E9" },
+  "securitySector": { "schemaVersion": 1, "command": "ss-info", "valid": true, "cprMai": "4D567B55" }
+}
+```
+
+`disc-info --export-sectors <out.txt>` writes the validated `sectors.txt` format
+(one 4096-sector `start-end` line per range, parseable by
+`SecuritySectors.ParseFile` and `rebuild --security-sectors`):
+
+```text
+1048576-1052671
+2097152-2101247
+```
+
+`--export-ss <out.bin>` copies the resolved 2048-byte `SS.bin`/`SS_*.bin`/`*.ss`
+sidecar and `--export-dmi <out.bin>` copies the resolved `DMI.bin` sidecar. All
+three exports honor `--dry-run`, `--no-backup`, `-y`/`--yes`, `-n`/`--no`,
+write through a temporary file + atomic rename, and never silently overwrite an
+existing reference sidecar (an overwrite keeps a `.old` backup unless
+`--no-backup`).
 
 ## Exit codes
 
@@ -685,9 +738,11 @@ XISOSharp --update game.redump.iso        # XGD3 su20076000_00000000
 XISOSharp --zar -o game.zar game.iso
 XISOSharp --zar-level 22 -o game-small.zar game.iso
 
-# Inspect a Redump/XGD layout and generate a portable hash sidecar
+# Inspect a Redump/XGD layout and generate portable sidecars
 XISOSharp disc-info game.redump.iso
 XISOSharp disc-info game.redump.iso --json
+XISOSharp disc-info game.redump.iso --export-sectors sectors.txt --export-ss SS.bin --export-dmi DMI.bin
+XISOSharp ss-info SS.bin --sectors-out sectors.txt --dry-run
 XISOSharp file-hashes game.iso --algorithm sha256 -o game.sha256
 
 # Xbox 360 metadata/thumbnail from a container or loose executable

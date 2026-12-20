@@ -117,6 +117,7 @@ fails the run and never files a bug report.
 XISOSharp [options] [-[lrx]] <file1.xiso> [file2.xiso] ...
 XISOSharp [options] -c <dir> [name] [-c <dir> [name]] ...
 XISOSharp validate <source.iso> <output.iso> [options]
+    [--validate-checksums] [--validate-attrs] [--validate-deterministic-attrs] [--validate-layout] [--validate-timestamp]
 XISOSharp rebuild <xiso|game.zar> [video.iso] [filler|seed] [su...] -o <redump.iso>
 XISOSharp build-image [sourceDir] [output.iso] -m "host:image" [-f <toml>] [-O output] [-D|--dry-run]
 XISOSharp image-spec from -O <out> -m "host:image" ... [specPath]
@@ -134,8 +135,9 @@ XISOSharp verify-dat <dat> <image|dir>... [--recursive|--batch [<dir>]] [--jobs 
 XISOSharp file-hashes [--batch <dir>] [--output-name <template>] <image>... [-o <file>] [--algorithm sha1|sha256|md5] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]
 XISOSharp xrd <image> [-o <out.xrd>] [--json] [--validate]
 XISOSharp disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--skip-sectors <n>]
+    [--export-sectors <out.txt>] [--export-ss <out.bin>] [--export-dmi <out.bin>] [--dry-run] [--no-backup] [-y|-n]
 XISOSharp dmi-info <file>... [--json] [--recursive]
-XISOSharp ss-info <file>... [--json] [--recursive]
+XISOSharp ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>] [--dry-run] [--no-backup] [-y|-n]
 XISOSharp clean-ss <file> [-o <out>] [--ssv2] [--fix] [--dry-run] [--no-backup]
 XISOSharp repair-ss <file> [-o <out>] [--dry-run] [--no-backup]
 XISOSharp rebuild-ss <raw2064> [-o <out>] [--dry-run] [--no-backup]
@@ -186,8 +188,8 @@ printed and the tool exits 1.
 | `verify-dat <dat> <image\|dir>... [--recursive\|--batch [<dir>]]` | Plain/gzip/zip Redump/No-Intro/Logiqx XML DAT verification (`rom`/`disk`/`file`, namespaces, size + MD5/SHA-1/CRC32); reports verified/ambiguous/not-in-DAT/missing entries, `--json`; directories scan supported images deterministically; `--batch <dir>`, `--jobs` and `--continue-on-error` report per-image errors |
 | `file-hashes <image>...` | Generate per-file sidecars for ISO/split/CISO/CCI/GOD/STFS/ZAR (`--algorithm sha1\|sha256\|md5`, `-o <file>`, `--json`); `--batch <dir>`, `--output-name <template>`, `--skip-existing`, `--continue-on-error`, `--jobs` |
 | `xrd <image> [-o <out.xrd>]` | Generate SabreTools-compatible XRD archival metadata (XGD type/wave, ringcode, XBE/XEX certificate, image/file/directory hashes and tables; `--validate`, `--json`; flag form `--xrd <out.xrd> <image>`) |
-| `disc-info <image>` | XGD/Redump layout inspector: XGD type/wave, video/game partitions, PFI layer break, security sectors, DMI/SS sidecar parsing and cross-validation warnings (`--json`, `--sectors`, `--dmi`, `--ss`, `--skip-sectors`) |
-| `dmi-info <file>` / `ss-info <file>` | Parse DMI or full security-sector metadata (`--json`, `--recursive`; `ss-info --sectors-out <file>` exports `sectors.txt`) |
+| `disc-info <image>` | XGD/Redump layout inspector: XGD type/wave, video/game partitions, validated PFI geometry/layer break, security sectors, DMI/SS sidecar discovery/validation and cross-validation warnings, lower-confidence sidecar fallback; exports `sectors.txt`/SS/DMI atomically (`--export-sectors`, `--export-ss`, `--export-dmi`, `--dry-run`, `--no-backup`, `-y`/`-n`; `--json`, `--sectors`, `--dmi`, `--ss`, `--skip-sectors`) |
+| `dmi-info <file>` / `ss-info <file>` | Parse DMI or full security-sector metadata (`--json`, `--recursive`; `ss-info --sectors-out <file>` exports validated `sectors.txt` atomically with dry-run/backup/overwrite protection) |
 | `rebuild --rebuild-mode playable` / `--allow-missing-filler` | Lossy/playable rebuild: zero-fill missing filler/security sectors with explicit non-Redump warnings (`--allow-missing-video` writes game-partition XISO only) |
 | `convert --remove-update` / `-s` | Exclude `$SystemUpdate` from converted ISO/CISO/CCI images and ZAR archives |
 | `clean-ss` / `repair-ss` / `rebuild-ss` | Fixed-angle clean, challenge-table repair, or rebuild a 2048-byte SS from a raw 2064-byte lead-out sector (`--dry-run`, `--no-backup`, `-o`; `clean-ss` also `--ssv2`, `--fix`) |
@@ -237,12 +239,12 @@ printed and the tool exits 1.
 | `--name-policy <p>` | Extract/unpack: `reject` (default), `sanitize` (collision-safe `~N`), `skip` (omit unsafe entry/subtree). Create/pack/copy-in: `warn` (default), `sanitize` (replace unsupported chars with `_`, truncate to 42 preserving extension), `auto-rename` (sanitize + collision-safe `~N`). |
 | `--delete-source` | Batch verbs only: delete each source after a successful conversion (requires `-y`; refused with `-n`; split sets delete every part) |
 | `--output-name <template>` | Name multi-image outputs/folders from `{name}`/`{stem}`, `{index}`, `{ext}` and `{format}` (`tree` for extract/unpack, `hash` for sidecars, output extension for conversions; e.g. `"{name}.xiso.{format}"`). Extract/unpack multi-image runs with a shared destination create one per-image folder and reject colliding destinations before writing |
-| `--no-backup` | Skip the `<iso>.old` backup (copy-in, mutation verbs, repair) |
-| `--dry-run` | Preview `--repair` fixes or validate `--copy-in`/mutation verbs without changing anything |
+| `--no-backup` | Skip the `.old` backup (copy-in, mutation verbs, repair, sidecar exports/SS transforms) |
+| `--dry-run` | Preview `--repair` fixes, validate `--copy-in`/mutation verbs, or preview `disc-info`/`ss-info` sidecar exports without writing |
 | `--allow-grow` / `--grow` | With `--copy-in` or mutation verbs, append sectors when data/tables do not fit free ranges and update volume descriptors |
 | `--recursive` | With `--remove`, delete a non-empty directory subtree; with `--set-attrs`, apply to all descendants |
 | `--repair-out <path>` | Salvage output override (salvage only) |
-| `--validate` / `--validate-checksums` / `--validate-strict` / `--validate-report <file>` | Inline conversion validation (works with `validate`, `-r`, `-c`/`--pack`, `convert`, `build-image`, `compress`, `decompress`, `rebuild`, and `--wipe`/`--trim`/`--zar`); mismatch exits 2 |
+| `--validate` / `--validate-checksums` / `--validate-strict` / `--validate-attrs` / `--validate-deterministic-attrs` / `--validate-layout` / `--validate-timestamp` / `--validate-report <file>` | Inline conversion validation (works with `validate`, `-r`, `-c`/`--pack`, `convert`, `build-image`, `compress`, `decompress`, `rebuild`, and `--wipe`/`--trim`/`--zar`); policy checks are opt-in and issues carry structured details; mismatch exits 2 |
 | `--ciso-level 0..9` / `--ciso-version 1\|2\|auto` / `--ciso-split <bytes>` | CISO codec options (compress only) |
 | `--format cso\|cci` / `--cci-level 0..12` / `--cci-split <bytes>` | CCI output and codec options (compress only): `0` stores raw, `1..9` use fast LZ4, `10..12` use managed LZ4-HC. |
 | `--jobs <n>` / `--policy <skip\|overwrite\|auto-rename>` | Parallel + overwrite handling for `--zar`; batch verbs accept `--jobs 1..64`; single-file CISO/CCI `compress` accepts `--jobs 1..64` for sector compression (byte-identical output); extract (`-x`), `--unpack` and `--copy-out` accept `--jobs 1..64` to copy independent files in parallel (ZAR parallel; STFS unpack/--copy-in sequential); multi-image `checksum`, `hash`, `file-hashes`, `verify-dat`, `verify-hashes`, `-V`, `-l`, `-t`, `-r` and `validate` workflows process images in parallel with identical output |

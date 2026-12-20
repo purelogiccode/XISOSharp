@@ -11,11 +11,43 @@ internal sealed class CliValidationFlags
     /// <summary>Gets or sets whether per-file SHA-256 checksums are verified.</summary>
     internal bool Checksums { get; set; }
 
+    /// <summary>Gets or sets whether entry attribute bytes are compared.</summary>
+    internal bool Attributes { get; set; }
+
+    /// <summary>Gets or sets whether output entries must use canonical deterministic attributes.</summary>
+    internal bool DeterministicAttributes { get; set; }
+
+    /// <summary>Gets or sets whether sector-layout overlaps and internal gaps are checked.</summary>
+    internal bool SectorLayout { get; set; }
+
+    /// <summary>Gets or sets whether the volume-descriptor FILETIME is compared.</summary>
+    internal bool VolumeTimestamp { get; set; }
+
     /// <summary>Gets or sets the optional JSON report path.</summary>
     internal string? ReportPath { get; set; }
 
     /// <summary>Gets a value indicating whether any validation flag was supplied.</summary>
-    internal bool Requested => Enabled || Checksums || ReportPath != null;
+    internal bool Requested => Enabled || Checksums || Attributes || DeterministicAttributes || SectorLayout ||
+                               VolumeTimestamp || ReportPath != null;
+
+    /// <summary>
+    /// Applies these parsed flags to <paramref name="options"/> (or a fresh
+    /// <see cref="XisoValidationOptions"/> when null), preserving any policy
+    /// flags the caller already set.
+    /// </summary>
+    internal XisoValidationOptions ToOptions(XisoValidationOptions? options = null)
+    {
+        XisoValidationOptions baseline = options ?? new XisoValidationOptions();
+        return baseline with
+        {
+            VerifyChecksums = Checksums || baseline.VerifyChecksums,
+            VerifyAttributes = Attributes || baseline.VerifyAttributes,
+            RequireDeterministicAttributes = DeterministicAttributes || baseline.RequireDeterministicAttributes,
+            VerifyVolumeTimestamp = VolumeTimestamp || baseline.VerifyVolumeTimestamp,
+            VerifySectorLayout = SectorLayout || baseline.VerifySectorLayout,
+            VerifySectorGaps = SectorLayout || baseline.VerifySectorGaps,
+        };
+    }
 }
 
 /// <summary>
@@ -54,6 +86,34 @@ internal static class CliValidation
             return true;
         }
 
+        if (string.Equals(arg, "--validate-attrs", StringComparison.Ordinal))
+        {
+            flags.Enabled = true;
+            flags.Attributes = true;
+            return true;
+        }
+
+        if (string.Equals(arg, "--validate-deterministic-attrs", StringComparison.Ordinal))
+        {
+            flags.Enabled = true;
+            flags.DeterministicAttributes = true;
+            return true;
+        }
+
+        if (string.Equals(arg, "--validate-layout", StringComparison.Ordinal))
+        {
+            flags.Enabled = true;
+            flags.SectorLayout = true;
+            return true;
+        }
+
+        if (string.Equals(arg, "--validate-timestamp", StringComparison.Ordinal))
+        {
+            flags.Enabled = true;
+            flags.VolumeTimestamp = true;
+            return true;
+        }
+
         if (string.Equals(arg, "--validate-report", StringComparison.Ordinal))
         {
             flags.Enabled = true;
@@ -77,10 +137,7 @@ internal static class CliValidation
     internal static int Run(CliValidationFlags flags, string sourcePath, string outputPath,
         XisoValidationOptions? options = null)
     {
-        XisoValidationOptions effective = (options ?? new XisoValidationOptions()) with
-        {
-            VerifyChecksums = flags.Checksums,
-        };
+        XisoValidationOptions effective = flags.ToOptions(options);
         try
         {
             ValidationResult result = XisoValidator.ValidateConversion(sourcePath, outputPath, effective);

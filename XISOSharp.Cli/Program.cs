@@ -821,6 +821,22 @@ internal static class Program
                     case "--validate-strict":
                         validation.Enabled = true;
                         break;
+                    case "--validate-attrs":
+                        validation.Enabled = true;
+                        validation.Attributes = true;
+                        break;
+                    case "--validate-deterministic-attrs":
+                        validation.Enabled = true;
+                        validation.DeterministicAttributes = true;
+                        break;
+                    case "--validate-layout":
+                        validation.Enabled = true;
+                        validation.SectorLayout = true;
+                        break;
+                    case "--validate-timestamp":
+                        validation.Enabled = true;
+                        validation.VolumeTimestamp = true;
+                        break;
                     case "--validate-report":
                         validation.Enabled = true;
                         if (i + 1 < args.Length)
@@ -3360,8 +3376,9 @@ internal static class Program
 
             try
             {
+                XisoValidationOptions validationOptions = validation.ToOptions();
                 ValidationResult result =
-                    XisoValidator.ValidateConversion(sourcePath, outputPath, validation.Checksums);
+                    XisoValidator.ValidateConversion(sourcePath, outputPath, validationOptions);
                 XisoValidator.LogResult(result, sourcePath, outputPath, validation.Checksums);
 
                 if (validation.ReportPath != null)
@@ -3389,7 +3406,12 @@ internal static class Program
                             i.SourceSize,
                             i.OutputSize,
                             i.SourceHash == null ? null : Convert.ToHexString(i.SourceHash).ToLowerInvariant(),
-                            i.OutputHash == null ? null : Convert.ToHexString(i.OutputHash).ToLowerInvariant())).ToList());
+                            i.OutputHash == null ? null : Convert.ToHexString(i.OutputHash).ToLowerInvariant(),
+                            i.Detail)).ToList(),
+                        new JsonValidationPolicy(validationOptions.VerifyAttributes,
+                            validationOptions.RequireDeterministicAttributes,
+                            validationOptions.VerifySectorLayout || validationOptions.VerifySectorGaps,
+                            validationOptions.VerifyVolumeTimestamp || validationOptions.ExpectedVolumeFileTime.HasValue));
                     if (progressJson)
                     {
                         WriteProgressEvent(new JsonProgressEvent(1, "validate", "item", 1, 1,
@@ -4728,19 +4750,26 @@ internal static class Program
             return 1;
         }
 
-        // If video path not provided, try to derive from xiso directory.
-        // CLI-006: keep null when the derived candidate does not exist so the
-        // rebuild fails with a clear message instead of a phantom path.
+        XisoSidecarDiscovery companions = XisoSidecars.Discover(xisoPath);
+
+        // If companion paths were not provided, use the shared sibling discovery
+        // rules (<name>.video.iso, <name>.filler, <name>.seed, su20076000_00000000).
+        // Explicit positionals always win.
         if (videoPath == null)
         {
-            string dir = Path.GetDirectoryName(xisoPath) ?? ".";
-            string baseName = Path.GetFileNameWithoutExtension(xisoPath);
-            // Strip compound .xiso etc.
-            if (baseName.EndsWith(".xiso", StringComparison.OrdinalIgnoreCase)) baseName = baseName[..^5];
-            string candidate = Path.Combine(dir, baseName + ".video.iso");
-            if (File.Exists(candidate))
+            if (!string.IsNullOrEmpty(companions.VideoPath))
             {
-                videoPath = candidate;
+                videoPath = companions.VideoPath;
+            }
+            else
+            {
+                string dir = Path.GetDirectoryName(xisoPath) ?? ".";
+                string baseName = XisoSidecars.DeriveBaseName(xisoPath);
+                string candidate = Path.Combine(dir, baseName + ".video.iso");
+                if (File.Exists(candidate))
+                {
+                    videoPath = candidate;
+                }
             }
         }
 
@@ -4757,6 +4786,11 @@ internal static class Program
                 return 1;
             }
         }
+
+        fillerOrSeed ??= !string.IsNullOrEmpty(companions.FillerPath)
+            ? companions.FillerPath
+            : companions.SeedPath;
+        updatePath ??= companions.UpdatePath;
 
         XisoRebuildOptions rebuildOptions = new()
         {
@@ -8881,6 +8915,12 @@ internal static class Program
         string? dmiPath = null;
         string? ssPath = null;
         string? exportSectors = null;
+        string? exportSs = null;
+        string? exportDmi = null;
+        bool dryRun = false;
+        bool noBackup = false;
+        bool assumeYes = false;
+        bool assumeNo = false;
         int? skipSectors = null;
         List<string> positionals = new();
         for (int i = optind; i < args.Length; i++)
@@ -8931,6 +8971,45 @@ internal static class Program
 
                 exportSectors = args[++i];
             }
+            else if (string.Equals(a, "--export-ss", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: --export-ss requires an output path\n");
+                    return 1;
+                }
+
+                exportSs = args[++i];
+            }
+            else if (string.Equals(a, "--export-dmi", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    Logger.LogErr("Error: --export-dmi requires an output path\n");
+                    return 1;
+                }
+
+                exportDmi = args[++i];
+            }
+            else if (string.Equals(a, "--dry-run", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--dryrun", StringComparison.OrdinalIgnoreCase))
+            {
+                dryRun = true;
+            }
+            else if (string.Equals(a, "--no-backup", StringComparison.OrdinalIgnoreCase))
+            {
+                noBackup = true;
+            }
+            else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
+            {
+                assumeYes = true;
+            }
+            else if (string.Equals(a, "-n", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--no", StringComparison.OrdinalIgnoreCase))
+            {
+                assumeNo = true;
+            }
             else if (string.Equals(a, "--skip-sectors", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 >= args.Length ||
@@ -8969,6 +9048,12 @@ internal static class Program
             return 1;
         }
 
+        if (assumeYes && assumeNo)
+        {
+            Logger.LogErr("Error: Cannot use both --no (-n) and --yes (-y)\n");
+            return 1;
+        }
+
         string source = positionals[0];
         try
         {
@@ -8976,11 +9061,53 @@ internal static class Program
                 dmiPath, ssPath);
             if (exportSectors != null)
             {
-                string text = info.SecuritySectors.Count == 0
-                    ? string.Empty
-                    : string.Join("\n", info.SecuritySectors.Select(static r =>
-                        $"{r.StartSector.ToString(CultureInfo.InvariantCulture)}-{r.EndSector.ToString(CultureInfo.InvariantCulture)}")) + "\n";
-                File.WriteAllText(exportSectors, text);
+                string text = info.ToSectorsTxt();
+                if (string.IsNullOrEmpty(text))
+                {
+                    Logger.LogErr("Error: no security-sector ranges available to export\n");
+                    return 1;
+                }
+
+                if (!SidecarExport.WriteText(exportSectors, text, dryRun, noBackup, assumeYes, assumeNo,
+                        "sectors.txt"))
+                {
+                    return 1;
+                }
+            }
+
+            if (exportSs != null)
+            {
+                if (info.SecuritySectorSidecarPath is null ||
+                    !File.Exists(info.SecuritySectorSidecarPath))
+                {
+                    Logger.LogErr(
+                        "Error: no security-sector sidecar available to export (pass --ss <SS.bin> or place " +
+                        "SS.bin beside the image)\n");
+                    return 1;
+                }
+
+                if (!SidecarExport.Write(exportSs, File.ReadAllBytes(info.SecuritySectorSidecarPath), dryRun,
+                        noBackup, assumeYes, assumeNo, "SS sidecar"))
+                {
+                    return 1;
+                }
+            }
+
+            if (exportDmi != null)
+            {
+                if (info.DmiSidecarPath is null || !File.Exists(info.DmiSidecarPath))
+                {
+                    Logger.LogErr(
+                        "Error: no DMI sidecar available to export (pass --dmi <DMI.bin> or place DMI.bin " +
+                        "beside the image)\n");
+                    return 1;
+                }
+
+                if (!SidecarExport.Write(exportDmi, File.ReadAllBytes(info.DmiSidecarPath), dryRun, noBackup,
+                        assumeYes, assumeNo, "DMI sidecar"))
+                {
+                    return 1;
+                }
             }
 
             if (json)
@@ -9018,7 +9145,12 @@ internal static class Program
                             info.Pfi.LayerType,
                             info.Pfi.DataStartSector,
                             info.Pfi.DataEndSector,
-                            info.Pfi.Layer0EndSector),
+                            info.Pfi.Layer0EndSector,
+                            info.Pfi.Reserved,
+                            info.Pfi.TrackDensity,
+                            info.Pfi.LinearDensity,
+                            info.Pfi.BcaReserved,
+                            info.Pfi.Bca),
                     info.SecuritySectorsSource,
                     info.SecuritySectors.Select(static range => new JsonDiscSecurityRange(
                         range.StartSector,
@@ -9026,7 +9158,10 @@ internal static class Program
                         range.SectorCount)).ToList(),
                     info.Warnings.ToList(),
                     info.Dmi is null ? null : ToJsonDmiInfo(source, info.Dmi),
-                    info.SecuritySector is null ? null : ToJsonSsInfo(source, info.SecuritySector)));
+                    info.SecuritySector is null ? null : ToJsonSsInfo(source, info.SecuritySector),
+                    info.DmiSidecarPath,
+                    info.SecuritySectorSidecarPath,
+                    info.SectorsTxtPath));
                 return 0;
             }
 
@@ -9139,6 +9274,10 @@ internal static class Program
     {
         bool json = false;
         bool recursive = false;
+        bool dryRun = false;
+        bool noBackup = false;
+        bool assumeYes = false;
+        bool assumeNo = false;
         string? sectorsOut = null;
         List<string> inputs = [];
         for (int i = optind; i < args.Length; i++)
@@ -9163,6 +9302,25 @@ internal static class Program
                 }
 
                 sectorsOut = args[++i];
+            }
+            else if (string.Equals(a, "--dry-run", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--dryrun", StringComparison.OrdinalIgnoreCase))
+            {
+                dryRun = true;
+            }
+            else if (string.Equals(a, "--no-backup", StringComparison.OrdinalIgnoreCase))
+            {
+                noBackup = true;
+            }
+            else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
+            {
+                assumeYes = true;
+            }
+            else if (string.Equals(a, "-n", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--no", StringComparison.OrdinalIgnoreCase))
+            {
+                assumeNo = true;
             }
             else if (string.Equals(a, "-r", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--recursive", StringComparison.OrdinalIgnoreCase))
@@ -9189,6 +9347,12 @@ internal static class Program
         if (inputs.Count == 0)
         {
             Logger.LogErr($"Error: {(ss ? "ss-info" : "dmi-info")} requires at least one file or directory\n");
+            return 1;
+        }
+
+        if (assumeYes && assumeNo)
+        {
+            Logger.LogErr("Error: Cannot use both --no (-n) and --yes (-y)\n");
             return 1;
         }
 
@@ -9226,7 +9390,16 @@ internal static class Program
                     allValid &= info.IsValid;
                     if (sectorsOut != null)
                     {
-                        File.WriteAllText(sectorsOut, info.ToSectorsTxt());
+                        if (string.IsNullOrEmpty(info.ToSectorsTxt()))
+                        {
+                            Logger.LogErr($"Error: SS {file} contains no security-sector ranges to export\n");
+                            allValid = false;
+                        }
+                        else if (!SidecarExport.WriteText(sectorsOut, info.ToSectorsTxt(), dryRun, noBackup,
+                                     assumeYes, assumeNo, "sectors.txt"))
+                        {
+                            allValid = false;
+                        }
                     }
 
                     if (json)
@@ -9276,6 +9449,7 @@ internal static class Program
         bool dryRun = false;
         bool noBackup = false;
         bool assumeNo = false;
+        bool assumeYes = false;
         bool json = false;
         bool recursive = false;
         List<string> inputs = [];
@@ -9329,7 +9503,7 @@ internal static class Program
             else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
             {
-                // Accepted for symmetry with other overwrite-aware verbs.
+                assumeYes = true;
             }
             else if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
             {
@@ -9418,15 +9592,25 @@ internal static class Program
 
                 bool inPlace = string.Equals(Path.GetFullPath(input), Path.GetFullPath(target),
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
-                if (!inPlace && File.Exists(target) && assumeNo)
+                if (!inPlace && File.Exists(target))
                 {
-                    Logger.LogErr($"Error: output already exists: {target}\n");
-                    ok = false;
-                    continue;
+                    if (!OverwritePrompt.ConfirmOverwrite(target, assumeYes, assumeNo))
+                    {
+                        ok = false;
+                        continue;
+                    }
                 }
 
                 string? backup = null;
-                if (inPlace && !noBackup)
+                if (!inPlace && File.Exists(target) && !noBackup)
+                {
+                    backup = target + ".old";
+                    if (!File.Exists(backup))
+                        File.Copy(target, backup);
+                    else
+                        backup = null;
+                }
+                else if (inPlace && !noBackup)
                 {
                     backup = input + ".old";
                     if (!File.Exists(backup))
@@ -9435,7 +9619,7 @@ internal static class Program
                         backup = null;
                 }
 
-                string temp = target + ".tmp";
+                string temp = target + ".tmp-" + Guid.NewGuid().ToString("N");
                 try
                 {
                     File.WriteAllBytes(temp, transformed);
@@ -12249,19 +12433,25 @@ internal static class Program
                                                      --xex-image <file> <path> --type thumbnail -o <out.png>
                                                                            Export the XDBF 0x8000 thumbnail as PNG
                                                                            (a single loose .xex is accepted too).
-                                                     disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--export-sectors <out.txt>]
+                                                     disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>]
+                                                               [--export-sectors <out.txt>] [--export-ss <out.bin>] [--export-dmi <out.bin>]
+                                                               [--dry-run] [--no-backup] [-y|-n]
                                                                            Report XGD type/wave, video/game partition
                                                                            ranges, PFI layer break, security-sector
                                                                            ranges and Redump-size consistency warnings.
-                                                                           Sibling DMI.bin / SS.bin sidecars are parsed
-                                                                           automatically when present.
+                                                                           Sibling DMI.bin / SS.bin / SS_*.bin / *.ss
+                                                                           sidecars are discovered and validated; exports
+                                                                           are atomic, prompt before overwrite and keep a
+                                                                           .old backup unless --no-backup/--dry-run.
                                                      dmi-info <file>... [--json] [--recursive]
                                                                            Parse Xbox DMI metadata (XGD1/XGD2/3, media ID,
                                                                            PFI CRC, signature, checksum, warnings).
                                                      ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>]
+                                                               [--dry-run] [--no-backup] [-y|-n]
                                                                            Parse a full Xbox security sector (XGD1/XGD2/XGD3,
                                                                            SSv2, ranges, challenges, hashes, warnings);
-                                                                           --sectors-out exports ranges as sectors.txt.
+                                                                           --sectors-out exports ranges as sectors.txt
+                                                                           atomically (backup/overwrite prompts apply).
                                                      clean-ss <file> [-o <out>] [--ssv2] [--fix] [--dry-run] [--no-backup]
                                                                            Fixed-angle clean an SS file (in place with .old
                                                                            backup unless -o/--no-backup).
@@ -12660,6 +12850,13 @@ internal static class Program
                                                     --validate-checksums  Also verify SHA-256 checksums (slower).
                                                     --validate-strict   Retained for parity: mismatches exit 2 with
                                                                         or without it. Implies --validate.
+                                                    --validate-attrs    Compare entry attribute bytes (reserved bits
+                                                                        masked; host directories use canonical 0x10/0x20).
+                                                    --validate-deterministic-attrs  Require canonical output attributes
+                                                                        (dir 0x10, file 0x20).
+                                                    --validate-layout   Check sector-layout overlaps on both sides and
+                                                                        compare internal free-sector gaps.
+                                                    --validate-timestamp  Compare volume-descriptor FILETIME values.
                                                     --validate-report <file>  Write JSON validation report to file.
 
                                                """);

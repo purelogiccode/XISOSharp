@@ -405,9 +405,16 @@ public sealed class DiscMetadataTests
         data[1] = 0x0F;
         data[2] = 0x31;
         data[3] = 0x10;
-        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(4, 4), 196608 + 129824);
-        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(8, 4), 196608 + 3697695);
-        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(12, 4), 196608 + 1913759);
+        // PFI data area: game partition start .. game partition end - 1.
+        const long gameStart = 0x0FD90000L / 2048;
+        const long gameSectors = 0x1B3880000L / 2048;
+        const long layer0EndRaw = 196608 + 1913759;
+        long layer1Complement = (~(layer0EndRaw + 1)) & 0xFFFFFF;
+        long layer1Size = (gameStart + gameSectors - 1) - (layer0EndRaw - 196608);
+        long dataFinalRaw = layer1Complement + layer1Size;
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(4, 4), (uint)(196608 + gameStart));
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(8, 4), (uint)dataFinalRaw);
+        BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(12, 4), (uint)layer0EndRaw);
         BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(0x100, 4), 0x30);
         BinaryPrimitives.WriteUInt32BigEndian(data.AsSpan(0x104, 4), 0x6E0);
 

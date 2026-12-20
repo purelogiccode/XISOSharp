@@ -16,7 +16,8 @@ function __xisosharp_complete
     set -l long_flags \
         --help --version --unpack --pack --ls --xex-info --xbe-info \
         --xbe-image --md5 --sha256 --validate --validate-strict \
-        --validate-checksums --validate-report --repair --salvage \
+        --validate-checksums --validate-report --validate-attrs --validate-deterministic-attrs \
+        --validate-layout --validate-timestamp --repair --salvage \
         --repair-out --dry-run --dryrun --copy-out --copy-in --no-backup --allow-grow --grow \
         --yes --no --skip-sectors --prepend-sectors --preserve-attrs \
         --file-time --filetime --get-filetime --set-filetime --layout \
@@ -31,7 +32,7 @@ function __xisosharp_complete
         --verify-hashes --xex-image --disc-info --apply-skeleton --file-hashes \
         --zar-level --deterministic --strict-names --symlink-mode --algorithm --algo --hash --hashes \
         --dmi-info --ss-info --clean-ss --repair-ss --rebuild-ss --dmi --ss --ssv2 --fix --recursive \
-        --allow-missing-filler --allow-missing-security-sectors --allow-missing-video --rebuild-mode --playable --sectors-out --export-sectors --remove-update \
+        --allow-missing-filler --allow-missing-security-sectors --allow-missing-video --rebuild-mode --playable --sectors-out --export-sectors --export-ss --export-dmi --remove-update \
         --deep --verify-data --petrify-hash --petrify-algorithm --stfs-info --god-info \
         --remove --move --rename --mkdir --set-attrs --xrd
 

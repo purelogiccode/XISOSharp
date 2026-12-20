@@ -205,7 +205,15 @@ internal sealed record JsonValidationIssue(
     long SourceSize,
     long OutputSize,
     string? SourceHash,
-    string? OutputHash);
+    string? OutputHash,
+    string? Detail = null);
+
+/// <summary>Policy checks enabled for a validation run.</summary>
+internal sealed record JsonValidationPolicy(
+    bool Attributes,
+    bool DeterministicAttributes,
+    bool SectorLayout,
+    bool VolumeTimestamp);
 
 /// <summary><c>validate</c> command payload.</summary>
 internal sealed record JsonValidation(
@@ -217,7 +225,8 @@ internal sealed record JsonValidation(
     bool Passed,
     JsonValidationSide SourceSummary,
     JsonValidationSide OutputSummary,
-    List<JsonValidationIssue> Issues);
+    List<JsonValidationIssue> Issues,
+    JsonValidationPolicy? Policy = null);
 
 /// <summary>Full-image hashes for one input.</summary>
 internal sealed record JsonImageHash(
@@ -307,7 +316,12 @@ internal sealed record JsonDiscPfi(
     int LayerType,
     long DataStartSector,
     long DataEndSector,
-    long Layer0EndSector);
+    long Layer0EndSector,
+    int Reserved = 0,
+    int TrackDensity = 0,
+    int LinearDensity = 0,
+    int BcaReserved = 0,
+    int Bca = 0);
 
 /// <summary><c>disc-info</c> command payload.</summary>
 internal sealed record JsonDiscInfo(
@@ -335,7 +349,10 @@ internal sealed record JsonDiscInfo(
     List<JsonDiscSecurityRange> SecuritySectors,
     List<string> Warnings,
     JsonDmiInfo? Dmi = null,
-    JsonSsInfo? SecuritySector = null);
+    JsonSsInfo? SecuritySector = null,
+    string? DmiSidecarPath = null,
+    string? SecuritySectorSidecarPath = null,
+    string? SectorsTxtPath = null);
 
 /// <summary>Parsed DMI sidecar payload.</summary>
 internal sealed record JsonDmiInfo(

@@ -1,4 +1,5 @@
 using XISOSharp.Logging;
+using XISOSharp.Models;
 
 namespace XISOSharp;
 
@@ -30,6 +31,33 @@ public static class SecuritySectors
         }
 
         if (!quiet) Logger.Log($"[INFO] Reading security sector ranges {path}\n");
+
+        long fileLength = new FileInfo(path).Length;
+        string extension = Path.GetExtension(path);
+        if (fileLength >= Constants.SectorSize && fileLength <= 4096 &&
+            (extension.Equals(".bin", StringComparison.OrdinalIgnoreCase) ||
+             extension.Equals(".ss", StringComparison.OrdinalIgnoreCase)))
+        {
+            SecuritySectorInfo info = XisoSecuritySector.ParseFile(path);
+            foreach (string warning in info.Warnings)
+                Logger.LogErr($"[WARNING] SS {Path.GetFileName(path)}: {warning}\n");
+            if (!info.IsValid)
+            {
+                Logger.LogErr(
+                    $"[ERROR] Invalid SS sidecar {path}: not a recognized XGD1/XGD2/XGD3 security sector\n");
+                return null;
+            }
+
+            if (info.SecuritySectorRanges.Count == 0)
+            {
+                Logger.LogErr($"[ERROR] SS sidecar {path} contains no security-sector ranges\n");
+                return null;
+            }
+
+            return ParseLines(
+                info.ToSectorsTxt().Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                redumpLength, xgdType, quiet, log);
+        }
 
         List<int> securitySectors = new();
         using StreamReader sr = new(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read));

@@ -94,7 +94,15 @@ XISOSharp disc-info game.redump.iso
 XISOSharp disc-info game.redump.iso --json
 ```
 
-It prints the XGD type/wave, video L0/L1 and game-partition ranges, PFI layer break, embedded `sectors.txt` security ranges, known-Redump-size match and consistency warnings. Containers report the game-partition view and mark video/PFI fields unavailable.
+It prints the XGD type/wave, video L0/L1 and game-partition ranges, validated PFI geometry and layer break, embedded or sidecar security ranges, known-Redump-size match and consistency warnings. It also discovers and cross-validates sibling `DMI.bin`, `SS.bin`/`SS_*.bin`/`*.ss` and `sectors.txt` sidecars (explicit `--dmi`/`--ss`/`--sectors` override discovery; ambiguous patterned sidecars are reported, not guessed), validates PFI geometry flags and layer breaks, checks DMI PFI CRC against the PVD wave/PFI metadata, checks SS PSN data start/final coordinates and duplicate range tables, and uses DMI/SS as lower-confidence XGD type/wave fallback only when the image size/PVD wave is inconclusive. Containers report the game-partition view and mark video/PFI fields unavailable.
+
+```bash
+XISOSharp disc-info game.redump.iso --export-sectors sectors.txt
+XISOSharp disc-info game.redump.iso --export-ss SS.bin --export-dmi DMI.bin --dry-run
+XISOSharp ss-info SS.bin --sectors-out sectors.txt -y
+```
+
+Exports are atomic and never silently overwrite an existing reference sidecar: `-n` refuses, `-y` overwrites and keeps a `.old` backup unless `--no-backup`, and `--dry-run` previews without writing. Exported `sectors.txt` files validate with `SecuritySectors.ParseFile` / `rebuild --security-sectors`.
 
 ## Update
 
@@ -157,7 +165,7 @@ honors `--jobs`, `--skip-existing`, `--name-policy` and `-s`.
 XISOSharp rebuild ... --security-sectors <sectors.txt> -o <redump.iso>
 ```
 
-`SecuritySectors.cs` parses `start-end` lines (`start-end` where `end-start==4095`, `4096`-sector ranges), sorted `int[]`. Rebuild-only (alias `--sectors`; rejected outside the `rebuild` verb), zeroed in Redump, skipped via `XboxPrng.SimulateSectors` in rebuild.
+`SecuritySectors.cs` parses `start-end` lines (`start-end` where `end-start==4095`, `4096`-sector ranges), sorted `int[]`; `SecuritySectors.ParseFile` also accepts a 2048-byte `SS.bin`/`SS_*.bin`/`*.ss` sidecar and derives/validates its ranges through `SecuritySectorInfo.ToSectorsTxt()`. Rebuild-only (alias `--sectors`; rejected outside the `rebuild` verb), zeroed in Redump, skipped via `XboxPrng.SimulateSectors` in rebuild. `disc-info --export-sectors <out.txt>`, `disc-info --export-ss/--export-dmi` and `ss-info --sectors-out <out.txt>` generate portable sidecars atomically (dry-run/backup/overwrite-protection), and `rebuild` discovers sibling `sectors.txt`, `SS.bin`, `SS_*.bin`, `*.ss`, `.video.iso`, `.filler`, `.seed` and `su20076000_00000000` companions with explicit options always winning and ambiguous patterned sidecars reported instead of guessed. Playable/lossy rebuilds never claim Redump parity without valid layout/SS evidence.
 
 ## Aliases
 

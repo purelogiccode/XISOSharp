@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -244,6 +245,9 @@ public static class XisoValidator
             }
         }
 
+        AddPolicyIssues(sourceSide, outputSide, options, sourceDict, outputDict, sourceDirDict, outputDirDict,
+            issues);
+
         bool passed = issues.Count == 0;
         return new ValidationResult(
             passed,
@@ -255,6 +259,227 @@ public static class XisoValidator
             outputTotalBytes,
             issues);
     }
+
+    private static void AddPolicyIssues(
+        ValidationSide sourceSide,
+        ValidationSide outputSide,
+        XisoValidationOptions options,
+        Dictionary<string, FileTreeEntry> sourceFiles,
+        Dictionary<string, FileTreeEntry> outputFiles,
+        Dictionary<string, FileTreeEntry> sourceDirs,
+        Dictionary<string, FileTreeEntry> outputDirs,
+        List<ValidationIssue> issues)
+    {
+        if (options.VerifyAttributes)
+        {
+            foreach ((string path, FileTreeEntry srcEntry) in sourceFiles)
+            {
+                if (outputFiles.TryGetValue(path, out FileTreeEntry? outEntry))
+                {
+                    AddAttributeMismatch(issues, path, srcEntry, outEntry);
+                }
+            }
+
+            foreach ((string path, FileTreeEntry srcEntry) in sourceDirs)
+            {
+                if (outputDirs.TryGetValue(path, out FileTreeEntry? outEntry))
+                {
+                    AddAttributeMismatch(issues, path, srcEntry, outEntry);
+                }
+            }
+        }
+
+        if (options.RequireDeterministicAttributes)
+        {
+            foreach (FileTreeEntry entry in outputSide.Entries)
+            {
+                byte expected = entry.IsDirectory ? Constants.AttributeDir : Constants.AttributeArc;
+                byte actual = Constants.MaskAttributes(entry.Attributes);
+                if (actual != expected)
+                {
+                    issues.Add(new ValidationIssue(
+                        ValidationIssueType.NonDeterministicAttribute,
+                        entry.Path,
+                        entry.Size,
+                        entry.Size,
+                        null,
+                        null)
+                    {
+                        Detail = $"expected 0x{expected:X2}, output 0x{actual:X2}",
+                    });
+                }
+            }
+        }
+
+        if (options.VerifyVolumeTimestamp || options.ExpectedVolumeFileTime.HasValue)
+        {
+            VolumeInfo? sourceVolume = sourceSide.GetVolume();
+            VolumeInfo? outputVolume = outputSide.GetVolume();
+            if (options.VerifyVolumeTimestamp &&
+                sourceVolume is { IsValid: true } &&
+                outputVolume is { IsValid: true } &&
+                sourceVolume.FileTimeRaw != outputVolume.FileTimeRaw)
+            {
+                issues.Add(new ValidationIssue(
+                    ValidationIssueType.VolumeTimestampMismatch,
+                    "/",
+                    0,
+                    0,
+                    null,
+                    null)
+                {
+                    Detail = $"source 0x{sourceVolume.FileTimeRaw:X16}, output 0x{outputVolume.FileTimeRaw:X16}",
+                });
+            }
+
+            if (options.ExpectedVolumeFileTime is { } expected &&
+                outputVolume is { IsValid: true } &&
+                outputVolume.FileTimeRaw != expected)
+            {
+                issues.Add(new ValidationIssue(
+                    ValidationIssueType.VolumeTimestampMismatch,
+                    "/",
+                    0,
+                    0,
+                    null,
+                    null)
+                {
+                    Detail = $"expected 0x{expected:X16}, output 0x{outputVolume.FileTimeRaw:X16}",
+                });
+            }
+        }
+
+        if (options.VerifySectorLayout)
+        {
+            AddSectorLayoutOverlapIssues(sourceSide, "source", issues);
+            AddSectorLayoutOverlapIssues(outputSide, "output", issues);
+
+            if (options.VerifySectorGaps)
+            {
+                SectorLayout? sourceLayout = sourceSide.GetLayout();
+                SectorLayout? outputLayout = outputSide.GetLayout();
+                if (sourceLayout is not null && outputLayout is not null)
+                {
+                    List<(long Start, long Count)> sourceGaps = GetInternalGaps(sourceLayout);
+                    List<(long Start, long Count)> outputGaps = GetInternalGaps(outputLayout);
+                    if (!sourceGaps.SequenceEqual(outputGaps))
+                    {
+                        issues.Add(new ValidationIssue(
+                            ValidationIssueType.SectorLayoutGapMismatch,
+                            "/",
+                            0,
+                            0,
+                            null,
+                            null)
+                        {
+                            Detail = $"source gaps: {FormatGaps(sourceGaps)}; output gaps: {FormatGaps(outputGaps)}",
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    private static void AddAttributeMismatch(
+        List<ValidationIssue> issues, string path, FileTreeEntry sourceEntry, FileTreeEntry outputEntry)
+    {
+        byte sourceAttributes = Constants.MaskAttributes(sourceEntry.Attributes);
+        byte outputAttributes = Constants.MaskAttributes(outputEntry.Attributes);
+        if (sourceAttributes == outputAttributes)
+        {
+            return;
+        }
+
+        issues.Add(new ValidationIssue(
+            ValidationIssueType.AttributeMismatch,
+            path,
+            sourceEntry.Size,
+            outputEntry.Size,
+            null,
+            null)
+        {
+            Detail = $"source 0x{sourceAttributes:X2}, output 0x{outputAttributes:X2}",
+        });
+    }
+
+    private static void AddSectorLayoutOverlapIssues(
+        ValidationSide side, string sideLabel, List<ValidationIssue> issues)
+    {
+        SectorLayout? layout = side.GetLayout();
+        if (layout is null)
+        {
+            return;
+        }
+
+        List<FileSectorExtent> extents = layout.Entries
+            .Where(static extent => extent.SectorCount > 0)
+            .OrderBy(static extent => extent.StartSector)
+            .ThenBy(static extent => extent.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (extents.Count < 2)
+        {
+            return;
+        }
+
+        FileSectorExtent previous = extents[0];
+        long previousEnd = (long)previous.StartSector + previous.SectorCount;
+        for (int i = 1; i < extents.Count; i++)
+        {
+            FileSectorExtent current = extents[i];
+            if (current.StartSector < previousEnd)
+            {
+                long currentEnd = (long)current.StartSector + current.SectorCount;
+                issues.Add(new ValidationIssue(
+                    ValidationIssueType.SectorLayoutOverlap,
+                    current.Path,
+                    0,
+                    0,
+                    null,
+                    null)
+                {
+                    Detail =
+                        $"{sideLabel} extent '{previous.Path}' ({previous.StartSector}..{previousEnd - 1}) " +
+                        $"overlaps '{current.Path}' ({current.StartSector}..{currentEnd - 1})",
+                });
+            }
+
+            long currentEndForPrevious = (long)current.StartSector + current.SectorCount;
+            if (currentEndForPrevious > previousEnd)
+            {
+                previous = current;
+                previousEnd = currentEndForPrevious;
+            }
+        }
+    }
+
+    private static List<(long Start, long Count)> GetInternalGaps(SectorLayout layout)
+    {
+        List<(long Start, long Count)> gaps = [];
+        if (layout.UsedRanges.Count == 0 || layout.FreeRanges.Count == 0)
+        {
+            return gaps;
+        }
+
+        long firstUsed = layout.UsedRanges[0].StartSector;
+        long lastUsed = (long)layout.UsedRanges[^1].StartSector + layout.UsedRanges[^1].SectorCount;
+        foreach (SectorRange free in layout.FreeRanges)
+        {
+            long start = Math.Max(free.StartSector, firstUsed);
+            long end = Math.Min((long)free.StartSector + free.SectorCount, lastUsed);
+            if (end > start)
+            {
+                gaps.Add((start, end - start));
+            }
+        }
+
+        return gaps;
+    }
+
+    private static string FormatGaps(IReadOnlyList<(long Start, long Count)> gaps) =>
+        gaps.Count == 0
+            ? "none"
+            : string.Join(", ", gaps.Select(static gap =>
+                $"{gap.Start.ToString(CultureInfo.InvariantCulture)}+{gap.Count.ToString(CultureInfo.InvariantCulture)}"));
 
     /// <summary>
     /// Returns true when the output hash matches the source file after applying the
@@ -308,12 +533,12 @@ public static class XisoValidator
 
             if (entry.IsDirectory)
             {
-                entries.Add(new FileTreeEntry(fullPath, 0, true));
+                entries.Add(new FileTreeEntry(fullPath, 0, true, entry.Attributes));
                 CollectEntries(isoPath, fullPath, entries, depth + 1, removeSystemUpdate);
             }
             else
             {
-                entries.Add(new FileTreeEntry(fullPath, entry.FileSize, false));
+                entries.Add(new FileTreeEntry(fullPath, entry.FileSize, false, entry.Attributes));
             }
         }
     }
@@ -341,12 +566,12 @@ public static class XisoValidator
             string fullPath = currentPath.TrimEnd('/') + "/" + entry.Name;
             if (entry.IsDirectory)
             {
-                entries.Add(new FileTreeEntry(fullPath, 0, true));
+                entries.Add(new FileTreeEntry(fullPath, 0, true, entry.Attributes));
                 CollectEntries(imageStream, imageName, fullPath, entries, skipSectors, removeSystemUpdate, depth + 1);
             }
             else
             {
-                entries.Add(new FileTreeEntry(fullPath, entry.FileSize, false));
+                entries.Add(new FileTreeEntry(fullPath, entry.FileSize, false, entry.Attributes));
             }
         }
     }
@@ -446,6 +671,21 @@ public static class XisoValidator
             Logger.Log("[VALIDATE] Checksums: MATCH (SHA-256 verified)\n");
         }
 
+        // Policy checks (only shown when a policy issue was found so the default
+        // tree-only validation output stays unchanged).
+        List<ValidationIssue> attributeIssues = result.Issues.Where(static i =>
+            i.Type is ValidationIssueType.AttributeMismatch or ValidationIssueType.NonDeterministicAttribute).ToList();
+        List<ValidationIssue> timestampIssues = result.Issues
+            .Where(static i => i.Type == ValidationIssueType.VolumeTimestampMismatch).ToList();
+        List<ValidationIssue> layoutIssues = result.Issues.Where(static i =>
+            i.Type is ValidationIssueType.SectorLayoutOverlap or ValidationIssueType.SectorLayoutGapMismatch).ToList();
+        if (attributeIssues.Count > 0)
+            Logger.Log($"[VALIDATE] Attributes: MISMATCH — {attributeIssues.Count} difference(s)\n");
+        if (timestampIssues.Count > 0)
+            Logger.Log($"[VALIDATE] Volume timestamp: MISMATCH — {timestampIssues.Count} difference(s)\n");
+        if (layoutIssues.Count > 0)
+            Logger.Log($"[VALIDATE] Sector layout: MISMATCH — {layoutIssues.Count} issue(s)\n");
+
         // Detailed issues
         foreach (ValidationIssue issue in result.Issues)
         {
@@ -470,6 +710,26 @@ public static class XisoValidator
                         : "?";
                     Logger.LogErr(
                         $"[VALIDATE] CHECKSUM FAIL: {issue.Path} — source: {srcHex}..., output: {outHex}...\n");
+                    break;
+                case ValidationIssueType.AttributeMismatch:
+                    Logger.LogErr(
+                        $"[VALIDATE] ATTRIBUTE MISMATCH: {issue.Path} — {issue.Detail ?? "attributes differ"}\n");
+                    break;
+                case ValidationIssueType.NonDeterministicAttribute:
+                    Logger.LogErr(
+                        $"[VALIDATE] NON-DETERMINISTIC ATTRIBUTE: {issue.Path} — {issue.Detail ?? "non-canonical attributes"}\n");
+                    break;
+                case ValidationIssueType.VolumeTimestampMismatch:
+                    Logger.LogErr(
+                        $"[VALIDATE] VOLUME TIMESTAMP MISMATCH: {issue.Path} — {issue.Detail ?? "timestamps differ"}\n");
+                    break;
+                case ValidationIssueType.SectorLayoutOverlap:
+                    Logger.LogErr(
+                        $"[VALIDATE] SECTOR LAYOUT OVERLAP: {issue.Path} — {issue.Detail ?? "overlapping extents"}\n");
+                    break;
+                case ValidationIssueType.SectorLayoutGapMismatch:
+                    Logger.LogErr(
+                        $"[VALIDATE] SECTOR LAYOUT GAPS: {issue.Path} — {issue.Detail ?? "gap layout differs"}\n");
                     break;
             }
         }
@@ -507,7 +767,8 @@ public static class XisoValidator
                 i.SourceSize,
                 i.OutputSize,
                 Hex(i.SourceHash),
-                Hex(i.OutputHash))).ToList());
+                Hex(i.OutputHash),
+                i.Detail)).ToList());
 
         ValidationReportJsonContext context = new(new JsonSerializerOptions
         {
@@ -532,14 +793,24 @@ public static class XisoValidator
     {
         private readonly Func<string, byte[]?> _computeHash;
         private readonly Func<string, byte[]?> _computePatchedHash;
+        private readonly Func<VolumeInfo?>? _getVolume;
+        private readonly Func<SectorLayout?>? _getLayout;
+        private bool _volumeLoaded;
+        private bool _layoutLoaded;
+        private VolumeInfo? _volume;
+        private SectorLayout? _layout;
 
         private ValidationSide(List<FileTreeEntry> entries,
             Func<string, byte[]?> computeHash,
-            Func<string, byte[]?> computePatchedHash)
+            Func<string, byte[]?> computePatchedHash,
+            Func<VolumeInfo?>? getVolume = null,
+            Func<SectorLayout?>? getLayout = null)
         {
             Entries = entries;
             _computeHash = computeHash;
             _computePatchedHash = computePatchedHash;
+            _getVolume = getVolume;
+            _getLayout = getLayout;
         }
 
         internal List<FileTreeEntry> Entries { get; }
@@ -547,6 +818,28 @@ public static class XisoValidator
         internal byte[]? ComputeHash(string internalPath) => _computeHash(internalPath);
 
         internal byte[]? ComputePatchedHash(string internalPath) => _computePatchedHash(internalPath);
+
+        internal VolumeInfo? GetVolume()
+        {
+            if (!_volumeLoaded)
+            {
+                _volumeLoaded = true;
+                _volume = _getVolume?.Invoke();
+            }
+
+            return _volume;
+        }
+
+        internal SectorLayout? GetLayout()
+        {
+            if (!_layoutLoaded)
+            {
+                _layoutLoaded = true;
+                _layout = _getLayout?.Invoke();
+            }
+
+            return _layout;
+        }
 
         internal static ValidationSide OpenStream(Stream imageStream, string imageName,
             XisoValidationOptions options, int? skipSectors)
@@ -557,7 +850,9 @@ public static class XisoValidator
                 entries,
                 path => XisoReader.ComputeFileHash(imageStream, imageName, path, HashAlgorithmName.SHA256,
                     skipSectors),
-                path => ComputeStreamFileHashWithMediaEnablePatch(imageStream, imageName, path, skipSectors));
+                path => ComputeStreamFileHashWithMediaEnablePatch(imageStream, imageName, path, skipSectors),
+                () => XisoReader.GetVolumeInfo(imageStream, imageName, skipSectors),
+                () => XisoReader.GetSectorLayout(imageStream, imageName, skipSectors));
         }
 
         internal static ValidationSide Open(string path, XisoValidationOptions options, bool isSource)
@@ -611,14 +906,18 @@ public static class XisoValidator
                     {
                         using Stream stream = XisoImageSource.OpenRead(isoPath);
                         return ComputeStreamFileHashWithMediaEnablePatch(stream, isoPath, path, skipSectors);
-                    });
+                    },
+                    () => XisoReader.GetVolumeInfo(isoPath, skipSectors),
+                    () => XisoReader.GetSectorLayout(isoPath, skipSectors));
             }
 
             CollectEntries(isoPath, "/", entries, removeSystemUpdate: options.RemoveSystemUpdate);
             return new ValidationSide(
                 entries,
                 path => XisoReader.ComputeFileHash(isoPath, path, HashAlgorithmName.SHA256),
-                path => XisoReader.ComputeFileHashWithMediaEnablePatch(isoPath, path, HashAlgorithmName.SHA256));
+                path => XisoReader.ComputeFileHashWithMediaEnablePatch(isoPath, path, HashAlgorithmName.SHA256),
+                () => XisoReader.GetVolumeInfo(isoPath),
+                () => XisoReader.GetSectorLayout(isoPath));
         }
 
         private static ValidationSide CreateZarSide(string zarPath, XisoValidationOptions options)
@@ -628,7 +927,8 @@ public static class XisoValidator
             {
                 if (options.RemoveSystemUpdate && IsSystemUpdatePath(entry.Path))
                     continue;
-                entries.Add(new FileTreeEntry(entry.Path, (long)entry.Size, entry.IsDirectory));
+                entries.Add(new FileTreeEntry(entry.Path, (long)entry.Size, entry.IsDirectory,
+                    entry.IsDirectory ? Constants.AttributeDir : Constants.AttributeArc));
             }
 
             return new ValidationSide(
@@ -647,7 +947,8 @@ public static class XisoValidator
                     if (options.RemoveSystemUpdate && IsSystemUpdatePath(entry.Path))
                         continue;
                     string path = "/" + entry.Path.TrimStart('/');
-                    entries.Add(new FileTreeEntry(path, entry.IsDirectory ? 0 : entry.Size, entry.IsDirectory));
+                    entries.Add(new FileTreeEntry(path, entry.IsDirectory ? 0 : entry.Size, entry.IsDirectory,
+                        entry.IsDirectory ? Constants.AttributeDir : Constants.AttributeArc));
                 }
             }
 
@@ -706,12 +1007,12 @@ public static class XisoValidator
                 FileTreeEntry entry;
                 if (isDirectory)
                 {
-                    entry = new FileTreeEntry(imageFullPath, 0, true);
+                    entry = new FileTreeEntry(imageFullPath, 0, true, Constants.AttributeDir);
                 }
                 else
                 {
                     long size = XisoWriter.PackedFileLength(new FileInfo(hostFullPath));
-                    entry = new FileTreeEntry(imageFullPath, size, false);
+                    entry = new FileTreeEntry(imageFullPath, size, false, Constants.AttributeArc);
                 }
 
                 if (entries.TryGetValue(imageFullPath, out FileTreeEntry? existing))
@@ -770,7 +1071,7 @@ public static class XisoValidator
             }
             else
             {
-                entries[parent] = new FileTreeEntry(parent, 0, true);
+                entries[parent] = new FileTreeEntry(parent, 0, true, Constants.AttributeDir);
             }
 
             slash = parent.LastIndexOf('/');
@@ -856,7 +1157,8 @@ public static class XisoValidator
                 }
 
                 long size = XisoWriter.PackedFileLength(new FileInfo(entryPath));
-                if (!entries.TryAdd(imagePath, new FileTreeEntry(imagePath, size, false)))
+                if (!entries.TryAdd(imagePath,
+                        new FileTreeEntry(imagePath, size, false, Constants.AttributeArc)))
                 {
                     throw new InvalidDataException(
                         $"Cannot validate '{imagePath}': a case-insensitive duplicate entry already exists.");
@@ -879,7 +1181,7 @@ public static class XisoValidator
                 return;
             }
 
-            entries[imagePath] = new FileTreeEntry(imagePath, 0, true);
+            entries[imagePath] = new FileTreeEntry(imagePath, 0, true, Constants.AttributeDir);
         }
     }
 

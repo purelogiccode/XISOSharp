@@ -37,7 +37,7 @@ Highlights:
 | Salvage rebuild (carry/drop, CISO, `--repair-out`, `-y`/`-n`) | `XisoSalvageTests.cs` |
 | Executable info (`GetXexInfo`/`GetXbeInfo`, explorer, CLI) | `XbeInfoTests.cs`, `XisoCsoExplorerTests.cs` |
 | Disc identity (`VolumeInfo.DiscFormat`, `-i`) | `XisoDiscFormatTests.cs` |
-| Validation | `XisoValidatorTests.cs` |
+| Validation | `XisoValidatorTests.cs`, `ValidationSidecarBatchTests.cs` |
 | Boyer–Moore search | `BoyerMooreTests.cs`, `BoyerMooreEdgeCasesTests.cs` |
 | Encoding (Latin-1 round-trips) | `Latin1EncodingTests.cs` |
 | Glob matching | `GlobMatcherTests.cs` |

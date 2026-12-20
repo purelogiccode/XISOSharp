@@ -633,7 +633,7 @@ public static class XisoRedump
                 prng = new XboxPrng(seed);
                 string? secCandidate = !string.IsNullOrEmpty(securitySectorsPath)
                     ? securitySectorsPath
-                    : FindDefaultSecuritySectorsFile(string.Empty);
+                    : FindDefaultSecuritySectorsFile(string.Empty, quiet);
                 if (secCandidate != null)
                     securitySectors = ParseSecuritySectorsFile(secCandidate, redumpLength, xgdType, quiet);
                 if (securitySectors.Length == 0)
@@ -663,7 +663,7 @@ public static class XisoRedump
                 {
                     string? secPath = !string.IsNullOrEmpty(securitySectorsPath)
                         ? securitySectorsPath
-                        : FindDefaultSecuritySectorsFile(string.Empty);
+                        : FindDefaultSecuritySectorsFile(string.Empty, quiet);
                     if (secPath != null)
                         securitySectors = ParseSecuritySectorsFile(secPath, redumpLength, xgdType, quiet);
                     if (securitySectors.Length == 0)
@@ -881,7 +881,7 @@ public static class XisoRedump
                 // Need security sectors (text sectors.txt or an SS.bin sidecar)
                 string? secCandidate = !string.IsNullOrEmpty(securitySectorsPath)
                     ? securitySectorsPath
-                    : FindDefaultSecuritySectorsFile(xisoPath);
+                    : FindDefaultSecuritySectorsFile(xisoPath, quiet);
                 if (secCandidate != null)
                 {
                     securitySectors = ParseSecuritySectorsFile(secCandidate, redumpLength, xgdType, quiet);
@@ -919,7 +919,7 @@ public static class XisoRedump
                 {
                     string? secPath = !string.IsNullOrEmpty(securitySectorsPath)
                         ? securitySectorsPath
-                        : FindDefaultSecuritySectorsFile(xisoPath);
+                        : FindDefaultSecuritySectorsFile(xisoPath, quiet);
                     if (secPath != null)
                         securitySectors = ParseSecuritySectorsFile(secPath, redumpLength, xgdType, quiet);
                     if (securitySectors.Length == 0)
@@ -998,39 +998,33 @@ public static class XisoRedump
     }
 
     /// <summary>
-    /// Finds the default security-sector sidecar for <paramref name="xisoPath"/>:
-    /// historical <c>sectors.txt</c> in the working directory or beside the XISO,
-    /// then sibling <c>SS.bin</c> / <c>SS_*.bin</c> security-sector files.
+    /// Finds the default security-sector sidecar for <paramref name="xisoPath"/>
+    /// using <see cref="XisoSidecars"/>: sibling/working-directory
+    /// <c>sectors.txt</c> first, then a validated sibling <c>SS.bin</c> /
+    /// <c>SS_*.bin</c> / <c>*.ss</c> security-sector file. Ambiguous sibling
+    /// sets are reported and left unselected so the caller asks for an explicit
+    /// path instead of guessing.
     /// </summary>
-    private static string? FindDefaultSecuritySectorsFile(string xisoPath)
+    private static string? FindDefaultSecuritySectorsFile(string xisoPath, bool quiet)
     {
-        if (File.Exists("sectors.txt"))
-            return "sectors.txt";
-        string dir = Path.GetDirectoryName(xisoPath) ?? "";
-        string candidate = Path.Combine(dir, "sectors.txt");
-        if (File.Exists(candidate))
-            return candidate;
-        candidate = Path.Combine(dir, "SS.bin");
-        if (File.Exists(candidate))
-            return candidate;
-        try
+        XisoSidecarDiscovery discovery = XisoSidecars.Discover(xisoPath, includeCurrentDirectory: true);
+        if (!quiet)
         {
-            return Directory.EnumerateFiles(dir)
-                .Where(static f => Path.GetFileName(f).StartsWith("SS_", StringComparison.OrdinalIgnoreCase) &&
-                                   Path.GetExtension(f).Equals(".bin", StringComparison.OrdinalIgnoreCase))
-                .Order(StringComparer.OrdinalIgnoreCase)
-                .FirstOrDefault();
+            foreach (string warning in discovery.Warnings)
+                Logger.LogErr($"[WARNING] {warning}\n");
+            foreach (string ambiguity in discovery.Ambiguities)
+                Logger.LogErr($"[WARNING] {ambiguity}\n");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+
+        return !string.IsNullOrEmpty(discovery.SectorsTxtPath)
+            ? discovery.SectorsTxtPath
+            : discovery.SecuritySectorPath;
     }
 
     /// <summary>
     /// Parses a <c>sectors.txt</c> sidecar or a 2048-byte SS security-sector file
-    /// (<c>SS.bin</c>/<c>SS_*.bin</c>), deriving <c>sectors.txt</c> ranges from
-    /// the latter and validating them through <see cref="SecuritySectors"/>.
+    /// (<c>SS.bin</c>/<c>SS_*.bin</c>/<c>*.ss</c>), deriving <c>sectors.txt</c>
+    /// ranges from the latter and validating them through <see cref="SecuritySectors"/>.
     /// </summary>
     private static int[] ParseSecuritySectorsFile(string path, long redumpLength, int xgdType, bool quiet)
     {
@@ -1046,27 +1040,48 @@ public static class XisoRedump
                 try
                 {
                     SecuritySectorInfo info = XisoSecuritySector.ParseFile(path);
-                    if (info.SecuritySectorRanges.Count > 0)
+                    foreach (string warning in info.Warnings)
+                        Logger.LogErr($"[WARNING] SS {Path.GetFileName(path)}: {warning}\n");
+                    if (!info.IsValid)
                     {
-                        string text = info.ToSectorsTxt();
-                        int[]? ranges = SecuritySectors.ParseLines(
-                            text.Split('\n', StringSplitOptions.RemoveEmptyEntries),
-                            redumpLength, xgdType, quiet);
-                        if (ranges is { Length: > 0 })
-                        {
-                            if (!quiet)
-                            {
-                                Logger.Log(
-                                    $"[INFO] Derived security sector ranges from SS sidecar {path}\n");
-                            }
-
-                            return ranges;
-                        }
+                        Logger.LogErr(
+                            $"[ERROR] Invalid SS sidecar {path}: not a recognized XGD1/XGD2/XGD3 security sector; " +
+                            "pass a valid SS.bin/SS_*.bin or sectors.txt\n");
+                        return [];
                     }
+
+                    if (info.SecuritySectorRanges.Count == 0)
+                    {
+                        Logger.LogErr($"[ERROR] SS sidecar {path} contains no security-sector ranges\n");
+                        return [];
+                    }
+
+                    string text = info.ToSectorsTxt();
+                    int[]? ranges = SecuritySectors.ParseLines(
+                        text.Split('\n', StringSplitOptions.RemoveEmptyEntries),
+                        redumpLength, xgdType, quiet);
+                    if (ranges is { Length: > 0 })
+                    {
+                        if (!quiet)
+                        {
+                            Logger.Log(
+                                $"[INFO] Derived security sector ranges from SS sidecar {path}\n");
+                        }
+
+                        return ranges;
+                    }
+
+                    return [];
                 }
-                catch (InvalidDataException)
+                catch (InvalidDataException ex)
                 {
-                    // Fall through to the text parser for a clear format error.
+                    Logger.LogErr($"[ERROR] Invalid SS sidecar {path}: {ex.Message}\n");
+                    return [];
+                }
+                catch (IOException ex)
+                {
+                    Logger.LogErr($"[ERROR] Could not read SS sidecar {path}: {ex.Message}\n");
+                    return [];
                 }
             }
         }

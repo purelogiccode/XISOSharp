@@ -42,6 +42,31 @@ public static class XisoDiscInfo
         "XGD2 Wave 20", "XGD2 Hybrid", "XGD1", "XGD3 Beta",
     ];
 
+    private static readonly Dictionary<string, PfiCrcDescriptor> PfiCrcInfo =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["8FC52135"] = new(0, "XGD1", 0x2033AF),
+            ["E9B8ECFE"] = new(1, "XGD2 Wave 0", 0x20339F),
+            ["739CEAB3"] = new(1, "XGD2 Wave 1", 0x20339F),
+            ["A4CFB59C"] = new(1, "XGD2 Wave 2", 0x20339F),
+            ["2A4CCBD3"] = new(1, "XGD2 Wave 3+", 0x20339F),
+            ["05C6C409"] = new(1, "XGD2 Wave 4-7", 0x20339F),
+            ["0441D6A5"] = new(1, "XGD2 Wave 8-9", 0x20339F),
+            ["E18BC70B"] = new(1, "XGD2 Wave 10-12", 0x20339F),
+            ["40DCB18F"] = new(1, "XGD2 Wave 13", 0x20339F),
+            ["23A198FC"] = new(1, "XGD2 Wave 14-15", 0x20339F),
+            ["AB25DB47"] = new(1, "XGD2 Wave 16", 0x20339F),
+            ["169EF597"] = new(1, "XGD2 Wave 17-18", 0x20339F),
+            ["032CCF37"] = new(1, "XGD2 Wave 19", 0x20339F),
+            ["F48D24B8"] = new(1, "XGD2 Wave 20", 0x20339F),
+            ["D92C9096"] = new(3, "XGD3 Beta", 0x238E0F),
+            ["E1647069"] = new(3, "XGD3 Beta", 0x238E0F),
+            ["26AF4C58"] = new(3, "XGD3", 0x238E0F),
+            ["26675ADB"] = new(2, "XGD2 Hybrid", 0x20339F),
+        };
+
+    private sealed record PfiCrcDescriptor(int XgdType, string Wave, long LayerBreak);
+
     /// <summary>
     /// Reads the disc layout of <paramref name="path"/>.
     /// </summary>
@@ -152,6 +177,12 @@ public static class XisoDiscInfo
         ArgumentException.ThrowIfNullOrEmpty(path);
         List<string> warnings = [];
         long totalSectors = fileLength / SectorSize;
+        XisoSidecarDiscovery sidecars = XisoSidecars.Resolve(path, dmiPath, ssPath, securitySectorsPath,
+            includeCurrentDirectory: false);
+        foreach (string warning in sidecars.Warnings)
+            warnings.Add($"Sidecar: {warning}");
+        foreach (string ambiguity in sidecars.Ambiguities)
+            warnings.Add($"Sidecar: {ambiguity}");
 
         VolumeInfo volume = XisoReader.GetVolumeInfo(stream, path, skipSectors);
 
@@ -247,6 +278,9 @@ public static class XisoDiscInfo
             warnings.Add("No XISO volume descriptor was found; game-partition fields are unavailable.");
         }
 
+        string? detectedWave = wave;
+        string? detectedVideoTypeName = videoTypeName;
+
         DiscPhysicalFormatInfo? pfi = null;
         if (!isContainer && redumpType >= 0)
         {
@@ -255,9 +289,12 @@ public static class XisoDiscInfo
             {
                 byte[] sector = new byte[SectorSize];
                 if (TryReadAt(stream, pfiOffset, sector) &&
-                    TryParsePfi(sector, pfiOffset, out DiscPhysicalFormatInfo? parsedPfi) && parsedPfi is not null)
+                    TryParsePfi(sector, pfiOffset, xgdType, out DiscPhysicalFormatInfo? parsedPfi) &&
+                    parsedPfi is not null)
                 {
                     pfi = parsedPfi;
+                    foreach (string warning in pfi.Warnings)
+                        warnings.Add($"PFI: {warning}");
                     if (pfi.Layer0EndSector == 0 || pfi.Layer0EndSector == 0xFFFFFF)
                     {
                         warnings.Add(
@@ -277,9 +314,12 @@ public static class XisoDiscInfo
             }
         }
 
-        (string? securitySource, IReadOnlyList<DiscSecuritySectorRange> securityRanges) =
-            ReadSecuritySectors(stream, path, isContainer, redumpType, xgdType, discOffset, fileLength,
-                securitySectorsPath, warnings);
+        DiscManufacturingInfo? dmi = ReadDmiSidecar(sidecars.DmiPath, warnings);
+        SecuritySectorInfo? ss = ReadSecuritySectorSidecar(sidecars.SecuritySectorPath, warnings);
+
+        (string? securitySource, IReadOnlyList<DiscSecuritySectorRange> securityRanges, string? usedSectorsTxt) =
+            ReadSecuritySectors(stream, isContainer, redumpType, xgdType, discOffset, fileLength,
+                sidecars.SectorsTxtPath, ss, warnings);
 
         if (!isContainer && redumpType >= 0)
         {
@@ -317,15 +357,37 @@ public static class XisoDiscInfo
             }
         }
 
+        // Fallback inference from validated sidecars only when the image size /
+        // PVD wave timestamp is inconclusive; always tagged lower-confidence.
+        if (redumpType < 0 && (dmi is not null || ss is not null))
+        {
+            if (TryInferXgdType(ss, dmi, out int inferredXgd, out string? inferredFrom))
+            {
+                xgdType = inferredXgd;
+                xgdTypeName = XgdTypeDisplayName(inferredXgd);
+                warnings.Add(
+                    $"XGD type inferred from {inferredFrom} sidecar as {xgdTypeName} " +
+                    "(image size/layout is inconclusive; lower confidence).");
+            }
+        }
+
+        if (string.IsNullOrEmpty(wave) && dmi is { IsValid: true, PfiCrc: { } pfiCrc } &&
+            PfiCrcInfo.TryGetValue(pfiCrc, out PfiCrcDescriptor? crcInfo))
+        {
+            wave = crcInfo.Wave;
+            warnings.Add(
+                $"Wave inferred from DMI PFI CRC {pfiCrc} as {wave} " +
+                "(PVD wave timestamp is inconclusive; lower confidence).");
+        }
+
         if (!quiet)
         {
             Logger.Log(
                 $"[INFO] {path}: {format}, {xgdTypeName}, {totalSectors} sectors\n");
         }
 
-        DiscManufacturingInfo? dmi = ReadDmiSidecar(path, dmiPath, warnings);
-        SecuritySectorInfo? ss = ReadSecuritySectorSidecar(path, ssPath, warnings);
-        CrossValidateDiscMetadata(dmi, ss, securityRanges, warnings);
+        CrossValidateDiscMetadata(pfi, dmi, ss, securityRanges, redumpType, xgdType, xgdTypeName,
+            detectedWave, detectedVideoTypeName, totalSectors, gamePartition, warnings);
 
         return new XisoDiscLayout(
             path,
@@ -352,23 +414,15 @@ public static class XisoDiscInfo
         {
             Dmi = dmi,
             SecuritySector = ss,
+            DmiSidecarPath = sidecars.DmiPath,
+            SecuritySectorSidecarPath = sidecars.SecuritySectorPath,
+            SectorsTxtPath = usedSectorsTxt,
+            Sidecars = sidecars,
         };
     }
 
-    private static DiscManufacturingInfo? ReadDmiSidecar(string imagePath, string? explicitPath,
-        List<string> warnings)
+    private static DiscManufacturingInfo? ReadDmiSidecar(string? path, List<string> warnings)
     {
-        string? path = explicitPath;
-        if (path is null)
-        {
-            string directory = Directory.Exists(imagePath)
-                ? imagePath
-                : Path.GetDirectoryName(Path.GetFullPath(imagePath)) ?? string.Empty;
-            string candidate = Path.Combine(directory, "DMI.bin");
-            if (File.Exists(candidate))
-                path = candidate;
-        }
-
         if (path is null)
             return null;
 
@@ -383,6 +437,12 @@ public static class XisoDiscInfo
             DiscManufacturingInfo info = XisoDmi.ParseFile(path);
             foreach (string warning in info.Warnings)
                 warnings.Add($"DMI {Path.GetFileName(path)}: {warning}");
+            if (!info.IsValid)
+            {
+                warnings.Add(
+                    $"DMI sidecar {Path.GetFileName(path)} is not a valid Xbox DMI; ignoring it for cross-validation.");
+            }
+
             return info;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -392,37 +452,8 @@ public static class XisoDiscInfo
         }
     }
 
-    private static SecuritySectorInfo? ReadSecuritySectorSidecar(string imagePath, string? explicitPath,
-        List<string> warnings)
+    private static SecuritySectorInfo? ReadSecuritySectorSidecar(string? path, List<string> warnings)
     {
-        string? path = explicitPath;
-        if (path is null)
-        {
-            string directory = Directory.Exists(imagePath)
-                ? imagePath
-                : Path.GetDirectoryName(Path.GetFullPath(imagePath)) ?? string.Empty;
-            string candidate = Path.Combine(directory, "SS.bin");
-            if (File.Exists(candidate))
-            {
-                path = candidate;
-            }
-            else
-            {
-                try
-                {
-                    path = Directory.EnumerateFiles(directory)
-                        .Where(static f => Path.GetFileName(f).StartsWith("SS_", StringComparison.OrdinalIgnoreCase) &&
-                                           Path.GetExtension(f).Equals(".bin", StringComparison.OrdinalIgnoreCase))
-                        .Order(StringComparer.OrdinalIgnoreCase)
-                        .FirstOrDefault();
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    // Sidecar discovery is best-effort; the image scan reports real errors.
-                }
-            }
-        }
-
         if (path is null)
             return null;
 
@@ -437,6 +468,12 @@ public static class XisoDiscInfo
             SecuritySectorInfo info = XisoSecuritySector.ParseFile(path);
             foreach (string warning in info.Warnings)
                 warnings.Add($"SS {Path.GetFileName(path)}: {warning}");
+            if (!info.IsValid)
+            {
+                warnings.Add(
+                    $"SS sidecar {Path.GetFileName(path)} is not a valid Xbox security sector; ignoring it for cross-validation.");
+            }
+
             return info;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
@@ -446,10 +483,21 @@ public static class XisoDiscInfo
         }
     }
 
-    private static void CrossValidateDiscMetadata(DiscManufacturingInfo? dmi, SecuritySectorInfo? ss,
-        IReadOnlyList<DiscSecuritySectorRange> imageRanges, List<string> warnings)
+    private static void CrossValidateDiscMetadata(
+        DiscPhysicalFormatInfo? pfi,
+        DiscManufacturingInfo? dmi,
+        SecuritySectorInfo? ss,
+        IReadOnlyList<DiscSecuritySectorRange> imageRanges,
+        int redumpType,
+        int xgdType,
+        string xgdTypeName,
+        string? detectedWave,
+        string? detectedVideoTypeName,
+        long totalSectors,
+        DiscPartition? gamePartition,
+        List<string> warnings)
     {
-        if (dmi is not null && ss is not null)
+        if (dmi is { IsValid: true } && ss is { IsValid: true })
         {
             if ((dmi.XgdGeneration == 1) != (ss.XgdType == 1))
             {
@@ -465,7 +513,133 @@ public static class XisoDiscInfo
             }
         }
 
-        if (ss is not null && imageRanges.Count > 0 && ss.SecuritySectorRanges.Count > 0)
+        if (pfi is not null && ss is { IsValid: true })
+        {
+            if (pfi.Layer0EndSector != ss.LayerBreakRaw)
+            {
+                warnings.Add(
+                    $"PFI layer break 0x{pfi.Layer0EndSector:X} does not match security-sector layer break " +
+                    $"0x{ss.LayerBreakRaw:X}.");
+            }
+
+            if (ss.Pfi is { } ssPfi)
+            {
+                long pfiStartLba = pfi.DataStartSector - 196608;
+                long pfiBreakLba = pfi.Layer0EndSector - 196608;
+                long pfiComplement = (~(pfi.Layer0EndSector + 1)) & 0xFFFFFF;
+                long pfiFinalLba = pfiBreakLba + (pfi.DataEndSector - pfiComplement);
+                if (ssPfi.LbaDataStart != pfiStartLba)
+                {
+                    warnings.Add(
+                        $"SS PFI data start LBA {ssPfi.LbaDataStart} does not match image PFI data start LBA " +
+                        $"{pfiStartLba}.");
+                }
+
+                if (ssPfi.LbaLayerBreak != pfiBreakLba)
+                {
+                    warnings.Add(
+                        $"SS PFI layer break LBA {ssPfi.LbaLayerBreak} does not match image PFI layer break LBA " +
+                        $"{pfiBreakLba}.");
+                }
+
+                if (ssPfi.LbaDataFinal != pfiFinalLba)
+                {
+                    warnings.Add(
+                        $"SS PFI data final LBA {ssPfi.LbaDataFinal} does not match image PFI data final LBA " +
+                        $"{pfiFinalLba}.");
+                }
+            }
+        }
+
+        if (dmi is { IsValid: true })
+        {
+            if (redumpType >= 0)
+            {
+                int expectedGeneration = xgdType == 0 ? 1 : 2;
+                if (dmi.XgdGeneration != expectedGeneration)
+                {
+                    warnings.Add(
+                        $"DMI system ({dmi.SystemName}) does not match image layout ({xgdTypeName}).");
+                }
+            }
+
+            if (dmi.PfiCrc is { } pfiCrc && PfiCrcInfo.TryGetValue(pfiCrc, out PfiCrcDescriptor? crcInfo))
+            {
+                if (pfi is not null && pfi.Layer0EndSector != crcInfo.LayerBreak)
+                {
+                    warnings.Add(
+                        $"DMI PFI CRC {pfiCrc} implies layer break 0x{crcInfo.LayerBreak:X}, but the PFI sector " +
+                        $"reports 0x{pfi.Layer0EndSector:X}.");
+                }
+
+                if (redumpType >= 0 && crcInfo.XgdType != xgdType)
+                {
+                    warnings.Add(
+                        $"DMI PFI CRC {pfiCrc} indicates {XgdTypeDisplayName(crcInfo.XgdType)}, but the image " +
+                        $"layout is {xgdTypeName}.");
+                }
+
+                string[] expectedCrcs = GetExpectedPfiCrcs(detectedWave, detectedVideoTypeName);
+                if (expectedCrcs.Length > 0 &&
+                    !expectedCrcs.Contains(pfiCrc, StringComparer.OrdinalIgnoreCase))
+                {
+                    string label = detectedWave ?? detectedVideoTypeName ?? "unknown";
+                    warnings.Add(
+                        $"DMI PFI CRC {pfiCrc} ({crcInfo.Wave}) is inconsistent with detected disc wave {label} " +
+                        $"(expected {string.Join("/", expectedCrcs)}).");
+                }
+            }
+        }
+
+        if (ss is { IsValid: true })
+        {
+            if (redumpType >= 0)
+            {
+                int expectedSsXgd = xgdType switch
+                {
+                    0 => 1,
+                    1 or 2 => 2,
+                    3 => 3,
+                    _ => 0,
+                };
+                if (expectedSsXgd != 0 && ss.XgdType != expectedSsXgd)
+                {
+                    warnings.Add(
+                        $"Security-sector system ({ss.System}) does not match image layout ({xgdTypeName}).");
+                }
+            }
+
+            if (ss.Pfi is { } ssPfi)
+            {
+                long expectedBreakLba = (long)ss.LayerBreakRaw - 196608;
+                if (ssPfi.LbaLayerBreak != expectedBreakLba)
+                {
+                    warnings.Add(
+                        $"SS PFI layer break LBA {ssPfi.LbaLayerBreak} does not match the security-sector layer " +
+                        $"break LBA {expectedBreakLba}.");
+                }
+
+                long expectedStart = gamePartition?.StartSector ?? 0;
+                if (ssPfi.LbaDataStart != expectedStart)
+                {
+                    warnings.Add(
+                        $"SS PFI data start LBA {ssPfi.LbaDataStart} does not match the game-partition start " +
+                        $"LBA {expectedStart}.");
+                }
+
+                long expectedFinal = gamePartition is { SectorCount: > 0 }
+                    ? gamePartition.StartSector + gamePartition.SectorCount - 1
+                    : totalSectors - 1;
+                if (Math.Abs(ssPfi.LbaDataFinal - expectedFinal) > 1)
+                {
+                    warnings.Add(
+                        $"SS PFI data final LBA {ssPfi.LbaDataFinal} does not match the game-partition end LBA " +
+                        $"{expectedFinal}.");
+                }
+            }
+        }
+
+        if (ss is { IsValid: true } && imageRanges.Count > 0 && ss.SecuritySectorRanges.Count > 0)
         {
             if (ss.SecuritySectorRanges.Count != imageRanges.Count)
             {
@@ -489,6 +663,104 @@ public static class XisoDiscInfo
             }
         }
     }
+
+    private static string[] GetExpectedPfiCrcs(string? wave, string? videoTypeName)
+    {
+        if (!string.IsNullOrEmpty(wave))
+        {
+            if (string.Equals(wave, "XGD1", StringComparison.OrdinalIgnoreCase))
+                return ["8FC52135"];
+            if (string.Equals(wave, "XGD2 Hybrid", StringComparison.OrdinalIgnoreCase))
+                return ["26675ADB"];
+            if (string.Equals(wave, "XGD3 Beta", StringComparison.OrdinalIgnoreCase))
+                return ["D92C9096", "E1647069"];
+            const string wavePrefix = "XGD2 Wave ";
+            if (wave.StartsWith(wavePrefix, StringComparison.OrdinalIgnoreCase) &&
+                int.TryParse(wave[wavePrefix.Length..], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                    out int waveNumber))
+            {
+                return waveNumber switch
+                {
+                    0 => ["E9B8ECFE"],
+                    1 => ["739CEAB3"],
+                    2 => ["A4CFB59C"],
+                    3 => ["2A4CCBD3"],
+                    >= 4 and <= 7 => ["05C6C409"],
+                    >= 8 and <= 9 => ["0441D6A5"],
+                    >= 10 and <= 12 => ["E18BC70B"],
+                    13 => ["40DCB18F"],
+                    >= 14 and <= 15 => ["23A198FC"],
+                    16 => ["AB25DB47"],
+                    >= 17 and <= 18 => ["169EF597"],
+                    19 => ["032CCF37"],
+                    20 => ["F48D24B8"],
+                    _ => [],
+                };
+            }
+        }
+
+        if (!string.IsNullOrEmpty(videoTypeName))
+        {
+            if (videoTypeName.StartsWith("XGD1", StringComparison.OrdinalIgnoreCase))
+                return ["8FC52135"];
+            if (videoTypeName.StartsWith("XGD2 Hybrid", StringComparison.OrdinalIgnoreCase))
+                return ["26675ADB"];
+            if (videoTypeName.StartsWith("XGD3 Beta", StringComparison.OrdinalIgnoreCase))
+                return ["D92C9096", "E1647069"];
+            if (videoTypeName.StartsWith("XGD3", StringComparison.OrdinalIgnoreCase))
+                return ["26AF4C58"];
+        }
+
+        return [];
+    }
+
+    private static bool TryInferXgdType(
+        SecuritySectorInfo? ss, DiscManufacturingInfo? dmi, out int xgdType, out string? source)
+    {
+        if (ss is { IsValid: true })
+        {
+            int inferred = ss.XgdType switch
+            {
+                1 => 0,
+                2 => 1,
+                3 => 3,
+                _ => -1,
+            };
+            if (inferred >= 0)
+            {
+                xgdType = inferred;
+                source = "security-sector";
+                return true;
+            }
+        }
+
+        if (dmi is { IsValid: true })
+        {
+            if (dmi.PfiCrc is { } crc && PfiCrcInfo.TryGetValue(crc, out PfiCrcDescriptor? info))
+            {
+                xgdType = info.XgdType;
+                source = "DMI";
+                return true;
+            }
+
+            xgdType = dmi.XgdGeneration == 1 ? 0 : 1;
+            source = "DMI";
+            return true;
+        }
+
+        xgdType = -1;
+        source = null;
+        return false;
+    }
+
+    private static string XgdTypeDisplayName(int xgdType) => xgdType switch
+    {
+        0 => "XGD1",
+        1 => "XGD2",
+        2 => "XGD2 Hybrid",
+        3 => "XGD3",
+        _ => "Unknown",
+    };
 
     /// <summary>
     /// Returns true when <paramref name="path"/> describes a Redump-sized image
@@ -591,7 +863,8 @@ public static class XisoDiscInfo
         return xgdType == 3 ? discOffset - 0x8800 : discOffset - 0x800;
     }
 
-    private static bool TryParsePfi(ReadOnlySpan<byte> sector, long byteOffset, out DiscPhysicalFormatInfo? pfi)
+    private static bool TryParsePfi(
+        ReadOnlySpan<byte> sector, long byteOffset, int xgdType, out DiscPhysicalFormatInfo? pfi)
     {
         pfi = null;
         if (sector.Length < 16)
@@ -603,24 +876,85 @@ public static class XisoDiscInfo
         int partVersion = sector[0] & 0x0F;
         int discSize = sector[1] >> 4;
         int maximumRate = sector[1] & 0x0F;
-        int layerCount = sector[2] >> 5;
-        int trackPath = (sector[2] >> 4) & 1;
         int layerType = sector[2] & 0x0F;
+        int trackPath = (sector[2] >> 4) & 1;
+        int layerCount1 = (sector[2] >> 5) & 1;
+        int layerCount2 = (sector[2] >> 6) & 1;
+        int reserved = (sector[2] >> 7) & 1;
+        int layerCount = (layerCount2 << 1) | layerCount1;
+        int trackDensity = sector[3] & 0x0F;
+        int linearDensity = (sector[3] >> 4) & 0x0F;
         long dataStart = ReadUInt24BigEndian(sector[5..8]);
         long dataEnd = ReadUInt24BigEndian(sector[9..12]);
         long layer0End = ReadUInt24BigEndian(sector[13..16]);
 
-        // A DVD PFI is 2048 bytes; only accept a sector with plausible field
-        // values. Book type 0 (DVD-ROM) and part version 1 are observed on Xbox
-        // media; layer counts are 1 or 2. The data-area bounds must be sane.
-        if (discSize > 1 ||
-            layerCount is < 1 or > 2 ||
-            dataStart == 0xFFFFFF ||
+        // A DVD PFI is 2048 bytes; reject only clearly non-PFI data so geometry
+        // problems still surface as explicit warnings instead of being hidden as
+        // "unreadable".
+        if (dataStart == 0xFFFFFF ||
             dataEnd == 0 ||
             dataEnd <= dataStart ||
-            layer0End == 0xFFFFFF)
+            layer0End == 0xFFFFFF ||
+            layer0End <= dataStart)
         {
             return false;
+        }
+
+        List<string> warnings = [];
+        if (partVersion != 0x1)
+            warnings.Add($"Unexpected PFI part version: 0x{partVersion:X2}.");
+        int expectedBookType = xgdType == 0 ? 0xD : 0xE;
+        if (bookType != expectedBookType)
+            warnings.Add($"Unexpected PFI book type: 0x{bookType:X2} (expected 0x{expectedBookType:X2}).");
+        if (maximumRate != 0xF)
+            warnings.Add($"Unexpected PFI maximum rate: 0x{maximumRate:X2}.");
+        if (discSize != 0x0)
+            warnings.Add($"Unexpected PFI disc size: 0x{discSize:X2}.");
+        if (layerType != 0x1)
+            warnings.Add($"Unexpected PFI layer type: 0x{layerType:X2}.");
+        if (trackPath != 0x1)
+            warnings.Add("Unexpected PFI path bit unset.");
+        if (layerCount1 != 1 || layerCount2 != 0)
+            warnings.Add($"Unexpected PFI layer count: 0b{layerCount2}{layerCount1}.");
+        if (reserved != 0x0)
+            warnings.Add("Unexpected PFI reserved bit set.");
+        if (trackDensity != 0x0)
+            warnings.Add($"Unexpected PFI track density: 0x{trackDensity:X2}.");
+        if (linearDensity != 0x1)
+            warnings.Add($"Unexpected PFI linear density: 0x{linearDensity:X2}.");
+
+        int bcaReserved = sector[0x10] & 0x7F;
+        int bca = (sector[0x10] >> 7) & 1;
+        if (bcaReserved != 0)
+            warnings.Add($"Unexpected reserved PFI byte set: 0x{bcaReserved:X2}.");
+        if (bca != 0)
+            warnings.Add("Unexpected PFI BCA bit set.");
+
+        long expectedLayerBreak = xgdType switch
+        {
+            0 => 0x2033AF,
+            3 => 0x238E0F,
+            _ => 0x20339F,
+        };
+        if (layer0End != expectedLayerBreak)
+        {
+            warnings.Add(
+                $"PFI layer break 0x{layer0End:X} does not match expected 0x{expectedLayerBreak:X} for " +
+                $"{XgdTypeDisplayName(xgdType)}.");
+        }
+
+        if (dataStart < 196608)
+        {
+            warnings.Add($"PFI data start PSN 0x{dataStart:X} is below the PSN base 0x30000.");
+        }
+
+        long layer1Complement = (~(layer0End + 1)) & 0xFFFFFF;
+        long layer1Size = dataEnd - layer1Complement;
+        if (layer1Size <= 0)
+        {
+            warnings.Add(
+                $"PFI layer-1 size is non-positive ({layer1Size}); data final 0x{dataEnd:X} and layer break " +
+                $"0x{layer0End:X} use incompatible PSN/complement coordinates.");
         }
 
         pfi = new DiscPhysicalFormatInfo(
@@ -634,13 +968,21 @@ public static class XisoDiscInfo
             layerType,
             dataStart,
             dataEnd,
-            layer0End);
+            layer0End)
+        {
+            Reserved = reserved,
+            TrackDensity = trackDensity,
+            LinearDensity = linearDensity,
+            BcaReserved = bcaReserved,
+            Bca = bca,
+            Warnings = warnings,
+        };
         return true;
     }
 
-    private static (string? Source, IReadOnlyList<DiscSecuritySectorRange> Ranges) ReadSecuritySectors(
-        Stream stream, string imagePath, bool isContainer, int redumpType, int xgdType, long discOffset,
-        long fileLength, string? securitySectorsPath, List<string> warnings)
+    private static (string? Source, IReadOnlyList<DiscSecuritySectorRange> Ranges, string? SectorsTxtPath)
+        ReadSecuritySectors(Stream stream, bool isContainer, int redumpType, int xgdType, long discOffset,
+            long fileLength, string? securitySectorsPath, SecuritySectorInfo? ss, List<string> warnings)
     {
         if (!isContainer && redumpType >= 0)
         {
@@ -652,7 +994,7 @@ public static class XisoDiscInfo
                     TryParseEmbeddedSecuritySectors(sector, fileLength / SectorSize,
                         out IReadOnlyList<DiscSecuritySectorRange> embedded))
                 {
-                    return ("embedded", embedded);
+                    return ("embedded", embedded, null);
                 }
 
                 warnings.Add($"Embedded security sector at 0x{offset:X} is not readable or is malformed.");
@@ -664,73 +1006,74 @@ public static class XisoDiscInfo
         }
 
         string? path = securitySectorsPath;
-        if (string.IsNullOrEmpty(path))
+        if (!string.IsNullOrEmpty(path))
         {
-            string sibling = Path.Combine(Path.GetDirectoryName(imagePath) ?? string.Empty, "sectors.txt");
-            if (File.Exists(sibling))
+            if (!File.Exists(path))
             {
-                path = sibling;
+                warnings.Add($"Security-sector list not found: {path}");
+                path = null;
             }
         }
 
-        if (string.IsNullOrEmpty(path))
+        if (!string.IsNullOrEmpty(path))
         {
-            return (null, []);
-        }
-
-        if (!File.Exists(path))
-        {
-            warnings.Add($"Security-sector list not found: {path}");
-            return (null, []);
-        }
-
-        try
-        {
-            List<DiscSecuritySectorRange> ranges = [];
-            long maxSector = fileLength / SectorSize;
-            int lineNumber = 0;
-            foreach (string raw in File.ReadLines(path))
+            try
             {
-                lineNumber++;
-                string line = raw.Trim();
-                if (line.Length == 0 || line[0] == '#')
+                List<DiscSecuritySectorRange> ranges = [];
+                long maxSector = fileLength / SectorSize;
+                int lineNumber = 0;
+                foreach (string raw in File.ReadLines(path))
                 {
-                    continue;
+                    lineNumber++;
+                    string line = raw.Trim();
+                    if (line.Length == 0 || line[0] == '#')
+                    {
+                        continue;
+                    }
+
+                    string[] parts = line.Split('-');
+                    if (parts.Length != 2 ||
+                        !int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) ||
+                        !int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int end))
+                    {
+                        warnings.Add($"Invalid security-sector line {lineNumber} in {path}: '{line}'.");
+                        continue;
+                    }
+
+                    if (start < 0 || end < start || end - start != 4095)
+                    {
+                        warnings.Add(
+                            $"Invalid security-sector range '{line}' on line {lineNumber} of {path}: ranges must span " +
+                            "exactly 4096 sectors.");
+                        continue;
+                    }
+
+                    if (start >= maxSector || end >= maxSector)
+                    {
+                        warnings.Add(
+                            $"Security-sector range '{line}' on line {lineNumber} of {path} is outside the image.");
+                    }
+
+                    ranges.Add(new DiscSecuritySectorRange(start, end));
                 }
 
-                string[] parts = line.Split('-');
-                if (parts.Length != 2 ||
-                    !int.TryParse(parts[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int start) ||
-                    !int.TryParse(parts[1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int end))
-                {
-                    warnings.Add($"Invalid security-sector line {lineNumber} in {path}: '{line}'.");
-                    continue;
-                }
-
-                if (start < 0 || end < start || end - start != 4095)
-                {
-                    warnings.Add(
-                        $"Invalid security-sector range '{line}' on line {lineNumber} of {path}: ranges must span " +
-                        "exactly 4096 sectors.");
-                    continue;
-                }
-
-                if (start >= maxSector || end >= maxSector)
-                {
-                    warnings.Add(
-                        $"Security-sector range '{line}' on line {lineNumber} of {path} is outside the image.");
-                }
-
-                ranges.Add(new DiscSecuritySectorRange(start, end));
+                return ("sectors.txt", ranges, path);
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                warnings.Add($"Could not read security-sector list {path}: {ex.Message}");
+                return (null, [], null);
+            }
+        }
 
-            return ("sectors.txt", ranges);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        if (ss is { IsValid: true, SecuritySectorRanges.Count: > 0 })
         {
-            warnings.Add($"Could not read security-sector list {path}: {ex.Message}");
-            return (null, []);
+            warnings.Add(
+                "Security-sector ranges taken from the SS sidecar because the image has no embedded ranges.");
+            return ("SS sidecar", ss.SecuritySectorRanges, null);
         }
+
+        return (null, [], null);
     }
 
     private static bool TryParseEmbeddedSecuritySectors(ReadOnlySpan<byte> sector, long totalSectors,

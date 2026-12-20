@@ -122,8 +122,9 @@ Overloads: `VerifyXiso(IBlockDevice)`, `AuditXiso(IBlockDevice)` (plus `AuditXis
 | `XisoOperations` | `ExtractFiller`, `TryExtractSeed`/`ExtractSeed`, `WipeFiller`/`ProcessWipe`, `TrimXiso`/`WipeAndTrim` |
 | `XisoSkeleton` | `Petrify` (zeroed XISO + hash sidecar), `Apply` and `VerifyHashes` with path, `Stream` and `IBlockDevice` inputs/outputs plus async wrappers |
 | `XisoRedump` | `TryExtractVideo`/`TryExtractUpdate`/`RebuildRedump`/`RebuildPlayable` path, `Stream` and `IBlockDevice` overloads, async wrappers and cancellation |
-| `SecuritySectors` | `Parse(path)` → `int[]` sorted, `4096`-sector `start-end` validation (`4095` length) |
-| `XisoDmi` | `Parse`/`ParseFile` for 2048-byte DMI sectors: XGD1/XGD2/3 system, XMID/XeMID, FILETIME, XOR key, Media ID, PFI CRC map, Xbox signature, final checksum and warnings (`DiscManufacturingInfo`) |
+| `SecuritySectors` | `ParseFile`/`ParseLines`/`Parse` → `int[]` sorted, `4096`-sector `start-end` validation (`4095` length); `ParseFile` also accepts a 2048-byte `SS.bin`/`SS_*.bin`/`*.ss` sidecar and derives/validates ranges via `SecuritySectorInfo.ToSectorsTxt()` |
+| `XisoDmi` | `Parse`/`ParseFile` for 2048-byte DMI sectors: XGD1/XGD2/3 system, XMID/XeMID, FILETIME, XOR key, Media ID, PFI CRC map, Xbox signature, final checksum and warnings (empty Media ID/non-printable XeMID) (`DiscManufacturingInfo`) |
+| `XisoSidecars` / `XisoSidecarDiscovery` | Shared explicit/sibling sidecar and companion discovery with ambiguity reporting for `DMI.bin`, `SS.bin`/`SS_*.bin`/`*.ss`, `sectors.txt`, `.video.iso`, `.filler`, `.seed` and `su20076000_00000000` |
 | `XisoSecuritySector` | `Parse`/`ParseFile` for full 2048-byte SS metadata (`SecuritySectorInfo`: PFI/LBA, CPR_MAI, CCRT/challenges/responses, timestamps/GUIDs, range tables, CRC32 hashes, abgx360 name, `ToSectorsTxt`); `Clean(ssv2, fix)`, `Repair`, `Rebuild`/`RebuildFromRaw` clean-room SS transforms |
 | `XisoRebuildOptions` / `XisoRedump.RebuildPlayable` | Strict/playable rebuild policy: zero-fill missing filler/security gaps, pad trimmed game partitions, optional missing video (`AllowMissingVideo`), explicit non-Redump warnings |
 | `XisoPatcher` mutations | In-place `Remove` (recursive directory subtree support), `Move`/rename, `CreateDirectory` (empty `0xFF` table), and `SetAttributes` (reserved-bit masking, directory-bit enforcement, recursive subtree updates) with the shared `XisoPatchOptions` backup/grow/dry-run/progress/log policies; parent/ancestor tables are rebuilt with root-table relocation cascade and removed extents are wiped/reusable. All single-file, directory and mutation write batches run inside `PatchTransaction` (temporary undo journal snapshots changed ranges in reverse order, truncates growth on failure/cancellation, even with `--no-backup`); `.old` backups are created temp+rename and progress/cancellation cover preflight, backup, grow, data, table, header, wipe, grow-descriptor and commit phases. `CopyIntoImage` also accepts host files/directories, `ISourceFilesystem` trees and file streams against file-path, writable `Stream` or `IBlockDevice` targets; `CopyIntoNewImage` repacks container/split/GOD/STFS/ZAR sources into a new plain ISO without mutating the source. Async wrappers are available |
@@ -285,15 +286,20 @@ already-masked `ExplorerNode.Attributes` / `EntryInfo.Attributes`.
 | Method | Description |
 |---|---|
 | `ValidationResult ValidateConversion(string sourcePath, string outputPath, bool verifyChecksums = false)` | Compare two trees' file counts, paths, sizes, and optional SHA-256. Either side may be ISO, CISO/CCI (single or split), a split plain-ISO set, GOD, STFS package, `.zar` archive, or a host directory. When `Logger.MediaEnable` is enabled, the expected `.xbe` media-enable patch is accepted during checksum comparison |
-| `ValidationResult ValidateConversion(string sourcePath, string outputPath, XisoValidationOptions options)` | Same with explicit `VerifyChecksums`, directory `ExcludePatterns`/`RemoveSystemUpdate`/`SymlinkMode`, `RemapRules` (build-image mapping), and `SkipSectors`/`OutputSkipSectors` for source/output Redump/prepended offsets |
+| `ValidationResult ValidateConversion(string sourcePath, string outputPath, XisoValidationOptions options)` | Same with explicit `VerifyChecksums`, directory `ExcludePatterns`/`RemoveSystemUpdate`/`SymlinkMode`, `RemapRules` (build-image mapping), `SkipSectors`/`OutputSkipSectors` for source/output Redump/prepended offsets, and opt-in policy checks (`VerifyAttributes`, `RequireDeterministicAttributes`, `VerifyVolumeTimestamp`/`ExpectedVolumeFileTime`, `VerifySectorLayout`/`VerifySectorGaps`) |
 | `ValidationResult ValidateConversion(Stream source, string sourceName, Stream output, string outputName, XisoValidationOptions? options = null)` / `IBlockDevice` pair | Compare two already-open logical image streams or block-device views; both remain open |
 | `void LogResult(ValidationResult result, string sourcePath, string outputPath, bool checksumsVerified = false)` | Print the `[VALIDATE]` summary (checksum line reports `MATCH (SHA-256 verified)` or `SKIPPED`) |
 | `void WriteReport(ValidationResult result, string sourcePath, string outputPath, string reportPath)` | Write a JSON report |
 
 `XisoValidationOptions` (in `XISOSharp.Models`) carries `VerifyChecksums`,
 `ExcludePatterns`, `RemoveSystemUpdate`, `SymlinkMode`, `RemapRules`,
-`SkipSectors` (source offset) and `OutputSkipSectors` (prepended output offset).
-`Logger.MediaEnable` defaults to `true` (matching
+`SkipSectors` (source offset), `OutputSkipSectors` (prepended output offset),
+`VerifyAttributes`, `RequireDeterministicAttributes`, `VerifyVolumeTimestamp`,
+`ExpectedVolumeFileTime`, `VerifySectorLayout` and `VerifySectorGaps`.
+Policy issues (`AttributeMismatch`, `NonDeterministicAttribute`,
+`VolumeTimestampMismatch`, `SectorLayoutOverlap`, `SectorLayoutGapMismatch`)
+carry an optional `ValidationIssue.Detail` string surfaced in logs, JSON reports
+and `validate --json`. `Logger.MediaEnable` defaults to `true` (matching
 `extract-xiso`); disable it to require strict byte-identical `.xbe` hashes.
 
 ## XisoConverter
@@ -326,9 +332,17 @@ modifying it and returns an `XisoDiscLayout`:
 
 | Member | Description |
 |---|---|
-| `Read(path, securitySectorsPath = null, skipSectors = null, quiet = false)` | XGD type/wave, video L0/L1 and game-partition `DiscPartition` ranges, `DiscPhysicalFormatInfo` (PFI/layer break), `DiscSecuritySectorRange` list, Redump-size match and `Warnings`. |
+| `Read(path, securitySectorsPath = null, skipSectors = null, quiet = false)` / `Read(..., dmiPath, ssPath, log)` | XGD type/wave, video L0/L1 and game-partition `DiscPartition` ranges, validated `DiscPhysicalFormatInfo` (PFI geometry/layer break), `DiscSecuritySectorRange` list, Redump-size match, DMI/SS sidecar metadata, discovery paths and cross-validation `Warnings`; uses lower-confidence DMI/SS fallback only when image size/PVD wave is inconclusive. |
 | `Read(Stream imageStream, string imageName, ...)` / `Read(IBlockDevice imageDevice, string imageName, ...)` | Same inspection over an open logical sector stream or block device; caller streams/devices remain open. |
 | `IsKnownRedumpSize(path)` | True when the file length matches one of `XgdTables.RedumpIsoLength`. |
+| `XisoDiscLayout.ToSectorsTxt()` | Formats `SecuritySectors` as validated `sectors.txt` `start-end` lines (`SecuritySectors.ParseFile`/`rebuild --security-sectors`). |
+
+`XisoSidecars.Discover`/`Resolve` applies the shared sidecar/companion
+discovery rules (`DMI.bin`/`DMI*.bin`, `SS.bin`/`SS_*.bin`/`*.ss`,
+`sectors.txt`, `.video.iso`, `.filler`, `.seed`, `su20076000_00000000`):
+explicit paths win, canonical names win over patterned candidates, multiple
+patterned candidates are reported as `Ambiguities` and left unselected, and
+missing explicit paths produce actionable warnings.
 
 Containers (CISO/CCI/GOD/split sets) report `IsContainer = true`, the
 game-partition view, and leave video/PFI fields null.
@@ -455,7 +469,7 @@ Paths are destination-root-relative, forward-slash separated, case-insensitive
 | `RemapRule` | `HostGlob`, `ImagePath`, `IsExclusion` — ordered remap rule (`!` prefix) |
 | `GlobMatchResult` | `IsMatch`, `Groups` (`Groups[0]` whole + per-`*/**` captures) |
 | `CisoHeader` | `BlockSize`, `TotalBlocks`, `Align`, `Version` (1 DEFLATE `0x80000000` vs 2 LZ4) |
-| `XisoDiscLayout` | `Format`, `IsContainer`, `FileLength`, `TotalSectors`, `Volume`, `XgdType`, Redump fields, video/game `DiscPartition` ranges, `Pfi`, `SecuritySectors`, `Warnings` |
+| `XisoDiscLayout` | `Format`, `IsContainer`, `FileLength`, `TotalSectors`, `Volume`, `XgdType`, Redump fields, video/game `DiscPartition` ranges, `Pfi` (geometry warnings + flags), `SecuritySectors`, `Warnings`, `Dmi`, `SecuritySector`, `DmiSidecarPath`, `SecuritySectorSidecarPath`, `SectorsTxtPath`, `Sidecars`, `ToSectorsTxt()` |
 | `DiscPartition` / `DiscSecuritySectorRange` | Byte/sector ranges and 4096-sector security ranges |
 | `DatVerificationResult` / `DatImageMatch` / `DatRom` | Redump DAT parse/verify payloads |
 | `FileHashEntry` | `Path`, `Size`, `Algorithm`, `HashHex` |

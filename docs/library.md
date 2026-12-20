@@ -89,7 +89,8 @@ Internal data structures stay in `XISOSharp.DataStructures`.
 |---|---|
 | [`XisoImage`](api-utilities.md#xisoimage) / `XisoImageHash` | Open-once disposable facade (list/read/extract/validate/title/hash, async wrappers) + full-image CRC32/MD5/SHA-1/SHA-256/SHA3-256 |
 | [`XisoReader`](api-xisoreader.md) | Verify, extract, list, tree, rewrite, info, `ls`, audit, repair, salvage, hash, per-file hash sidecars, copy-out, copy-in, checksum, filetime, split/join, loose XEX/XBE info, XEX title metadata, BlockDevice overloads |
-| `XisoDiscInfo` / `XisoDiscLayout` | Redump/XGD layout inspector: XGD type/wave, video/game partitions, PFI layer break, embedded/`sectors.txt` security ranges and consistency warnings |
+| `XisoDiscInfo` / `XisoDiscLayout` | Redump/XGD layout inspector: XGD type/wave, video/game partitions, validated PFI geometry/layer break, embedded/`sectors.txt`/SS security ranges, DMI/SS sidecar discovery and cross-validation warnings, lower-confidence fallback and `ToSectorsTxt()` |
+| `XisoSidecars` / `XisoDmi` / `XisoSecuritySector` | Shared sidecar/companion discovery rules; DMI and full security-sector parsers, cleaning/repair/rebuild transforms and sidecar exports |
 | `XisoNameRules` / `CreateNamePolicy` | Xbox 42-character component limit and Latin-1/Windows-1252 storage contract (`GetComponentError`, `GetPathError`, `IsValidComponent`) plus optional CP1252/Latin-1 mapping helpers (`DecodeLatin1`/`DecodeCp1252`/`EncodeLatin1`/`EncodeCp1252`) and create/pack/copy-in `Warn`/`Sanitize`/`AutoRename` host-name policies with shared collision diagnostics |
 | `HostIoDiagnostics` | Actionable host-I/O messages (path, operation, likely fix) for permission, long-path, sharing, existing-destination, illegal-name and full-disk errors |
 | `XisoDat` | Redump-style XML DAT parser/verifier: `game/rom` size + MD5/SHA-1/CRC32 matching with verified/ambiguous/not-in-DAT/missing reports |

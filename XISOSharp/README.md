@@ -940,13 +940,19 @@ XisoWriter.PackFromDirectory("game_dir", "repacked.iso", fileTime: 0, layout: sp
 
 `XisoDmi.Parse`/`ParseFile` parses 2048-byte DMI sectors (XGD1/XGD2-3 system,
 XMID/XeMID, FILETIME, XOR key, Media ID, PFI CRC table, Xbox signature, final
-checksum, warnings). `XisoSecuritySector.Parse`/`ParseFile` parses full 2048-byte
+checksum, warnings including empty Media ID/non-printable XeMID).
+`XisoSecuritySector.Parse`/`ParseFile` parses full 2048-byte
 security sectors (PFI/LBA geometry, CPR_MAI, CCRT/challenge/response tables,
 timestamps/GUIDs, duplicated range tables, CRC32/Redump/abgx hashes and
 warnings). `XisoSecuritySector.Clean`, `.Repair` and `.Rebuild` provide the
 clean-room fixed-angle cleaning, challenge-table repair and raw 2064-byte
-lead-out sector rebuild paths; `XisoDiscInfo.Read` parses and cross-validates
-explicit or sibling `DMI.bin`/`SS.bin` sidecars.
+lead-out sector rebuild paths; `XisoDiscInfo.Read` discovers and cross-validates
+explicit or sibling `DMI.bin`/`SS.bin`/`SS_*.bin`/`*.ss` sidecars (PFI geometry
+and layer break, DMI PFI CRC vs PVD wave/PFI metadata, Media ID/XeMID, SS PSN
+data start/final and range tables, lower-confidence XGD type/wave fallback only
+when the image size/PVD wave is inconclusive). `XisoSidecars.Discover`/`Resolve`
+provides the shared sidecar/companion discovery rules (explicit options win;
+ambiguous patterned sidecars are reported, not guessed).
 
 ### Disc layout (`XisoDiscInfo`)
 
@@ -958,9 +964,12 @@ bool known = XisoDiscInfo.IsKnownRedumpSize("game.redump.iso");
 
 Reports the detected `XisoImageFormat`, XGD generation (`RAW`, `XGD1`, `XGD2`,
 `XGD2 Hybrid`, `XGD3`), Redump type index/name, video and game partition
-ranges, PFI fields and layer break, embedded (or `sectors.txt`) security-sector
-ranges and consistency warnings. Containers (CISO/CCI/split/GOD) report the
-logical game-partition view and mark video/PFI fields unavailable.
+ranges, validated PFI fields/geometry and layer break, embedded (or
+`sectors.txt`/SS-sidecar) security-sector ranges and consistency warnings.
+`XisoDiscLayout.ToSectorsTxt()` formats the ranges as a `sectors.txt` sidecar
+validated by `SecuritySectors.ParseFile`/`rebuild --security-sectors`.
+Containers (CISO/CCI/split/GOD) report the logical game-partition view and mark
+video/PFI fields unavailable.
 
 ### Redump DAT verification (`XisoDat`)
 
@@ -1927,9 +1936,14 @@ XisoConverter.ConvertToIso(
 `XisoConversionFormat` selects `Iso`, `Ciso`, `Cci` or `Zar` explicitly (or
 `GetOutputFormat(path)` infers it from the extension). ZAR output is inherently
 deterministic and rejects prepended sectors or a non-zero `FileTime`.
-`XisoValidationOptions.SkipSectors`, `OutputSkipSectors` and
-`RemoveSystemUpdate` let `XisoValidator.ValidateConversion` compare transformed
-Redump/filtered trees. The CLI `convert` verb (including the GUI ZAR tab) routes
+`XisoValidationOptions` also provides opt-in policy checks:
+`VerifyAttributes` (entry attribute bytes, with canonical `0x10`/`0x20` for host
+directories), `RequireDeterministicAttributes` (canonical output attributes),
+`VerifyVolumeTimestamp`/`ExpectedVolumeFileTime`, and
+`VerifySectorLayout`/`VerifySectorGaps` (overlap detection and internal
+free-sector gap comparison across container-aware image views). Policy issues
+carry a structured `Detail` string in `ValidationResult`, `LogResult`,
+`WriteReport` and `validate --json`. The CLI `convert` verb (including the GUI ZAR tab) routes
 through this pipeline; image/container outputs use atomic temp files and
 refuse paths that collide with any source container part.
 

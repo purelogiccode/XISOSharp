@@ -97,6 +97,20 @@ public static class XisoDmi
 
             mediaId = FormatMediaId(data.AsSpan(0x20, 16));
             xeMid = ReadNullTerminated(data.AsSpan(0x40, 16));
+            if (string.Equals(mediaId, "000000000000000000000000-00000000", StringComparison.Ordinal))
+            {
+                warnings.Add("DMI Media ID is empty.");
+            }
+
+            if (xeMid.Length == 0)
+            {
+                warnings.Add("DMI XeMID is empty.");
+            }
+            else if (xeMid.Any(static c => c < 0x20 || c > 0x7E))
+            {
+                warnings.Add("DMI XeMID contains non-printable characters.");
+            }
+
             CheckZeroRanges(data, warnings, [(0x001, 0x010), (0x019, 0x020), (0x030, 0x040), (0x050, 0x634)]);
         }
 

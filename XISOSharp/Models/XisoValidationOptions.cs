@@ -59,4 +59,48 @@ public sealed record XisoValidationOptions
     /// directory tree.
     /// </summary>
     public IReadOnlyList<RemapRule>? RemapRules { get; init; }
+
+    /// <summary>
+    /// When <c>true</c>, compare entry attribute bytes (reserved bits masked) for
+    /// every file and directory present on both sides. A host directory side uses
+    /// the canonical writer defaults (directory <c>0x10</c>, file <c>0x20</c>).
+    /// </summary>
+    public bool VerifyAttributes { get; init; }
+
+    /// <summary>
+    /// When <c>true</c>, every output entry must carry the canonical deterministic
+    /// XDVDFS attributes (directory <c>0x10</c>, file <c>0x20</c>) with no
+    /// read-only/hidden/system/normal bits.
+    /// </summary>
+    public bool RequireDeterministicAttributes { get; init; }
+
+    /// <summary>
+    /// When <c>true</c>, compare the volume-descriptor FILETIME between the source
+    /// and output images. Sides without a volume descriptor (host directories,
+    /// ZAR, STFS) are skipped; use <see cref="ExpectedVolumeFileTime"/> to assert
+    /// a specific timestamp against a single image side.
+    /// </summary>
+    public bool VerifyVolumeTimestamp { get; init; }
+
+    /// <summary>
+    /// Optional expected output volume-descriptor FILETIME (raw Windows FILETIME;
+    /// <c>0</c> is the deterministic xdvdfs timestamp). When set, the output image
+    /// must expose a valid volume descriptor with this exact raw value.
+    /// </summary>
+    public ulong? ExpectedVolumeFileTime { get; init; }
+
+    /// <summary>
+    /// When <c>true</c>, inspect the sector layout of each image side for
+    /// overlapping file/directory-table extents.
+    /// </summary>
+    public bool VerifySectorLayout { get; init; }
+
+    /// <summary>
+    /// When <c>true</c> (together with <see cref="VerifySectorLayout"/>), compare
+    /// the internal free-sector gaps between the source and output image sides.
+    /// Leading/trailing free space outside the first/last allocated sector is
+    /// ignored so a Redump image and its extracted game-partition XISO compare
+    /// equal when their internal packing matches.
+    /// </summary>
+    public bool VerifySectorGaps { get; init; }
 }

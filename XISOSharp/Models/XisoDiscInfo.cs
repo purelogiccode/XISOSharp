@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 
 namespace XISOSharp.Models;
 
@@ -64,7 +65,38 @@ public record DiscPhysicalFormatInfo(
     int LayerType,
     long DataStartSector,
     long DataEndSector,
-    long Layer0EndSector);
+    long Layer0EndSector)
+{
+    /// <summary>Reserved PFI bit (bit 7 of byte 2).</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers render every PFI field.")]
+    public int Reserved { get; init; }
+
+    /// <summary>Track density nibble (low nibble of byte 3).</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers render every PFI field.")]
+    public int TrackDensity { get; init; }
+
+    /// <summary>Linear density nibble (high nibble of byte 3).</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers render every PFI field.")]
+    public int LinearDensity { get; init; }
+
+    /// <summary>Reserved bits of the BCA byte at offset <c>0x10</c> (bits 6-0).</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers render every PFI field.")]
+    public int BcaReserved { get; init; }
+
+    /// <summary>BCA flag bit (bit 7 of offset <c>0x10</c>).</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers render every PFI field.")]
+    public int Bca { get; init; }
+
+    /// <summary>Geometry validation warnings collected while parsing the PFI sector.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers render every PFI field.")]
+    public IReadOnlyList<string> Warnings { get; init; } = [];
+}
 
 /// <summary>
 /// Redump/XGD disc-layout inspection result produced by
@@ -129,4 +161,39 @@ public sealed record XisoDiscLayout(
     [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
         Justification = "Public inspection payload: consumers and CLI JSON output read the sidecar data.")]
     public SecuritySectorInfo? SecuritySector { get; init; }
+
+    /// <summary>Resolved DMI sidecar path (explicit or discovered), or <c>null</c>.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers and CLI export read the resolved path.")]
+    public string? DmiSidecarPath { get; init; }
+
+    /// <summary>Resolved security-sector sidecar path (explicit or discovered), or <c>null</c>.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers and CLI export read the resolved path.")]
+    public string? SecuritySectorSidecarPath { get; init; }
+
+    /// <summary>Resolved <c>sectors.txt</c> path when ranges came from a text sidecar, or <c>null</c>.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers and CLI export read the resolved path.")]
+    public string? SectorsTxtPath { get; init; }
+
+    /// <summary>Sidecar/companion discovery result used for this inspection, or <c>null</c>.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public inspection payload: consumers inspect discovery ambiguities and candidates.")]
+    public XisoSidecarDiscovery? Sidecars { get; init; }
+
+    /// <summary>
+    /// Formats <see cref="SecuritySectors"/> as a <c>sectors.txt</c> sidecar
+    /// (<c>start-end</c> lines, one per 4096-sector range) compatible with
+    /// <see cref="SecuritySectors.ParseLines"/> and <c>rebuild --security-sectors</c>.
+    /// Returns an empty string when no ranges are present.
+    /// </summary>
+    public string ToSectorsTxt()
+    {
+        if (SecuritySectors.Count == 0)
+            return string.Empty;
+        return string.Join("\n", SecuritySectors.Select(static range =>
+            $"{range.StartSector.ToString(CultureInfo.InvariantCulture)}-" +
+            $"{range.EndSector.ToString(CultureInfo.InvariantCulture)}")) + "\n";
+    }
 }
