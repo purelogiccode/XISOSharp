@@ -304,6 +304,10 @@ XISOSharp --skip-existing --copy-out game.iso /media ./media_out
 XISOSharp --name-policy sanitize --unpack damaged.iso ./out
 XISOSharp --name-policy skip -x -d ./out damaged.iso
 
+# Create/pack/copy-in: repair unsupported or over-42-character host names
+XISOSharp -c ./game_files game.iso --name-policy sanitize
+XISOSharp --name-policy auto-rename --copy-in game.iso ./extra /
+
 # Batch container conversion (compress / decompress / convert / split)
 XISOSharp compress --batch ./isos --format cci --cci-split 0 -y
 XISOSharp decompress --batch ./compressed --skip-existing -y

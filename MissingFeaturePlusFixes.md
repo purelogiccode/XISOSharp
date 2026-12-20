@@ -467,8 +467,21 @@ Document again rather than silently expanding scope:
 - Validate split-set completeness and report missing/mixed parts consistently
   in `XisoImageSource` and `XisoSplitter` (including multi-digit CCI parts).
 
-### `FMT-07` — Charset and create-time name policies
+### `FMT-07` - Charset and create-time name policies
 
+- **Status (2026-12-19): Implemented.** `XisoNameRules` now exposes explicit
+  `DecodeLatin1`/`EncodeLatin1` and `DecodeCp1252`/`EncodeCp1252` helpers with
+  lossless mapping for Windows-1252 bytes `0x80..0x9F` (including euro, smart
+  quotes, trademark and undefined-slot preservation) while readers stay on the
+  default byte-preserving Latin-1 representation. Added `CreateNamePolicy`
+  (`Warn`, `Sanitize`, `AutoRename`) and wired it through
+  `XisoWriter.CreateXiso`/`PackFromDirectory` (local and `ISourceFilesystem`),
+  `XisoPatchOptions.NamePolicy` for `CopyIntoImage`/`--copy-in`, and CLI
+  `--name-policy warn|sanitize|auto-rename` for create/pack/copy-in. Sanitize
+  replaces separators/control/non-Latin-1 characters with `_`, truncates to 42
+  preserving a short extension, and rejects collisions; AutoRename adds `~N`
+  suffixes within 42 characters; host/image collision diagnostics are shared and
+  `--strict-names` conflicts with non-`warn` create policies.
 - XDVDFS names are Latin-1/Windows-1252; extract-xiso issue #81 discusses
   best-fit conversions and configurable charset behavior. XISOSharp currently
   uses Latin-1 internally and has `--name-policy reject|sanitize|skip` on
@@ -478,9 +491,23 @@ Document again rather than silently expanding scope:
   mode (rather than only `--strict-names`), and consistent host/name collision
   diagnostics.
 
-### `FMT-08` — ZArchive polish
+### `FMT-08` - ZArchive polish
 
-- **Status (2026-12-19): Partially implemented.** Added `removeUpdate` overloads
+- **Status (2026-12-19): Implemented (ZArchive core).** `CreateZar` now filters
+  nested `$SystemUpdate` directories at every depth (aligning with `FIX-01` and
+  `-s`/`--zar`), and `ListZar`/`ExtractZar`/`ComputeFileHash`/`ComputeZarChecksum`/
+  `ConvertZarToIso`/`ZarBlockDevice`/`XisoZarArchive.OpenVirtualImage` share the
+  same nested directory filter. `ExtractZar` gains size-aware `skipExisting`
+  (torn files rewritten), `jobs` 1..64 bounded parallel file copies for host
+  directories, structured progress including `FinishedPacking`, cancellation,
+  and stream/`IFilesystem` source/destination overloads. Added `ListZar(Stream)`,
+  `ExtractZar(Stream, ...)`, `ConvertZarToIso(Stream source, string|Stream
+  destination, ...)`, `ZarBlockDevice(Stream, leaveOpen, removeUpdate)`,
+  `CreateZar(Stream XISO source...)`/stream output and
+  `CreateZar(ISourceFilesystem, ...)`. CLI ZAR extraction honors `--jobs`;
+  `convert`/`--zar` honor `-s`/`--remove-update`. Cross-cutting API-01
+  stream/device overloads for non-ZAR writers remain tracked separately.
+- **Status (2026-12-19): Partially implemented (earlier pass).** Added `removeUpdate` overloads
   for `ListZar`, `ExtractZar`, `ComputeFileHash`, `ComputeZarChecksum`,
   `ConvertZarToIso`, `ZarBlockDevice` and `XisoZarArchive.OpenVirtualImage`; CLI
   list/extract/`--unpack`/convert honor it (`convert --remove-update`), and CLI
@@ -1084,6 +1111,14 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-19 (eighth): `FMT-07` CP1252/Latin-1 mapping helpers
+  (`XisoNameRules`) and create/pack/copy-in `CreateNamePolicy`
+  (`Warn`/`Sanitize`/`AutoRename`) across writer, patcher and CLI with shared
+  collision diagnostics; `FMT-08` ZArchive nested `$SystemUpdate` filtering in
+  create/list/extract/hash/convert/CLI, `ExtractZar` size-aware skip-existing,
+  `jobs`/progress/cancellation, stream and `IFilesystem` overloads,
+  `CreateZar` stream/`ISourceFilesystem` sources, and stream
+  `ConvertZarToIso`/`ZarBlockDevice` support.
 - Backlog pass 2026-12-19 (seventh): `INP-04` transactional in-place patching
   (`PatchTransaction` undo journal rollback on failure/cancellation, growth
   truncation, cancel-safe atomic `.old` backup, single-file host/writable

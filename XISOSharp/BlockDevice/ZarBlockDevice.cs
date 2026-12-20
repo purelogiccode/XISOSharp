@@ -37,23 +37,70 @@ public sealed class ZarBlockDevice : IBlockDevice
     /// excluding <c>$SystemUpdate</c> directories and their subtrees.
     /// </summary>
     public ZarBlockDevice(string zarPath, FileShare share, bool removeUpdate)
+        : this(OpenReaderOrThrow(zarPath, share), removeUpdate)
+    {
+    }
+
+    /// <summary>
+    /// Opens a seekable ZArchive stream as a virtual XISO sector image.
+    /// </summary>
+    /// <param name="zarStream">Seekable archive stream.</param>
+    /// <param name="leaveOpen">
+    /// Keep <paramref name="zarStream"/> open when the device is disposed
+    /// (default <c>false</c>: the device owns the stream on success).
+    /// </param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> directories and their subtrees.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="zarStream"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The stream is not readable or seekable.</exception>
+    /// <exception cref="InvalidDataException">The archive is invalid.</exception>
+    public ZarBlockDevice(Stream zarStream, bool leaveOpen = false, bool removeUpdate = false)
+        : this(OpenStreamReaderOrThrow(zarStream, leaveOpen), removeUpdate)
+    {
+    }
+
+    private static ZArchiveReader OpenReaderOrThrow(string zarPath, FileShare share)
     {
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ZArchiveReader? reader = ZArchiveReader.TryOpen(
             zarPath,
             new ZArchiveReaderOptions { FileShare = share },
             out ZArchiveOpenFailure failure);
-        if (reader is null || failure != ZArchiveOpenFailure.None)
-        {
-            throw failure switch
-            {
-                ZArchiveOpenFailure.FileNotFound => new FileNotFoundException($"ZArchive not found: {zarPath}", zarPath),
-                ZArchiveOpenFailure.AccessDenied => new UnauthorizedAccessException(
-                    $"Access denied reading ZArchive: {zarPath}"),
-                _ => new InvalidDataException($"Invalid ZArchive '{zarPath}': {failure}."),
-            };
-        }
+        if (reader is not null && failure == ZArchiveOpenFailure.None)
+            return reader;
 
+        throw failure switch
+        {
+            ZArchiveOpenFailure.FileNotFound => new FileNotFoundException($"ZArchive not found: {zarPath}", zarPath),
+            ZArchiveOpenFailure.AccessDenied => new UnauthorizedAccessException(
+                $"Access denied reading ZArchive: {zarPath}"),
+            _ => new InvalidDataException($"Invalid ZArchive '{zarPath}': {failure}."),
+        };
+    }
+
+    private static ZArchiveReader OpenStreamReaderOrThrow(Stream zarStream, bool leaveOpen)
+    {
+        ArgumentNullException.ThrowIfNull(zarStream);
+        if (!zarStream.CanRead || !zarStream.CanSeek)
+            throw new ArgumentException("ZArchive stream must be readable and seekable.", nameof(zarStream));
+
+        ZArchiveReader? reader = ZArchiveReader.TryOpen(
+            zarStream,
+            leaveOpen,
+            new ZArchiveReaderOptions(),
+            out ZArchiveOpenFailure failure);
+        if (reader is not null && failure == ZArchiveOpenFailure.None)
+            return reader;
+
+        throw failure switch
+        {
+            ZArchiveOpenFailure.InvalidStream or ZArchiveOpenFailure.InvalidPath =>
+                new ArgumentException("ZArchive stream must be readable, seekable and non-empty.", nameof(zarStream)),
+            _ => new InvalidDataException($"Invalid ZArchive stream: {failure}."),
+        };
+    }
+
+    private ZarBlockDevice(ZArchiveReader reader, bool removeUpdate)
+    {
         _reader = reader;
         try
         {

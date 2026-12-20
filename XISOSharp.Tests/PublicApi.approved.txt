@@ -13,6 +13,7 @@ C:XISOSharp.BlockDevice.MemoryBlockDevice(System.Int64)
 C:XISOSharp.BlockDevice.MemoryBlockDevice(System.ReadOnlySpan<System.Byte>)
 C:XISOSharp.BlockDevice.OffsetBlockDevice(XISOSharp.Interfaces.IBlockDevice,System.Int64,System.Boolean)
 C:XISOSharp.BlockDevice.StreamBlockDevice(System.IO.Stream,System.Boolean)
+C:XISOSharp.BlockDevice.ZarBlockDevice(System.IO.Stream,System.Boolean,System.Boolean)
 C:XISOSharp.BlockDevice.ZarBlockDevice(System.String,System.IO.FileShare)
 C:XISOSharp.BlockDevice.ZarBlockDevice(System.String,System.IO.FileShare,System.Boolean)
 C:XISOSharp.BoyerMoore(System.Byte[],System.Int32)
@@ -229,6 +230,10 @@ F:XISOSharp.Models.AvlTraversalMethod.Infix:XISOSharp.Models.AvlTraversalMethod
 F:XISOSharp.Models.AvlTraversalMethod.Postfix:XISOSharp.Models.AvlTraversalMethod
 F:XISOSharp.Models.AvlTraversalMethod.Prefix:XISOSharp.Models.AvlTraversalMethod
 F:XISOSharp.Models.AvlTraversalMethod.value__:System.Int32
+F:XISOSharp.Models.CreateNamePolicy.AutoRename:XISOSharp.Models.CreateNamePolicy
+F:XISOSharp.Models.CreateNamePolicy.Sanitize:XISOSharp.Models.CreateNamePolicy
+F:XISOSharp.Models.CreateNamePolicy.Warn:XISOSharp.Models.CreateNamePolicy
+F:XISOSharp.Models.CreateNamePolicy.value__:System.Int32
 F:XISOSharp.Models.ExtractError.ErrEndOfSector:XISOSharp.Models.ExtractError
 F:XISOSharp.Models.ExtractError.ErrExtractFailed:XISOSharp.Models.ExtractError
 F:XISOSharp.Models.ExtractError.ErrFileTruncated:XISOSharp.Models.ExtractError
@@ -928,6 +933,10 @@ M:XISOSharp.XisoImageSourceInfo.Equals(System.Object)->System.Boolean
 M:XISOSharp.XisoImageSourceInfo.Equals(XISOSharp.XisoImageSourceInfo)->System.Boolean
 M:XISOSharp.XisoImageSourceInfo.GetHashCode()->System.Int32
 M:XISOSharp.XisoImageSourceInfo.ToString()->System.String
+M:XISOSharp.XisoNameRules.DecodeCp1252(System.ReadOnlySpan<System.Byte>)->System.String
+M:XISOSharp.XisoNameRules.DecodeLatin1(System.ReadOnlySpan<System.Byte>)->System.String
+M:XISOSharp.XisoNameRules.EncodeCp1252(System.String)->System.Byte[]
+M:XISOSharp.XisoNameRules.EncodeLatin1(System.String)->System.Byte[]
 M:XISOSharp.XisoNameRules.GetComponentError(System.String)->System.String
 M:XISOSharp.XisoNameRules.GetPathError(System.String)->System.String
 M:XISOSharp.XisoNameRules.IsValidComponent(System.String)->System.Boolean
@@ -1073,13 +1082,17 @@ M:XISOSharp.XisoValidator.LogResult(XISOSharp.Models.ValidationResult,System.Str
 M:XISOSharp.XisoValidator.ValidateConversion(System.String,System.String,System.Boolean)->XISOSharp.Models.ValidationResult
 M:XISOSharp.XisoValidator.ValidateConversion(System.String,System.String,XISOSharp.Models.XisoValidationOptions)->XISOSharp.Models.ValidationResult
 M:XISOSharp.XisoValidator.WriteReport(XISOSharp.Models.ValidationResult,System.String,System.String,System.String)->System.Void
+M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.Models.CreateNamePolicy,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode)->System.Int32
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec)->System.Int32
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode)->System.Int32
+M:XISOSharp.XisoWriter.CreateXiso(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.String,out System.String,System.String,XISOSharp.Models.CreateNamePolicy,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.CreateXiso(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.String,out System.String,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.CreateXisoAsync(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec)->System.Threading.Tasks.Task<System.ValueTuple<System.Int32,System.String>>
 M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode)->System.Int32
+M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.String,XISOSharp.Models.CreateNamePolicy,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectory(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
+M:XISOSharp.XisoWriter.PackFromDirectory(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.String,XISOSharp.Models.CreateNamePolicy,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectoryAsync(System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec)->System.Threading.Tasks.Task<System.Int32>
 M:XISOSharp.XisoWriter.PackFromDirectoryAsync(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Threading.Tasks.Task<System.Int32>
 M:XISOSharp.XisoXrd.Build(System.String,XISOSharp.Models.XisoXrdOptions)->XISOSharp.Models.XisoXrdDocument
@@ -1093,14 +1106,27 @@ M:XISOSharp.XisoZarArchive.OpenVirtualImage(System.Boolean)->XISOSharp.BlockDevi
 M:XISOSharp.XisoZarArchive.ReadEntry(System.String,System.Int64,System.Span<System.Byte>)->System.Int32
 M:XISOSharp.XisoZarchive.ComputeFileHash(System.String,System.String,System.Security.Cryptography.HashAlgorithmName)->System.Byte[]
 M:XISOSharp.XisoZarchive.ComputeFileHash(System.String,System.String,System.Security.Cryptography.HashAlgorithmName,System.Boolean)->System.Byte[]
+M:XISOSharp.XisoZarchive.ConvertZarToIso(System.IO.Stream,System.IO.Stream,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->System.Int32
+M:XISOSharp.XisoZarchive.ConvertZarToIso(System.IO.Stream,System.String,System.Boolean,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->System.Int32
 M:XISOSharp.XisoZarchive.ConvertZarToIso(System.String,System.String,System.Boolean,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->System.Int32
 M:XISOSharp.XisoZarchive.ConvertZarToIso(System.String,System.String,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->System.Int32
 M:XISOSharp.XisoZarchive.CreateZar(System.IO.FileStream,System.Int64,System.String,System.Boolean,System.Boolean,System.Threading.CancellationToken,ZArchiveSharp.IZarBlockCompressor,System.IProgress<ZArchiveSharp.Pipeline.ZarProgress>)->System.Boolean
+M:XISOSharp.XisoZarchive.CreateZar(System.IO.Stream,System.Int64,System.IO.Stream,System.Boolean,System.Boolean,System.Threading.CancellationToken,ZArchiveSharp.IZarBlockCompressor,System.IProgress<ZArchiveSharp.Pipeline.ZarProgress>)->System.Boolean
+M:XISOSharp.XisoZarchive.CreateZar(System.IO.Stream,System.Int64,System.String,System.Boolean,System.Boolean,System.Threading.CancellationToken,ZArchiveSharp.IZarBlockCompressor,System.IProgress<ZArchiveSharp.Pipeline.ZarProgress>)->System.Boolean
+M:XISOSharp.XisoZarchive.CreateZar(System.String,System.String,System.Boolean,System.Int64,System.Boolean,System.Threading.CancellationToken,ZArchiveSharp.IZarBlockCompressor,System.IProgress<ZArchiveSharp.Pipeline.ZarProgress>)->System.Boolean
 M:XISOSharp.XisoZarchive.CreateZar(System.String,System.String,System.Int64,System.Boolean,System.Threading.CancellationToken,ZArchiveSharp.IZarBlockCompressor,System.IProgress<ZArchiveSharp.Pipeline.ZarProgress>)->System.Boolean
+M:XISOSharp.XisoZarchive.CreateZar(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.String,System.Boolean,System.Boolean,System.Threading.CancellationToken,ZArchiveSharp.IZarBlockCompressor,System.IProgress<ZArchiveSharp.Pipeline.ZarProgress>)->System.Boolean
+M:XISOSharp.XisoZarchive.ExtractZar(System.IO.Stream,System.String,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>,System.Boolean,System.Int32)->System.Int32
+M:XISOSharp.XisoZarchive.ExtractZar(System.IO.Stream,System.String,XISOSharp.Models.ExtractNamePolicy,System.Boolean,System.Boolean,System.Int32,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
+M:XISOSharp.XisoZarchive.ExtractZar(System.IO.Stream,XISOSharp.Interfaces.IFilesystem,XISOSharp.Models.ExtractNamePolicy,System.Boolean,System.Boolean,System.Int32,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
 M:XISOSharp.XisoZarchive.ExtractZar(System.String,System.String,System.Boolean,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
 M:XISOSharp.XisoZarchive.ExtractZar(System.String,System.String,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
+M:XISOSharp.XisoZarchive.ExtractZar(System.String,System.String,System.Int32,System.Boolean,System.Boolean,XISOSharp.Models.ExtractNamePolicy,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
 M:XISOSharp.XisoZarchive.ExtractZar(System.String,System.String,XISOSharp.Models.ExtractNamePolicy,System.Boolean,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
+M:XISOSharp.XisoZarchive.ExtractZar(System.String,System.String,XISOSharp.Models.ExtractNamePolicy,System.Boolean,System.Boolean,System.Int32,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
 M:XISOSharp.XisoZarchive.ExtractZar(System.String,System.String,XISOSharp.Models.ExtractNamePolicy,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
+M:XISOSharp.XisoZarchive.ExtractZar(System.String,XISOSharp.Interfaces.IFilesystem,XISOSharp.Models.ExtractNamePolicy,System.Boolean,System.Boolean,System.Int32,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,System.Nullable<System.Int64>,System.Nullable<System.Int32>)->System.Int32
+M:XISOSharp.XisoZarchive.ListZar(System.IO.Stream,System.Boolean)->System.Collections.Generic.IReadOnlyList<XISOSharp.Models.ZarEntry>
 M:XISOSharp.XisoZarchive.ListZar(System.String)->System.Collections.Generic.IReadOnlyList<XISOSharp.Models.ZarEntry>
 M:XISOSharp.XisoZarchive.ListZar(System.String,System.Boolean)->System.Collections.Generic.IReadOnlyList<XISOSharp.Models.ZarEntry>
 M:XISOSharp.XisoZarchive.Open(System.String,System.IO.FileShare)->XISOSharp.XisoZarArchive
@@ -1550,6 +1576,7 @@ P:XISOSharp.Models.XisoPatchOptions.CancellationToken:System.Threading.Cancellat
 P:XISOSharp.Models.XisoPatchOptions.CreateBackup:System.Boolean:get;set;
 P:XISOSharp.Models.XisoPatchOptions.DryRun:System.Boolean:get;set;
 P:XISOSharp.Models.XisoPatchOptions.Log:XISOSharp.Logging.XisoLogOptions:get;set;
+P:XISOSharp.Models.XisoPatchOptions.NamePolicy:XISOSharp.Models.CreateNamePolicy:get;set;
 P:XISOSharp.Models.XisoPatchOptions.Progress:System.IProgress<XISOSharp.Models.ProgressInfo>:get;set;
 P:XISOSharp.Models.XisoPatchOptions.SymlinkMode:XISOSharp.Models.SymlinkMode:get;set;
 P:XISOSharp.Models.XisoRebuildOptions.AllowMissingFiller:System.Boolean:get;set;
@@ -1732,6 +1759,7 @@ T:XISOSharp.Models.AvlResult
 T:XISOSharp.Models.AvlSkew
 T:XISOSharp.Models.AvlTraversalMethod
 T:XISOSharp.Models.CreateList
+T:XISOSharp.Models.CreateNamePolicy
 T:XISOSharp.Models.DiscManufacturingInfo
 T:XISOSharp.Models.DiscPartition
 T:XISOSharp.Models.DiscPhysicalFormatInfo

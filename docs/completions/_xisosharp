@@ -65,7 +65,7 @@ _xisosharp() {
             return
             ;;
         --name-policy)
-            compadd -- reject sanitize skip
+            compadd -- reject sanitize skip auto-rename warn
             return
             ;;
         --symlink-mode)

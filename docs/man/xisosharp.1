@@ -299,8 +299,13 @@ unpack).
 .B \-\-continue-on-error
 Log per-file extraction failures and continue; the run still exits non-zero.
 .TP
-.B \-\-name-policy \fIreject\fR|\fIsanitize\fR|\fIskip\fR
-How to handle host-unsafe entry names during extraction.
+.B \-\-name-policy \fIp\fR
+Extract/--unpack: \fIreject\fR (default), \fIsanitize\fR (collision-safe
+\fI~N\fR) or \fIskip\fR for host-unsafe entry names. Create/pack/--copy-in:
+\fIwarn\fR (default; warn on over-42-character names, fail non-Latin-1),
+\fIsanitize\fR (replace unsupported characters with \fI_\fR and truncate to 42
+preserving an extension) or \fIauto-rename\fR (sanitize and disambiguate
+collisions with \fI~N\fR).
 .TP
 .B \-\-copy-out \fIiso\fR \fIpath\fR \fIdest\fR
 Copy a file or directory out of an image.
@@ -398,12 +403,14 @@ compress.
 .TP
 .B \-\-strict-names
 Fail before writing when a path component exceeds the Xbox 42-character limit
-or is outside Latin-1; the default warns.
+or is outside Latin-1; the default warns. Conflicts with create
+\fB\-\-name-policy sanitize\fR|\fIauto-rename\fR.
 .TP
 .B \-\-jobs \fIN\fR
-Parallel workers (1\-64) for extraction, CISO/CCI compression, batch
-conversion, ZAR creation and multi-image checksum/hash/audit/list/tree/rewrite.
-Output is byte-identical to \fB\-\-jobs 1\fR.
+Parallel workers (1\-64) for extraction (including ZArchive file copies),
+CISO/CCI compression, batch conversion, ZAR creation and multi-image
+checksum/hash/audit/list/tree/rewrite. Output is byte-identical to
+\fB\-\-jobs 1\fR.
 .TP
 .B \-\-symlink-mode \fIfollow|skip|reject\fR
 Link policy for \fB\-c\fR, \fB\-\-pack\fR, \fB\-\-copy-in\fR, \fBbuild-image\fR and

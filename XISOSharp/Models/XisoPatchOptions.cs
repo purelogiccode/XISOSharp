@@ -33,6 +33,12 @@ public sealed record XisoPatchOptions
     public bool DryRun { get; init; }
 
     /// <summary>
+    /// How host component names copied into the image are resolved (warn,
+    /// sanitize or auto-rename). Defaults to <see cref="CreateNamePolicy.Warn"/>.
+    /// </summary>
+    public CreateNamePolicy NamePolicy { get; init; } = CreateNamePolicy.Warn;
+
+    /// <summary>
     /// How host filesystem links in a copied directory are treated. Defaults to
     /// <see cref="SymlinkMode.Follow"/> (file links are followed, directory links
     /// are skipped with a warning).

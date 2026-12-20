@@ -90,7 +90,7 @@ Internal data structures stay in `XISOSharp.DataStructures`.
 | [`XisoImage`](api-utilities.md#xisoimage) / `XisoImageHash` | Open-once disposable facade (list/read/extract/validate/title/hash, async wrappers) + full-image CRC32/MD5/SHA-1/SHA-256/SHA3-256 |
 | [`XisoReader`](api-xisoreader.md) | Verify, extract, list, tree, rewrite, info, `ls`, audit, repair, salvage, hash, per-file hash sidecars, copy-out, copy-in, checksum, filetime, split/join, loose XEX/XBE info, XEX title metadata, BlockDevice overloads |
 | `XisoDiscInfo` / `XisoDiscLayout` | Redump/XGD layout inspector: XGD type/wave, video/game partitions, PFI layer break, embedded/`sectors.txt` security ranges and consistency warnings |
-| `XisoNameRules` | Xbox 42-character component limit and the Latin-1/Windows-1252 storage contract (`GetComponentError`, `GetPathError`, `IsValidComponent`) |
+| `XisoNameRules` / `CreateNamePolicy` | Xbox 42-character component limit and Latin-1/Windows-1252 storage contract (`GetComponentError`, `GetPathError`, `IsValidComponent`) plus optional CP1252/Latin-1 mapping helpers (`DecodeLatin1`/`DecodeCp1252`/`EncodeLatin1`/`EncodeCp1252`) and create/pack/copy-in `Warn`/`Sanitize`/`AutoRename` host-name policies with shared collision diagnostics |
 | `HostIoDiagnostics` | Actionable host-I/O messages (path, operation, likely fix) for permission, long-path, sharing, existing-destination, illegal-name and full-disk errors |
 | `XisoDat` | Redump-style XML DAT parser/verifier: `game/rom` size + MD5/SHA-1/CRC32 matching with verified/ambiguous/not-in-DAT/missing reports |
 | `SymlinkMode` | `Follow` (default), `Skip` or `Reject` policy for create/pack/remap/Apply source walks |
@@ -98,6 +98,7 @@ Internal data structures stay in `XISOSharp.DataStructures`.
 | `XbeAssets` | XBE logo / `$$XTIMAGE` / `$$XSIMAGE` extraction with BCL-only PNG and DDS output |
 | `XisoImageSource` / `XisoImageFormat` / `XisoImageSourceInfo` | Unified detection and open (`TryDetect`, `OpenRead`, `OpenBlockDevice`, `StripImageSuffix`) for ISO, split ISO, CISO, CCI, GOD/SVOD, split variants, ZAR and STFS packages |
 | `XisoCci` / `CciBlockDevice` | CCI/CCIM compression, extraction, stream APIs (`CompressStream`/`DecompressStream`), level capability profiles, default names and random access (CCISharp-backed) |
+| `XisoZarchive` / `ZarBlockDevice` | ZAR creation/listing/extraction/conversion from paths, streams and `ISourceFilesystem` targets/sources; nested `$SystemUpdate` filtering, `IProgress` reports, cancellation, parallel extraction and virtual XISO view |
 | `XisoZarchive` (read APIs) | `ListZar`, `ExtractZar`, `ConvertZarToIso` alongside the existing `CreateZar` |
 | `StfsSharp.StfsPackage` / `StfsEntry` / `StfsPackageInfo` | Read-only XBLA/XBLIG single-file STFS package (from the `StfsSharp` package): file table, hash-chain block lists, `Find`, `ReadAllBytes`, `CopyTo`, `ExtractTo`, `Validate` hash-tree verification and volume/title metadata |
 | [`XisoExplorer`](api-utilities.md#xisoexplorer--xisoattributes) / [`XisoAttributes`](api-utilities.md#xisoexplorer--xisoattributes) | In-place exploration (list/get/copy/hash/XEX/XBE, bounded `OpenReadStream`, keep-open VFS mode) + Windows attribute mapping |

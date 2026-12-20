@@ -967,9 +967,15 @@ string message = HostIoDiagnostics.Describe(exception, "writing the extracted fi
 ```
 
 `XisoNameRules` enforces the Xbox 42-character component limit and Latin-1
-storage. `HostIoDiagnostics` turns permission-denied, long-path, sharing,
-existing-destination, illegal-name and full-disk failures into actionable
-path/operation/fix messages.
+storage. It also exposes optional Windows-1252 conversion helpers
+(`DecodeCp1252`/`EncodeCp1252`) for bytes `0x80..0x9F` alongside byte-preserving
+`DecodeLatin1`/`EncodeLatin1`; default readers keep the on-disk byte mapping.
+`CreateNamePolicy` (`Warn`, `Sanitize`, `AutoRename`) is shared by create/pack
+(`XisoWriter.PackFromDirectory`/`CreateXiso`) and `--copy-in`
+(`XisoPatchOptions.NamePolicy`) to sanitize unsupported/overlong host components
+and disambiguate collisions with `~N` suffixes. `HostIoDiagnostics` turns
+permission-denied, long-path, sharing, existing-destination, illegal-name and
+full-disk failures into actionable path/operation/fix messages.
 
 ### XRD archival metadata (`XisoXrd`)
 

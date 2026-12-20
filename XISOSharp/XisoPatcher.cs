@@ -102,6 +102,7 @@ public static class XisoPatcher
         ArgumentException.ThrowIfNullOrEmpty(hostFile);
         ArgumentNullException.ThrowIfNull(internalPath);
         ValidatePatchableImage(isoPath);
+        internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy);
 
         if (Directory.Exists(hostFile))
         {
@@ -1872,23 +1873,24 @@ public static class XisoPatcher
         options.CancellationToken.ThrowIfCancellationRequested();
         string[] hostEntries = Directory.GetFileSystemEntries(hostDirectory);
         Array.Sort(hostEntries, StringComparer.Ordinal);
-        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
         bool changed = false;
 
         foreach (string entryPath in hostEntries)
         {
             options.CancellationToken.ThrowIfCancellationRequested();
-            string name = Path.GetFileName(entryPath);
-            if (string.IsNullOrEmpty(name))
+            string rawName = Path.GetFileName(entryPath);
+            if (string.IsNullOrEmpty(rawName))
                 continue;
 
-            if (!seen.Add(name))
+            string name = ResolveHostDirectoryEntryName(node, rawName, entryPath, options.NamePolicy, usedNames);
+            if (name.Length > XisoNameRules.MaxComponentLength &&
+                XisoNameRules.GetComponentError(name) is { } lengthError)
             {
-                throw new InvalidDataException(
-                    $"Cannot copy directory '{hostDirectory}': entries collide case-insensitively on '{name}'.");
+                Logger.LogErr($"warning: {lengthError} Source path: '{entryPath}'.\n");
+                Logger.Warned = true;
             }
 
-            ValidateDirectoryEntryName(name, entryPath);
             FileAttributes attributes = File.GetAttributes(entryPath);
             bool isDirectory = (attributes & FileAttributes.Directory) != FileAttributes.None;
             bool isLink = (attributes & FileAttributes.ReparsePoint) != FileAttributes.None;
@@ -2119,6 +2121,97 @@ public static class XisoPatcher
     {
         for (PatchNode? cursor = node; cursor is not null; cursor = cursor.Parent)
             cursor.TableDirty = true;
+    }
+
+    private static string ResolvePatchedInternalPath(string internalPath, CreateNamePolicy policy)
+    {
+        if (policy == CreateNamePolicy.Warn)
+            return internalPath;
+
+        bool leadingSlash = internalPath.Length > 0 && internalPath[0] == '/';
+        string[] segments = internalPath.Split('/');
+        bool changed = false;
+        for (int index = 0; index < segments.Length; index++)
+        {
+            string segment = segments[index];
+            if (segment.Length == 0 || segment is "." or "..")
+                continue;
+
+            string sanitized = XisoNameRules.SanitizeCreateComponent(segment);
+            if (!string.Equals(sanitized, segment, StringComparison.Ordinal))
+            {
+                Logger.LogErr($"warning: sanitized host name '{segment}' to '{sanitized}' ({internalPath}).\n");
+                Logger.Warned = true;
+                segments[index] = sanitized;
+                changed = true;
+            }
+        }
+
+        if (!changed)
+            return internalPath;
+
+        string resolved = string.Join('/', segments);
+        if (leadingSlash && !resolved.StartsWith('/'))
+            resolved = "/" + resolved;
+        return resolved;
+    }
+
+    private static string ResolveHostDirectoryEntryName(PatchNode node, string rawName, string contextPath,
+        CreateNamePolicy policy, HashSet<string> usedNames)
+    {
+        if (policy == CreateNamePolicy.Warn)
+        {
+            if (!usedNames.Add(rawName))
+            {
+                throw new InvalidDataException(
+                    $"Cannot copy directory: host/name collision - entries collide case-insensitively on '{rawName}' ({contextPath}).");
+            }
+
+            ValidateDirectoryEntryName(rawName, contextPath);
+            return rawName;
+        }
+
+        string sanitized = XisoNameRules.SanitizeCreateComponent(rawName);
+        if (policy == CreateNamePolicy.Sanitize)
+        {
+            if (!usedNames.Add(sanitized))
+            {
+                throw new InvalidDataException(
+                    $"Cannot copy '{contextPath}': sanitized name '{sanitized}' collides with another host entry " +
+                    "in the same directory (rename the source or use --name-policy auto-rename).");
+            }
+
+            if (node.Children.ContainsKey(sanitized) &&
+                !string.Equals(sanitized, rawName, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException(
+                    $"Cannot copy '{contextPath}': sanitized name '{sanitized}' collides with an existing image entry " +
+                    "in the same directory (rename the source or use --name-policy auto-rename).");
+            }
+        }
+        else
+        {
+            bool replacesSameExisting = string.Equals(sanitized, rawName, StringComparison.OrdinalIgnoreCase) &&
+                                        node.Children.ContainsKey(sanitized);
+            if (usedNames.Contains(sanitized) ||
+                (!replacesSameExisting && node.Children.ContainsKey(sanitized)))
+            {
+                HashSet<string> taken = new(node.Children.Keys, StringComparer.OrdinalIgnoreCase);
+                taken.UnionWith(usedNames);
+                sanitized = XisoNameRules.MakeUniqueCreateComponent(sanitized, taken);
+            }
+
+            usedNames.Add(sanitized);
+        }
+
+        if (!string.Equals(sanitized, rawName, StringComparison.Ordinal))
+        {
+            Logger.LogErr($"warning: sanitized host name '{rawName}' to '{sanitized}' ({contextPath}).\n");
+            Logger.Warned = true;
+        }
+
+        ValidateDirectoryEntryName(sanitized, contextPath);
+        return sanitized;
     }
 
     private static void ValidateDirectoryEntryName(string name, string contextPath)

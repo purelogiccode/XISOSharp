@@ -164,6 +164,77 @@ public static class XisoWriter
 #pragma warning restore CS1573
 
     /// <summary>
+    /// Creates or rewrites an XISO image with an explicit create-time host name
+    /// policy (warn, sanitize or auto-rename collisions).
+    /// </summary>
+    /// <param name="rootDirectory">Source directory for creation, or base name for rewrite mode.</param>
+    /// <param name="outputDirectory">Directory where the output ISO file is written.</param>
+    /// <param name="inRoot">Pre-built AVL tree root for rewrite mode, or <c>null</c> for creation.</param>
+    /// <param name="sourceStream">Source ISO stream for rewrite mode, or <c>null</c> for creation.</param>
+    /// <param name="outIsoPath">Receives the written ISO path.</param>
+    /// <param name="inName">Explicit output filename, or <c>null</c> to derive it.</param>
+    /// <param name="namePolicy">How host/source component names are handled.</param>
+    /// <param name="progressCallback">Optional byte-progress callback.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="prependSectors">Optional empty sectors prepended before the filesystem.</param>
+    /// <param name="excludePatterns">Optional exclude globs for source walks.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <param name="fileTime">Optional fixed volume-descriptor FILETIME.</param>
+    /// <param name="sourceDiscLseek">Disc lseek offset for rewrite streams.</param>
+    /// <param name="layout">Optional explicit sector layout.</param>
+    /// <param name="symlinkMode">How file and directory links are treated during source walks.</param>
+    /// <returns>0 on success, 1 on error.</returns>
+    public static int CreateXiso(
+        string rootDirectory,
+        string? outputDirectory,
+        AvlNode? inRoot,
+        Stream? sourceStream,
+        out string? outIsoPath,
+        string? inName,
+        CreateNamePolicy namePolicy,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        long sourceDiscLseek = 0,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow) =>
+        CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
+            out outIsoPath, inName, progressCallback, cancellationToken, prependSectors,
+            excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy);
+
+    /// <summary>
+    /// Creates an XISO image from a caller-supplied source filesystem with an
+    /// explicit create-time host name policy.
+    /// </summary>
+    public static int CreateXiso(
+        ISourceFilesystem sourceFilesystem,
+        string sourceRoot,
+        string? outputDirectory,
+        out string? outIsoPath,
+        string? inName,
+        CreateNamePolicy namePolicy,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentNullException.ThrowIfNull(sourceRoot);
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(sourceRoot, outputDirectory, null, null,
+            out outIsoPath, inName, progressCallback, cancellationToken,
+            excludePatterns: excludePatterns, progress: progress, fileTime: fileTime,
+            layout: layout, sourceFilesystem: sourceFilesystem, namePolicy: namePolicy);
+    }
+
+    /// <summary>
     /// Creates an XISO image from a caller-supplied source filesystem instead of
     /// a local directory. The tree is enumerated through
     /// <see cref="ISourceFilesystem"/> and file data is read through
@@ -234,7 +305,8 @@ public static class XisoWriter
         XisoLayoutSpec? layout = null,
         ISourceFilesystem? sourceFilesystem = null,
         bool strictNames = false,
-        SymlinkMode symlinkMode = SymlinkMode.Follow)
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
     {
         cancellationToken.ThrowIfCancellationRequested();
         outIsoPath = null;
@@ -479,9 +551,10 @@ public static class XisoWriter
 
             err = sourceFilesystem != null
                 ? GenerateAvlTreeSource(ref root.Subdirectory, ref n, ref filesSkipped,
-                    sourceFilesystem, virtualSourceRoot, ref totalBytes, effectivePatterns)
+                    sourceFilesystem, virtualSourceRoot, ref totalBytes, effectivePatterns, namePolicy)
                 : GenerateAvlTreeLocal(ref root.Subdirectory, ref n, ref filesSkipped,
-                    sourceRootPath ?? rootDirectory, ref totalBytes, effectivePatterns, symlinkMode: symlinkMode);
+                    sourceRootPath ?? rootDirectory, ref totalBytes, effectivePatterns, symlinkMode: symlinkMode,
+                    namePolicy: namePolicy);
 
             for (int i = 0; i < n; i++) Logger.Log("\b");
             for (int i = 0; i < n; i++) Logger.Log(" ");
@@ -1005,6 +1078,7 @@ public static class XisoWriter
     /// </param>
     /// <param name="relativePath">Relative path of the current directory within the source root.</param>
     /// <param name="symlinkMode">How file and directory links are treated.</param>
+    /// <param name="namePolicy">How host component names are resolved.</param>
     private static int GenerateAvlTreeLocal(
         ref AvlNode? outRoot,
         ref int ioN,
@@ -1013,11 +1087,12 @@ public static class XisoWriter
         ref long totalBytes,
         IReadOnlyList<string>? excludePatterns = null,
         string relativePath = "",
-        SymlinkMode symlinkMode = SymlinkMode.Follow)
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
     {
         GlobMatcher? matcher = excludePatterns is { Count: > 0 } ? new GlobMatcher(excludePatterns) : null;
         return GenerateAvlTreeLocalCore(ref outRoot, ref ioN, ref filesSkipped, directoryPath,
-            ref totalBytes, matcher, relativePath, symlinkMode);
+            ref totalBytes, matcher, relativePath, symlinkMode, namePolicy);
     }
 
     private static int GenerateAvlTreeLocalCore(
@@ -1028,14 +1103,16 @@ public static class XisoWriter
         ref long totalBytes,
         GlobMatcher? matcher,
         string relativePath,
-        SymlinkMode symlinkMode)
+        SymlinkMode symlinkMode,
+        CreateNamePolicy namePolicy)
     {
         string[] entries = Directory.GetFileSystemEntries(directoryPath);
         // Deterministic (TODO #2): filesystem enumeration order is OS-dependent and
         // insertion order shapes the AVL tree (hence the dirtab bytes), so sort
-        // ordinally — identical input trees then always produce identical images.
+        // ordinally - identical input trees then always produce identical images.
         Array.Sort(entries, StringComparer.Ordinal);
         bool emptyDir = true;
+        HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (string entryPath in entries)
         {
@@ -1053,9 +1130,17 @@ public static class XisoWriter
 
             try
             {
+                string effectiveName = XisoNameRules.ResolveCreateComponent(
+                    entryName, namePolicy, usedNames, entryRelPath, out string? nameWarning);
+                if (nameWarning != null)
+                {
+                    Logger.LogErr($"warning: {nameWarning}");
+                    Logger.Warned = true;
+                }
+
                 for (int i = ioN; i > 0; i--) Logger.Log("\b");
-                Logger.Log(entryName);
-                int nameLen = entryName.Length;
+                Logger.Log(effectiveName);
+                int nameLen = effectiveName.Length;
                 for (int j = nameLen; j < ioN; j++) Logger.Log(" ");
                 for (int j = nameLen; j < ioN; j++) Logger.Log("\b");
                 ioN = nameLen;
@@ -1081,12 +1166,12 @@ public static class XisoWriter
                     continue;
                 }
 
-                AvlNode avl = new() { Filename = entryName };
+                AvlNode avl = new() { Filename = effectiveName };
 
                 if ((attr & FileAttributes.Directory) != FileAttributes.None)
                 {
                     GenerateAvlTreeLocalCore(ref avl.Subdirectory, ref ioN, ref filesSkipped, entryPath,
-                        ref totalBytes, matcher, entryRelPath, symlinkMode);
+                        ref totalBytes, matcher, entryRelPath, symlinkMode, namePolicy);
                 }
                 else
                 {
@@ -1134,7 +1219,8 @@ public static class XisoWriter
                 if (AvlTree.AvlInsert(ref outRoot, avl) == AvlResult.AvlError)
                 {
                     throw new InvalidDataException(
-                        $"Cannot pack '{entryRelPath}': a case-insensitive duplicate of '{avl.Filename}' is already in the image.");
+                        $"Cannot pack '{entryRelPath}': host/name collision - a case-insensitive duplicate of " +
+                        $"'{avl.Filename}' is already in the image.");
                 }
 
                 emptyDir = false;
@@ -1186,11 +1272,12 @@ public static class XisoWriter
         ISourceFilesystem sourceFilesystem,
         string directoryPath,
         ref long totalBytes,
-        IReadOnlyList<string>? excludePatterns)
+        IReadOnlyList<string>? excludePatterns,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
     {
         GlobMatcher? matcher = excludePatterns is { Count: > 0 } ? new GlobMatcher(excludePatterns) : null;
         return GenerateAvlTreeSourceCore(ref outRoot, ref ioN, ref filesSkipped, sourceFilesystem,
-            directoryPath, ref totalBytes, matcher, relativePath: "");
+            directoryPath, ref totalBytes, matcher, relativePath: "", namePolicy);
     }
 
     private static int GenerateAvlTreeSourceCore(
@@ -1201,7 +1288,8 @@ public static class XisoWriter
         string directoryPath,
         ref long totalBytes,
         GlobMatcher? matcher,
-        string relativePath)
+        string relativePath,
+        CreateNamePolicy namePolicy)
     {
         IReadOnlyList<SourceEntry> entries;
         try
@@ -1221,12 +1309,14 @@ public static class XisoWriter
         SourceEntry[] ordered = [.. entries];
         Array.Sort(ordered, static (a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
         bool emptyDir = true;
+        HashSet<string> usedNames = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (SourceEntry entry in ordered)
         {
             string entryName = entry.Name;
             if (string.IsNullOrEmpty(entryName) || entryName is "." or ".." ||
-                entryName.Contains('/') || entryName.Contains('\\'))
+                (namePolicy == CreateNamePolicy.Warn &&
+                 (entryName.Contains('/') || entryName.Contains('\\'))))
             {
                 throw new InvalidDataException(
                     $"Source filesystem returned an invalid entry name '{entryName}' under '{directoryPath}'.");
@@ -1240,15 +1330,23 @@ public static class XisoWriter
 
             try
             {
+                string effectiveName = XisoNameRules.ResolveCreateComponent(
+                    entryName, namePolicy, usedNames, entryRelPath, out string? nameWarning);
+                if (nameWarning != null)
+                {
+                    Logger.LogErr($"warning: {nameWarning}");
+                    Logger.Warned = true;
+                }
+
                 for (int i = ioN; i > 0; i--) Logger.Log("\b");
-                Logger.Log(entryName);
-                int nameLen = entryName.Length;
+                Logger.Log(effectiveName);
+                int nameLen = effectiveName.Length;
                 for (int j = nameLen; j < ioN; j++) Logger.Log(" ");
                 for (int j = nameLen; j < ioN; j++) Logger.Log("\b");
                 ioN = nameLen;
                 Logger.Flush();
 
-                AvlNode avl = new() { Filename = entryName };
+                AvlNode avl = new() { Filename = effectiveName };
 
                 if (entry.IsDirectory)
                 {
@@ -1256,7 +1354,7 @@ public static class XisoWriter
                         ? entryName
                         : directoryPath + "/" + entryName;
                     GenerateAvlTreeSourceCore(ref avl.Subdirectory, ref ioN, ref filesSkipped,
-                        sourceFilesystem, childDirectory, ref totalBytes, matcher, entryRelPath);
+                        sourceFilesystem, childDirectory, ref totalBytes, matcher, entryRelPath, namePolicy);
                     avl.Subdirectory ??= AvlNode.EmptySubdirectory;
                 }
                 else
@@ -1283,7 +1381,8 @@ public static class XisoWriter
                 if (AvlTree.AvlInsert(ref outRoot, avl) == AvlResult.AvlError)
                 {
                     throw new InvalidDataException(
-                        $"Cannot pack '{entryRelPath}': a case-insensitive duplicate of '{avl.Filename}' is already in the image.");
+                        $"Cannot pack '{entryRelPath}': host/name collision - a case-insensitive duplicate of " +
+                        $"'{avl.Filename}' is already in the image.");
                 }
 
                 emptyDir = false;
@@ -1399,6 +1498,50 @@ public static class XisoWriter
 #pragma warning restore CS1573
 
     /// <summary>
+    /// Packs a local directory into an XISO image using an explicit create-time
+    /// name policy (<see cref="CreateNamePolicy.Warn"/>,
+    /// <see cref="CreateNamePolicy.Sanitize"/> or
+    /// <see cref="CreateNamePolicy.AutoRename"/>).
+    /// </summary>
+    /// <param name="sourceDirectory">Source directory whose contents are packed.</param>
+    /// <param name="outputIsoPath">Destination ISO path.</param>
+    /// <param name="namePolicy">How host component names are resolved.</param>
+    /// <param name="excludePatterns">Optional exclude glob patterns.</param>
+    /// <param name="progressCallback">Optional byte-progress callback.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <param name="fileTime">Optional fixed FILETIME for deterministic output.</param>
+    /// <param name="layout">Optional explicit sector layout.</param>
+    /// <param name="symlinkMode">How file and directory links are treated.</param>
+    /// <returns>0 on success, 1 on error.</returns>
+    public static int PackFromDirectory(
+        string sourceDirectory,
+        string outputIsoPath,
+        CreateNamePolicy namePolicy,
+        IReadOnlyList<string>? excludePatterns = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
+
+        string fullOutput = Path.GetFullPath(outputIsoPath);
+        string fullSource = XisoPaths.TrimTrailingSeparators(Path.GetFullPath(sourceDirectory));
+        ValidateOutputNotColliding(fullSource, fullOutput);
+
+        string outputDirectory = Path.GetDirectoryName(fullOutput) ?? Directory.GetCurrentDirectory();
+        string inName = Path.GetFileName(fullOutput);
+        Directory.CreateDirectory(outputDirectory);
+
+        return CreateXiso(sourceDirectory, outputDirectory, null, null, out _, inName,
+            namePolicy, progressCallback, cancellationToken, excludePatterns: excludePatterns,
+            progress: progress, fileTime: fileTime, layout: layout, symlinkMode: symlinkMode);
+    }
+
+    /// <summary>
     /// Packs a caller-supplied source filesystem into an XISO image with a 1:1
     /// mapping (LIB-01). The output remains a local host path; no host source
     /// path is required.
@@ -1440,6 +1583,36 @@ public static class XisoWriter
         return CreateXiso(sourceFilesystem, sourceRoot, outputDirectory, out _, inName,
             progressCallback, cancellationToken, excludePatterns: excludePatterns, progress: progress,
             fileTime: fileTime, layout: layout, log: log);
+    }
+
+    /// <summary>
+    /// Packs a caller-supplied source filesystem into an XISO image with an
+    /// explicit create-time name policy.
+    /// </summary>
+    public static int PackFromDirectory(
+        ISourceFilesystem sourceFilesystem,
+        string sourceRoot,
+        string outputIsoPath,
+        CreateNamePolicy namePolicy,
+        IReadOnlyList<string>? excludePatterns = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
+
+        string fullOutput = Path.GetFullPath(outputIsoPath);
+        string outputDirectory = Path.GetDirectoryName(fullOutput) ?? Directory.GetCurrentDirectory();
+        string inName = Path.GetFileName(fullOutput);
+        Directory.CreateDirectory(outputDirectory);
+
+        return CreateXiso(sourceFilesystem, sourceRoot, outputDirectory, out _, inName,
+            namePolicy, progressCallback, cancellationToken, excludePatterns: excludePatterns,
+            progress: progress, fileTime: fileTime, layout: layout, log: log);
     }
 
     /// <summary>

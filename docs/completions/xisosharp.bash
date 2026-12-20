@@ -72,7 +72,7 @@ _xisosharp_value_completions() {
         --ciso-level|--level)
                         _xisosharp_complete_from "$2" 0 1 2 3 4 5 6 7 8 9 ;;
         --cci-level)    _xisosharp_complete_from "$2" 0 1 2 3 4 5 6 7 8 9 10 11 12 ;;
-        --name-policy)  _xisosharp_complete_from "$2" reject sanitize skip ;;
+        --name-policy)  _xisosharp_complete_from "$2" reject sanitize skip auto-rename warn ;;
         --symlink-mode) _xisosharp_complete_from "$2" follow skip reject ;;
         --policy)       _xisosharp_complete_from "$2" skip overwrite auto-rename ;;
         --type)         _xisosharp_complete_from "$2" logo title save ;;

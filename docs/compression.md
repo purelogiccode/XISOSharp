@@ -391,6 +391,13 @@ byte[] frame = c.CompressBlock(data);
   blocks are stored raw with zero expansion beyond the frame header.
 - **Interop**: archives written by `ZArchiveSharp` open in `zarchive.exe` and vice
   versa; raw frames additionally decode with native `zstd -d`.
+- **XISOSharp bridge**: `XisoZarchive` creates, lists and converts archives from
+  paths, seekable streams or `ISourceFilesystem` sources, with nested
+  `$SystemUpdate` filtering (`removeUpdate`) shared across list, extract, hash,
+  checksum, convert and the `ZarBlockDevice` virtual view. `ExtractZar` supports
+  size-aware `skipExisting`, `ExtractNamePolicy`, bounded parallel file copies
+  (`jobs` 1..64), progress/cancellation and host-directory or `IFilesystem`
+  destinations; see [Archival](archival.md#zar).
 - **Limits**: single-shot 64 KiB blocks only; no dictionaries, legacy frames,
   multithreading, or streaming API. Decoder caps default to 512 MiB window /
   frame content (configurable via `ZstdDecoderOptions`); output is valid

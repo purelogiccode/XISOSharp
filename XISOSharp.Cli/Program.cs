@@ -106,6 +106,34 @@ internal static class Program
         return false;
     }
 
+    /// <summary>
+    /// Parses a create/pack/copy-in <c>--name-policy</c> value: <c>warn</c>
+    /// (default), <c>sanitize</c> or <c>auto-rename</c>.
+    /// </summary>
+    private static bool TryParseCreateNamePolicy(string text, out CreateNamePolicy policy)
+    {
+        if (string.Equals(text, "warn", StringComparison.OrdinalIgnoreCase))
+        {
+            policy = CreateNamePolicy.Warn;
+            return true;
+        }
+
+        if (string.Equals(text, "sanitize", StringComparison.OrdinalIgnoreCase))
+        {
+            policy = CreateNamePolicy.Sanitize;
+            return true;
+        }
+
+        if (string.Equals(text, "auto-rename", StringComparison.OrdinalIgnoreCase))
+        {
+            policy = CreateNamePolicy.AutoRename;
+            return true;
+        }
+
+        policy = CreateNamePolicy.Warn;
+        return false;
+    }
+
     /// <summary>Maps the CLI/library name policy onto the StfsSharp package policy.</summary>
     private static StfsSharpExtractNamePolicy MapStfsNamePolicy(ExtractNamePolicy policy) => policy switch
     {
@@ -366,7 +394,9 @@ internal static class Program
         bool skipExisting = false;
         bool continueOnError = false;
         bool namePolicySpecified = false;
+        string? namePolicyText = null;
         ExtractNamePolicy namePolicy = ExtractNamePolicy.Reject;
+        CreateNamePolicy createNamePolicy = CreateNamePolicy.Warn;
         string? packInput = null;
         string? packName = null;
         string? packIsoFile = null;
@@ -1018,12 +1048,13 @@ internal static class Program
                         continueOnError = true;
                         break;
                     case "--name-policy":
-                        if (i + 1 >= args.Length || !TryParseExtractNamePolicy(args[i + 1], out namePolicy))
+                        if (i + 1 >= args.Length)
                         {
                             PrintUsage();
                             return 1;
                         }
 
+                        namePolicyText = args[i + 1];
                         namePolicySpecified = true;
                         i++;
                         break;
@@ -1567,11 +1598,43 @@ internal static class Program
             return 1;
         }
 
-        // Safe-extract name policy only applies where image names become host
-        // paths; --copy-out already takes an explicit destination.
-        if (namePolicySpecified && !((extract && !rewrite && createList.Count == 0) || unpackMode))
+        // --name-policy selects extraction host-safety values
+        // (reject|sanitize|skip) for -x/--unpack, or create-time name values
+        // (warn|sanitize|auto-rename) for -c/--pack and --copy-in.
+        bool extractNamePolicyTarget = (extract && !rewrite && createList.Count == 0) || unpackMode;
+        bool createNamePolicyTarget = createList.Count > 0 || copyIn;
+        if (namePolicySpecified)
         {
-            Logger.LogErr("Error: --name-policy is only supported in extract (-x) and --unpack modes\n");
+            if (extractNamePolicyTarget)
+            {
+                if (!TryParseExtractNamePolicy(namePolicyText!, out namePolicy))
+                {
+                    PrintUsage();
+                    return 1;
+                }
+            }
+            else if (createNamePolicyTarget)
+            {
+                if (!TryParseCreateNamePolicy(namePolicyText!, out createNamePolicy))
+                {
+                    Logger.LogErr(
+                        "Error: --name-policy for create/pack/copy-in must be warn, sanitize or auto-rename\n");
+                    PrintUsage();
+                    return 1;
+                }
+            }
+            else
+            {
+                Logger.LogErr(
+                    "Error: --name-policy is only supported in extract (-x), --unpack, -c/--pack directory and --copy-in modes\n");
+                return 1;
+            }
+        }
+
+        if (strictNames && namePolicySpecified && createNamePolicyTarget &&
+            createNamePolicy != CreateNamePolicy.Warn)
+        {
+            Logger.LogErr("Error: --strict-names cannot be combined with --name-policy sanitize/auto-rename\n");
             return 1;
         }
 
@@ -2166,7 +2229,7 @@ internal static class Program
                     }
 
                     int createResult = XisoWriter.CreateXiso(dir, outputDir, null, null, out string? createdIsoPath,
-                        isoName, null,
+                        isoName, createNamePolicy,
                         cancellationToken: default,
                         prependSectors: prependSectors,
                         excludePatterns: excludePatterns.Count > 0 ? excludePatterns : null,
@@ -2898,7 +2961,9 @@ internal static class Program
                 return 1;
             }
 
-            string? nameError = XisoNameRules.GetPathError(internalPath);
+            string? nameError = createNamePolicy == CreateNamePolicy.Warn
+                ? XisoNameRules.GetPathError(internalPath)
+                : null;
             if (nameError != null)
             {
                 if (strictNames)
@@ -2935,6 +3000,7 @@ internal static class Program
                     CreateBackup = !copyInNoBackup,
                     AllowGrow = copyInGrow,
                     DryRun = repairDryRun,
+                    NamePolicy = createNamePolicy,
                     SymlinkMode = symlinkMode,
                 });
                 if (repairDryRun)
@@ -3332,6 +3398,7 @@ internal static class Program
                         XisoZarchive.ExtractZar(xisoPath, destination, namePolicy,
                             skipExisting: unpackOptions?.SkipExisting ?? false,
                             removeUpdate: Logger.RemoveSystemUpdate,
+                            jobs: jobs,
                             ct: CollectionToken);
                     }
                     else if (localListings != null)
@@ -3848,7 +3915,7 @@ internal static class Program
             if (IsZarPath(xisoPath))
             {
                 XisoZarchive.ExtractZar(xisoPath, destPath ?? DeriveZarExtractDirectory(xisoPath),
-                    namePolicy, skipExisting, Logger.RemoveSystemUpdate, ct: CollectionToken);
+                    namePolicy, skipExisting, Logger.RemoveSystemUpdate, jobs: jobs, ct: CollectionToken);
                 return 0;
             }
 
@@ -9868,7 +9935,8 @@ internal static class Program
                     {
                         // Skipped by user choice (-n refusal already failed this file above).
                     }
-                    else if (!XisoZarchive.CreateZar(iso, outZar, isRedump ? isoOffset : 0, Logger.Quiet,
+                    else if (!XisoZarchive.CreateZar(iso, outZar, Logger.RemoveSystemUpdate,
+                                 isRedump ? isoOffset : 0, quiet: Logger.Quiet,
                                  compressor: CreateZarCompressor(zarLevel)))
                     {
                         Logger.LogErr($"[ERROR] Failed creating ZAR for {iso}\n");
@@ -9977,8 +10045,8 @@ internal static class Program
             bool ok;
             try
             {
-                ok = XisoZarchive.CreateZar(isoPath, resolved, isoOffset, quiet: parallel || Logger.Quiet,
-                    compressor: CreateZarCompressor(zarLevel));
+                ok = XisoZarchive.CreateZar(isoPath, resolved, Logger.RemoveSystemUpdate, isoOffset,
+                    quiet: parallel || Logger.Quiet, compressor: CreateZarCompressor(zarLevel));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
             {
@@ -10833,7 +10901,9 @@ internal static class Program
                                                                            -r/rewrite so repacking is reproducible.
                                                      --strict-names       Fail before writing when a path component is
                                                                            over the Xbox 42-character limit or outside
-                                                                           Latin-1; the default warns and packs.
+                                                                           Latin-1; the default warns and packs. Use
+                                                                           --name-policy sanitize/auto-rename to repair
+                                                                           host names instead of failing.
                                                      --zar-level <n>      zstd level 1..22 for --zar, --compress and
                                                                            convert --format zar (default 6).
                                                      --no-backup         With --copy-in, --repair or mutation verbs, skip
@@ -10853,18 +10923,22 @@ internal static class Program
                                                                           directory skips its subtree. The run still
                                                                           ends with a "Failed to unpack image"
                                                                           summary and a non-zero exit code.
-                                                     --name-policy <p>    In extract (-x) and --unpack modes, handle
-                                                                          host-unsafe entry names: reject (default;
-                                                                          named error), sanitize (replace unsafe
+                                                     --name-policy <p>    Extract/--unpack: reject (default; named
+                                                                          error), sanitize (replace unsafe host
                                                                           characters with '_' and add ~N on
                                                                           collisions), or skip (omit the entry and
-                                                                          a skipped directory's subtree).
+                                                                          a skipped directory's subtree). Create/pack/
+                                                                          --copy-in: warn (default; warn on >42
+                                                                          chars, fail unrepresentable names),
+                                                                          sanitize (replace unsupported chars with
+                                                                          '_' and truncate to 42), or auto-rename
+                                                                          (sanitize and add ~N on collisions).
                                                      --jobs <n>           In extract (-x) and --unpack modes, copy
-                                                                          independent files with up to <n> workers
-                                                                          (1..64, default 1; output is byte-identical
-                                                                          and FileAdded progress stays in entry order).
-                                                                          Multi-image checksum/hash/-V and batch
-                                                                          extract/list/tree/rewrite also parallelize.
+                                                                          independent ISO/CISO/CCI and ZArchive files with
+                                                                          up to <n> workers (1..64, default 1; output is
+                                                                          byte-identical and FileAdded progress stays in
+                                                                          entry order). Multi-image checksum/hash/-V and
+                                                                          batch extract/list/tree/rewrite also parallelize.
                                                      --symlink-mode <m>   Link policy for -c/--pack/--copy-in/
                                                                           build-image/apply-skeleton: follow (default),
                                                                           skip or reject.

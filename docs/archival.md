@@ -125,18 +125,25 @@ XISOSharp --zar -o game.zar game.iso   # load game.zar directly in Xenia canary
 ```
 
 Notes: empty directories survive the conversion; `--zar` also runs inside the
-Redump batch (zar of the XISO component); pass-through `removeUpdate` drops
-`$SystemUpdate` from the archive tree. The name table follows the XDVDFS btree
-discovery order (not pack order), so output is byte-identical to xboxkit's
-(`--zar` battle-verified SHA-256 match).
+Redump batch (zar of the XISO component); pass-through `removeUpdate` (or `-s`
+for `--zar`) drops `$SystemUpdate` directories at every nesting depth from the
+archive tree. The name table follows the XDVDFS btree discovery order (not pack
+order), so output is byte-identical to xboxkit's (`--zar` battle-verified
+SHA-256 match). `CreateZar` also accepts seekable XISO/ISO `Stream` sources,
+destination streams and `ISourceFilesystem` trees (`MemoryFilesystem` or custom
+virtual stores).
 
-Read side: `XisoZarchive.ListZar`, `ExtractZar` (path-safe, depth-bounded,
-pre-sized destinations with exact-length copies, skip-existing, progress),
-`ConvertZarToIso` (extract to a temp tree, repack with
-`XisoWriter.PackFromDirectory`) and `ComputeFileHash` (per-entry MD5/SHA-256).
-`XisoChecksum.ComputeZarChecksum` returns the
+Read side: `XisoZarchive.ListZar` (path or `Stream`, optional `removeUpdate`),
+`ExtractZar` (path or `Stream` source; host directory or `IFilesystem` target;
+path-safe, depth-bounded, pre-sized destinations with exact-length copies,
+size-aware `skipExisting`, `ExtractNamePolicy`, parallel `jobs` for independent
+file copies, structured progress, cancellation and nested `$SystemUpdate`
+filtering), `ConvertZarToIso` (path or stream source/destination, optional
+`removeUpdate`) and `ComputeFileHash` (per-entry MD5/SHA-256, with `removeUpdate`
+matching directory-name filtering). `XisoChecksum.ComputeZarChecksum` returns the
 same SHA3-256 tree digest as the equivalent ISO. The CLI accepts `.zar` for
-`-l`, `-t`, `-x`, `--unpack`, `checksum`, `validate` and `convert`.
+`-l`, `-t`, `-x`, `--unpack`, `checksum`, `validate` and `convert`; extraction
+honors `--jobs`, `--skip-existing`, `--name-policy` and `-s`.
 
 ## Security sectors
 

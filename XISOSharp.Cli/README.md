@@ -226,10 +226,10 @@ printed and the tool exits 1.
 | `--preserve-attrs` | Rewrite: keep source RO/HID/SYS/NOR bits instead of DIR/ARC defaults |
 | `--file-time <value>` | Fixed volume FILETIME on create/pack/build-image and directory `compress` (ISO-8601, decimal, `0x` hex, `now`, `0` = deterministic) |
 | `--deterministic` | Alias for `--file-time 0`; accepted for create, `--pack`, rewrite, directory `compress` and `build-image` |
-| `--strict-names` | Fail before writing when a component exceeds the Xbox 42-character limit or is outside Latin-1 (default warns) |
+| `--strict-names` | Fail before writing when a component exceeds the Xbox 42-character limit or is outside Latin-1 (default warns). Conflicts with create `--name-policy sanitize\|auto-rename` |
 | `--skip-existing` | Extract/unpack/copy-out: skip files already on disk with matching sizes (resume). Batch verbs: skip sources whose output exists |
 | `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure |
-| `--name-policy reject\|sanitize\|skip` | Extract/unpack: handle host-unsafe entry names (default `reject`; `sanitize` renames with collision-safe `~N`; `skip` omits the entry/subtree). Applies to ISO/CISO/CCI/GOD/ZAR/STFS extraction |
+| `--name-policy <p>` | Extract/unpack: `reject` (default), `sanitize` (collision-safe `~N`), `skip` (omit unsafe entry/subtree). Create/pack/copy-in: `warn` (default), `sanitize` (replace unsupported chars with `_`, truncate to 42 preserving extension), `auto-rename` (sanitize + collision-safe `~N`). |
 | `--delete-source` | Batch verbs only: delete each source after a successful conversion (requires `-y`; refused with `-n`; split sets delete every part) |
 | `--output-name <template>` | Batch verbs only: name outputs from `{name}`, `{ext}` and `{format}` (e.g. `"{name}.xiso.{format}"`) |
 | `--no-backup` | Skip the `<iso>.old` backup (copy-in, mutation verbs, repair) |
