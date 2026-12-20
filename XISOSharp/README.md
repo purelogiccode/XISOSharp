@@ -1837,21 +1837,28 @@ XisoReader.DecodeXiso("game.iso", "output", ExtractMode.Extract, out _);
 logWriter.Flush();
 ```
 
-For concurrent operations, use a per-call sink instead of the process-wide
-writers:
+For concurrent operations, pass `XisoLogOptions` directly (or use an
+`XisoLogScope` when calling code you do not control) instead of changing the
+process-wide `Logger` settings:
 
 ```csharp
 using XISOSharp.Logging;
 
-using (XisoLogScope.Begin(new XisoLogOptions { Sink = mySink }))
-{
-    XisoWriter.PackFromDirectory("src", "game.iso");
-}
+XisoWriter.PackFromDirectory("src", "game.iso",
+    log: new XisoLogOptions { Sink = mySink, RemoveSystemUpdate = true });
+XisoReader.Rewrite("game.iso", "out", out _,
+    log: new XisoLogOptions { Sink = mySink, MediaEnable = false });
 ```
 
-`XisoLogScope` is `AsyncLocal`-based, so two tasks can log independently.
-`UnpackOptions.Log` applies the same sink to extraction, and static `Logger`
-output remains the fallback when no scope is active.
+`XisoLogOptions` also carries `Quiet`, `RealQuiet`, `Out`/`Error`,
+`RouteInfoToError`, `Warned`, `XboxDiscLseek` and forwarding hooks; scoped sinks
+honor `Quiet`/`RealQuiet`. `XisoLogScope` is `AsyncLocal`-based, so two tasks
+can log independently, and explicit `log` parameters (or `Log` properties on
+`UnpackOptions`, `XisoPatchOptions`, `XisoConversionOptions`,
+`XisoValidationOptions`, `XisoAuditOptions` and `XisoRebuildOptions`) are
+available across writer, reader, validator, skeleton, Redump, ZAR, CISO/CCI,
+splitter, remap, patcher, operations, disc-info and security-sector APIs. Static
+`Logger` output remains the fallback when no scope is active.
 
 ### Packing from a Source Filesystem
 

@@ -73,9 +73,11 @@ public static class XisoPatcher
     /// the image is a compressed container, a GOD container or a split set,
     /// or the data/tables do not fit in free space.
     /// </exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void CopyIntoImage(string isoPath, string hostFile, string internalPath,
-        bool createBackup = true) =>
-        CopyIntoImage(isoPath, hostFile, internalPath, new XisoPatchOptions { CreateBackup = createBackup });
+        bool createBackup = true, XisoLogOptions? log = null) =>
+        CopyIntoImage(isoPath, hostFile, internalPath,
+            new XisoPatchOptions { CreateBackup = createBackup, Log = log });
 
     /// <summary>
     /// Copies a host file or directory into an XISO image with explicit patch
@@ -98,14 +100,15 @@ public static class XisoPatcher
     /// an XISO image path.
     /// </summary>
     public static void CopyIntoImage(string isoPath, ISourceFilesystem sourceFilesystem, string sourcePath,
-        string internalPath, XisoPatchOptions? options = null)
+        string internalPath, XisoPatchOptions? options = null, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(sourceFilesystem);
         ArgumentException.ThrowIfNullOrEmpty(isoPath);
         ArgumentNullException.ThrowIfNull(sourcePath);
         ArgumentNullException.ThrowIfNull(internalPath);
         using PatchTarget target = PatchTarget.ForPath(isoPath);
-        CopySourcePathIntoImage(target, sourceFilesystem, sourcePath, internalPath, options ?? new XisoPatchOptions());
+        XisoPatchOptions effective = (options ?? new XisoPatchOptions()) with { Log = log ?? options?.Log };
+        CopySourcePathIntoImage(target, sourceFilesystem, sourcePath, internalPath, effective);
     }
 
     /// <summary>
@@ -113,13 +116,14 @@ public static class XisoPatcher
     /// The stream is read from its current position to the end and remains open.
     /// </summary>
     public static void CopyIntoImage(string isoPath, Stream sourceStream, string internalPath,
-        XisoPatchOptions? options = null)
+        XisoPatchOptions? options = null, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(sourceStream);
         ArgumentException.ThrowIfNullOrEmpty(isoPath);
         ArgumentNullException.ThrowIfNull(internalPath);
         using PatchTarget target = PatchTarget.ForPath(isoPath);
-        CopyStreamIntoImage(target, sourceStream, internalPath, options ?? new XisoPatchOptions());
+        XisoPatchOptions effective = (options ?? new XisoPatchOptions()) with { Log = log ?? options?.Log };
+        CopyStreamIntoImage(target, sourceStream, internalPath, effective);
     }
 
     /// <summary>

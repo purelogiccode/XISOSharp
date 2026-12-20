@@ -4,7 +4,7 @@ using ZArchiveSharp.Pipeline;
 namespace XISOSharp.Tests;
 
 /// <summary>
-/// Step 5 pipeline coverage on the XISO side: <see cref="XisoZarchive.CreateZar(string, string?, long, bool, CancellationToken, ZArchiveSharp.IZarBlockCompressor?, IProgress{ZArchiveSharp.Pipeline.ZarProgress}?)"/>
+/// Step 5 pipeline coverage on the XISO side: <see cref="XisoZarchive.CreateZar(string, string?, long, bool, CancellationToken, ZArchiveSharp.IZarBlockCompressor?, IProgress{ZArchiveSharp.Pipeline.ZarProgress}?, XISOSharp.Logging.XisoLogOptions?)"/>
 /// progress reporting through the shared engine, and the CLI <c>--zar</c>
 /// <c>--jobs</c> / <c>--policy</c> batch flags end to end via
 /// <see cref="Program.Main"/>.

@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 
+using XISOSharp.Logging;
+
 namespace XISOSharp;
 
 /// <summary>
@@ -67,8 +69,10 @@ public sealed class XboxPrng
     /// Returns null if magic/version checks fail or brute-force fails.
     /// Mirrors <c>XboxPRNG.ExtractSeed</c>.
     /// </summary>
-    public static uint? ExtractSeed(FileStream isoFs, long xisoOffset, bool quiet)
+    public static uint? ExtractSeed(FileStream isoFs, long xisoOffset, bool quiet,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         // Validate XGD1 magic at 0x10800 (second sector magic is "XBOX_DVD_LAYOUT_TOOL_SIG" prefix)
         // The original reads 24 bytes at headerOffset+0x800 ; here offset+0x10800
         Span<byte> magic = stackalloc byte[24];
@@ -116,10 +120,12 @@ public sealed class XboxPrng
     /// <param name="xisoOffset">Byte offset of the XISO partition.</param>
     /// <param name="quiet">When <c>true</c>, suppresses informational logging.</param>
     /// <returns>The recovered seed, or <c>null</c> if validation or brute-force fails.</returns>
-    public static uint? ExtractSeed(string isoPath, long xisoOffset = 0, bool quiet = false)
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static uint? ExtractSeed(string isoPath, long xisoOffset = 0, bool quiet = false,
+        XisoLogOptions? log = null)
     {
         using FileStream fs = new(isoPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
-        return ExtractSeed(fs, xisoOffset, quiet);
+        return ExtractSeed(fs, xisoOffset, quiet, log);
     }
 
     private static bool TryReadAt(FileStream fs, long offset, Span<byte> buf)

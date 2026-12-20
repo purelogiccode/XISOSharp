@@ -1,5 +1,6 @@
 using XISOSharp.BlockDevice;
 using XISOSharp.Interfaces;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -82,9 +83,12 @@ public static class XisoSplitter
     /// <exception cref="ArgumentOutOfRangeException">The part size is below one sector.</exception>
     /// <exception cref="XisoFormatException">The image is not a valid XISO.</exception>
     /// <exception cref="IOException">A part path already exists, or on read/write errors.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static IReadOnlyList<string> Split(string isoPath, string outputBase, long partSizeBytes,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (string.IsNullOrEmpty(outputBase))
             throw new ArgumentException("Output base path must not be empty.", nameof(outputBase));
         long length = ValidateImage(isoPath);
@@ -117,9 +121,12 @@ public static class XisoSplitter
     /// <exception cref="FileNotFoundException">The image does not exist.</exception>
     /// <exception cref="XisoFormatException">The image is not a valid XISO.</exception>
     /// <exception cref="IOException">A part path already exists, or on read/write errors.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static IReadOnlyList<string> SplitHalves(string isoPath, string outputBase,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (string.IsNullOrEmpty(outputBase))
             throw new ArgumentException("Output base path must not be empty.", nameof(outputBase));
         long length = ValidateImage(isoPath);
@@ -141,9 +148,12 @@ public static class XisoSplitter
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="progress">Optional progress channel.</param>
     /// <returns>Number of parts written.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Split(Stream input, long partSizeBytes, Func<int, Stream> openPart,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(openPart);
         long length = ValidateImageStream(input, "image stream");
         if (partSizeBytes < Constants.SectorSize)
@@ -161,12 +171,13 @@ public static class XisoSplitter
     /// stream parts. The device remains open.
     /// </summary>
     public static int Split(IBlockDevice input, long partSizeBytes, Func<int, Stream> openPart,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(openPart);
         using BlockDeviceStream stream = new(input, leaveOpen: true);
-        return Split(stream, partSizeBytes, openPart, cancellationToken, progress);
+        return Split(stream, partSizeBytes, openPart, cancellationToken, progress, log);
     }
 
     /// <summary>
@@ -174,8 +185,10 @@ public static class XisoSplitter
     /// caller-supplied part streams. Streams remain open.
     /// </summary>
     public static int SplitHalves(Stream input, Func<int, Stream> openPart,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(openPart);
         long length = ValidateImageStream(input, "image stream");
         long cut = (((length + 1) / 2) + Constants.SectorSize - 1) / Constants.SectorSize * Constants.SectorSize;
@@ -189,12 +202,13 @@ public static class XisoSplitter
     /// The device remains open.
     /// </summary>
     public static int SplitHalves(IBlockDevice input, Func<int, Stream> openPart,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(openPart);
         using BlockDeviceStream stream = new(input, leaveOpen: true);
-        return SplitHalves(stream, openPart, cancellationToken, progress);
+        return SplitHalves(stream, openPart, cancellationToken, progress, log);
     }
 
     /// <summary>
@@ -207,9 +221,12 @@ public static class XisoSplitter
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="progress">Optional progress channel.</param>
     /// <returns>Total bytes written.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static long Join(IReadOnlyList<Stream> parts, Stream output,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(parts);
         ArgumentNullException.ThrowIfNull(output);
         if (parts.Count == 0)
@@ -261,8 +278,10 @@ public static class XisoSplitter
     /// <see cref="IBlockDevice"/> destination. Devices remain open.
     /// </summary>
     public static long Join(IReadOnlyList<IBlockDevice> parts, IBlockDevice output,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(parts);
         ArgumentNullException.ThrowIfNull(output);
         if (parts.Count == 0)
@@ -279,7 +298,7 @@ public static class XisoSplitter
             }
 
             using WritableBlockDeviceStream outputStream = new(output);
-            return Join(partStreams, outputStream, cancellationToken, progress);
+            return Join(partStreams, outputStream, cancellationToken, progress, log);
         }
         finally
         {
@@ -353,20 +372,24 @@ public static class XisoSplitter
         return partCount;
     }
 
-    /// <summary>Asynchronous wrapper over <see cref="Split(string,string,long,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="Split(string,string,long,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.</summary>
     public static Task<IReadOnlyList<string>> SplitAsync(string isoPath, string outputBase, long partSizeBytes,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
-        Task.Run(() => Split(isoPath, outputBase, partSizeBytes, cancellationToken, progress), cancellationToken);
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        Task.Run(() => Split(isoPath, outputBase, partSizeBytes, cancellationToken, progress, log),
+            cancellationToken);
 
-    /// <summary>Asynchronous wrapper over <see cref="SplitHalves(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="SplitHalves(string,string,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.</summary>
     public static Task<IReadOnlyList<string>> SplitHalvesAsync(string isoPath, string outputBase,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
-        Task.Run(() => SplitHalves(isoPath, outputBase, cancellationToken, progress), cancellationToken);
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        Task.Run(() => SplitHalves(isoPath, outputBase, cancellationToken, progress, log), cancellationToken);
 
-    /// <summary>Asynchronous wrapper over <see cref="Join(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="Join(string,string,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.</summary>
     public static Task<string> JoinAsync(string firstPartPath, string outputPath,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
-        Task.Run(() => Join(firstPartPath, outputPath, cancellationToken, progress), cancellationToken);
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        Task.Run(() => Join(firstPartPath, outputPath, cancellationToken, progress, log), cancellationToken);
 
     /// <summary>
     /// Reassembles a split image: concatenates <paramref name="firstPartPath"/>
@@ -391,9 +414,12 @@ public static class XisoSplitter
     /// <exception cref="FileNotFoundException">The first part does not exist.</exception>
     /// <exception cref="IOException">The output already exists, or on read/write errors.</exception>
     /// <exception cref="XisoFormatException">The reassembled output is not a valid XISO.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static string Join(string firstPartPath, string outputPath,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (string.IsNullOrEmpty(firstPartPath))
             throw new ArgumentException("First part path must not be empty.", nameof(firstPartPath));
         if (string.IsNullOrEmpty(outputPath))

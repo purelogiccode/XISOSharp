@@ -5,7 +5,7 @@ using XISOSharp.TestDataGenerator;
 namespace XISOSharp.Tests;
 
 /// <summary>
-/// Tests for <see cref="XisoValidator.ValidateConversion(string,string,bool)"/>, verifying post-conversion
+/// Tests for <see cref="XisoValidator.ValidateConversion(string,string,bool,XISOSharp.Logging.XisoLogOptions?)"/>, verifying post-conversion
 /// validation comparing source and output XISO images.
 /// </summary>
 [Collection("Sequential")]

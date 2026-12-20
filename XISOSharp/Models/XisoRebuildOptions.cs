@@ -1,7 +1,10 @@
+using System.Diagnostics.CodeAnalysis;
+using XISOSharp.Logging;
+
 namespace XISOSharp.Models;
 
 /// <summary>
-/// Options for <see cref="XISOSharp.XisoRedump.RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken,XisoRebuildOptions?)"/>.
+/// Options for <see cref="XISOSharp.XisoRedump.RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken,XisoRebuildOptions?, XisoLogOptions?)"/>.
 /// The default (all false) preserves strict archival rebuild behavior.
 /// </summary>
 public sealed record XisoRebuildOptions
@@ -23,6 +26,11 @@ public sealed record XisoRebuildOptions
 
     /// <summary>Playable mode may write the game partition without a video partition.</summary>
     public bool AllowMissingVideo { get; init; }
+
+    /// <summary>Optional per-operation log sink and policy overrides for the rebuild pass.</summary>
+    [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+        Justification = "Public options: callers initialize this property; XisoRedump reads it.")]
+    public XisoLogOptions? Log { get; init; }
 
     /// <summary>Canonical playable/lossy rebuild profile.</summary>
     public static XisoRebuildOptions Playable { get; } = new()

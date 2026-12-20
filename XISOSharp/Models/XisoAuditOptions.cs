@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
+using XISOSharp.Logging;
 
 namespace XISOSharp.Models;
 
@@ -40,4 +41,7 @@ public sealed record XisoAuditOptions
 
     /// <summary>Cancellation token for the audit and data verification pass.</summary>
     public CancellationToken CancellationToken { get; init; }
+
+    /// <summary>Optional per-operation log sink and policy overrides for the audit pass.</summary>
+    public XisoLogOptions? Log { get; init; }
 }

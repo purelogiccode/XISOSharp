@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using XISOSharp.BlockDevice;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 using ZArchiveSharp;
 using ZArchiveSharp.Pipeline;
@@ -104,16 +105,17 @@ public static class XisoZarchive
     /// </param>
     /// <param name="progress">Optional pack progress sink.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool CreateZar(string isoPath, string? zarPath = null, long isoOffset = 0, bool quiet = false,
         CancellationToken ct = default, IZarBlockCompressor? compressor = null,
-        IProgress<ZarProgress>? progress = null)
+        IProgress<ZarProgress>? progress = null, XisoLogOptions? log = null)
     {
         ct.ThrowIfCancellationRequested();
         string outZar = zarPath ?? DeriveZarPath(isoPath);
         if (XisoPaths.AreSamePath(isoPath, outZar))
             throw new IOException("Source and destination paths are the same");
         using FileStream isoFs = new(isoPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
-        return CreateZar(isoFs, isoOffset, outZar, false, quiet, ct, compressor, progress);
+        return CreateZar(isoFs, isoOffset, outZar, false, quiet, ct, compressor, progress, log);
     }
 
     /// <summary>
@@ -122,14 +124,14 @@ public static class XisoZarchive
     /// </summary>
     public static bool CreateZar(string isoPath, string? zarPath, bool removeUpdate, long isoOffset = 0,
         bool quiet = false, CancellationToken ct = default, IZarBlockCompressor? compressor = null,
-        IProgress<ZarProgress>? progress = null)
+        IProgress<ZarProgress>? progress = null, XisoLogOptions? log = null)
     {
         ct.ThrowIfCancellationRequested();
         string outZar = zarPath ?? DeriveZarPath(isoPath);
         if (XisoPaths.AreSamePath(isoPath, outZar))
             throw new IOException("Source and destination paths are the same");
         using FileStream isoFs = new(isoPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
-        return CreateZar(isoFs, isoOffset, outZar, removeUpdate, quiet, ct, compressor, progress);
+        return CreateZar(isoFs, isoOffset, outZar, removeUpdate, quiet, ct, compressor, progress, log);
     }
 
     /// <summary>
@@ -138,8 +140,10 @@ public static class XisoZarchive
     /// </summary>
     public static bool CreateZar(Interfaces.ISourceFilesystem sourceFilesystem, string sourceRoot, string zarPath,
         bool removeUpdate = false, bool quiet = true, CancellationToken ct = default,
-        IZarBlockCompressor? compressor = null, IProgress<ZarProgress>? progress = null)
+        IZarBlockCompressor? compressor = null, IProgress<ZarProgress>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(sourceFilesystem);
         ArgumentNullException.ThrowIfNull(sourceRoot);
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
@@ -265,18 +269,20 @@ public static class XisoZarchive
     /// </param>
     /// <param name="progress">Optional pack progress sink.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool CreateZar(FileStream isoFs, long xisoOffset, string zarPath, bool removeUpdate, bool quiet,
         CancellationToken ct = default, IZarBlockCompressor? compressor = null,
-        IProgress<ZarProgress>? progress = null) =>
-        CreateZar((Stream)isoFs, xisoOffset, zarPath, removeUpdate, quiet, ct, compressor, progress);
+        IProgress<ZarProgress>? progress = null, XisoLogOptions? log = null) =>
+        CreateZar((Stream)isoFs, xisoOffset, zarPath, removeUpdate, quiet, ct, compressor, progress, log);
 
     /// <summary>
     /// Creates a ZArchive from a seekable stream containing an XISO image.
     /// </summary>
     public static bool CreateZar(Stream isoFs, long xisoOffset, string zarPath, bool removeUpdate, bool quiet,
         CancellationToken ct = default, IZarBlockCompressor? compressor = null,
-        IProgress<ZarProgress>? progress = null)
+        IProgress<ZarProgress>? progress = null, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(isoFs);
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ct.ThrowIfCancellationRequested();
@@ -384,8 +390,9 @@ public static class XisoZarchive
     /// </summary>
     public static bool CreateZar(Stream isoFs, long xisoOffset, Stream destination, bool removeUpdate = false,
         bool quiet = true, CancellationToken ct = default, IZarBlockCompressor? compressor = null,
-        IProgress<ZarProgress>? progress = null)
+        IProgress<ZarProgress>? progress = null, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(isoFs);
         ArgumentNullException.ThrowIfNull(destination);
         ct.ThrowIfCancellationRequested();
@@ -487,11 +494,11 @@ public static class XisoZarchive
     /// </summary>
     public static bool CreateZar(Interfaces.IBlockDevice isoDevice, long xisoOffset, string zarPath,
         bool removeUpdate, bool quiet, CancellationToken ct = default, IZarBlockCompressor? compressor = null,
-        IProgress<ZarProgress>? progress = null)
+        IProgress<ZarProgress>? progress = null, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(isoDevice);
         using BlockDeviceStream stream = new(isoDevice, leaveOpen: true);
-        return CreateZar(stream, xisoOffset, zarPath, removeUpdate, quiet, ct, compressor, progress);
+        return CreateZar(stream, xisoOffset, zarPath, removeUpdate, quiet, ct, compressor, progress, log);
     }
 
     /// <summary>
@@ -500,11 +507,12 @@ public static class XisoZarchive
     /// </summary>
     public static bool CreateZar(Interfaces.IBlockDevice isoDevice, long xisoOffset, Stream destination,
         bool removeUpdate = false, bool quiet = true, CancellationToken ct = default,
-        IZarBlockCompressor? compressor = null, IProgress<ZarProgress>? progress = null)
+        IZarBlockCompressor? compressor = null, IProgress<ZarProgress>? progress = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(isoDevice);
         using BlockDeviceStream stream = new(isoDevice, leaveOpen: true);
-        return CreateZar(stream, xisoOffset, destination, removeUpdate, quiet, ct, compressor, progress);
+        return CreateZar(stream, xisoOffset, destination, removeUpdate, quiet, ct, compressor, progress, log);
     }
 
     /// <summary>
@@ -522,7 +530,7 @@ public static class XisoZarchive
     /// <summary>
     /// Lists every entry in a ZArchive, optionally excluding
     /// <c>$SystemUpdate</c> directories and their subtrees (the same filter as
-    /// <see cref="CreateZar(FileStream,long,string,bool,bool,CancellationToken,IZarBlockCompressor?,IProgress{ZarProgress}?)"/>).
+    /// <see cref="CreateZar(FileStream,long,string,bool,bool,CancellationToken,IZarBlockCompressor?,IProgress{ZarProgress}?, XisoLogOptions?)"/>).
     /// </summary>
     public static IReadOnlyList<ZarEntry> ListZar(string zarPath, bool removeUpdate)
     {
@@ -606,7 +614,7 @@ public static class XisoZarchive
     /// Computes the hash of a single file inside a ZArchive (<c>.zar</c>),
     /// mirroring <see cref="XisoReader.ComputeFileHash(string,string,HashAlgorithmName)"/>
     /// so an archive can be compared with the ISO it was packed from (for
-    /// example through <see cref="XisoValidator.ValidateConversion(string,string,bool)"/>).
+    /// example through <see cref="XisoValidator.ValidateConversion(string,string,bool, XisoLogOptions?)"/>).
     /// </summary>
     /// <param name="zarPath">Path to the <c>.zar</c> archive.</param>
     /// <param name="internalPath">Archive path (e.g. <c>"/subdir/file.xbe"</c>; case-insensitive).</param>
@@ -800,18 +808,19 @@ public static class XisoZarchive
     /// <exception cref="TruncatedCopyException">An entry's data ends before its declared size.</exception>
     /// <exception cref="IOException">An output file cannot be written.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int ExtractZar(string zarPath, string outputDirectory, bool skipExisting = false,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null) =>
+        long? maxTotalBytes = null, int? maxEntries = null, XisoLogOptions? log = null) =>
         ExtractZar(zarPath, outputDirectory, ExtractNamePolicy.Reject, skipExisting, removeUpdate: false,
-            progress, ct, maxTotalBytes, maxEntries);
+            progress, ct, maxTotalBytes, maxEntries, log);
 
-    /// <summary>Asynchronous wrapper over <see cref="ExtractZar(string,string,bool,IProgress{ProgressInfo}?,CancellationToken,long?,int?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="ExtractZar(string,string,bool,IProgress{ProgressInfo}?,CancellationToken,long?,int?, XisoLogOptions?)"/>.</summary>
     public static Task<int> ExtractZarAsync(string zarPath, string outputDirectory, bool skipExisting = false,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null) =>
-        Task.Run(() => ExtractZar(zarPath, outputDirectory, skipExisting, progress, ct, maxTotalBytes, maxEntries),
-            ct);
+        long? maxTotalBytes = null, int? maxEntries = null, XisoLogOptions? log = null) =>
+        Task.Run(() => ExtractZar(zarPath, outputDirectory, skipExisting, progress, ct, maxTotalBytes, maxEntries,
+            log), ct);
 
     /// <summary>
     /// Extracts a ZArchive while optionally excluding <c>$SystemUpdate</c>
@@ -819,9 +828,9 @@ public static class XisoZarchive
     /// </summary>
     public static int ExtractZar(string zarPath, string outputDirectory, bool skipExisting, bool removeUpdate,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null) =>
+        long? maxTotalBytes = null, int? maxEntries = null, XisoLogOptions? log = null) =>
         ExtractZar(zarPath, outputDirectory, ExtractNamePolicy.Reject, skipExisting, removeUpdate,
-            progress, ct, maxTotalBytes, maxEntries);
+            progress, ct, maxTotalBytes, maxEntries, log);
 
     /// <summary>
     /// Extracts every file and directory from a ZArchive into
@@ -852,11 +861,12 @@ public static class XisoZarchive
     /// <exception cref="TruncatedCopyException">An entry's data ends before its declared size.</exception>
     /// <exception cref="IOException">An output file cannot be written.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int ExtractZar(string zarPath, string outputDirectory, ExtractNamePolicy namePolicy,
         bool skipExisting = false, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null) =>
+        long? maxTotalBytes = null, int? maxEntries = null, XisoLogOptions? log = null) =>
         ExtractZar(zarPath, outputDirectory, namePolicy, skipExisting, removeUpdate: false, progress, ct,
-            maxTotalBytes, maxEntries);
+            maxTotalBytes, maxEntries, log);
 
     /// <summary>
     /// Extracts a ZArchive using <paramref name="namePolicy"/> and optional
@@ -864,9 +874,10 @@ public static class XisoZarchive
     /// </summary>
     public static int ExtractZar(string zarPath, string outputDirectory, ExtractNamePolicy namePolicy,
         bool skipExisting, bool removeUpdate, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null) =>
+        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null,
+        XisoLogOptions? log = null) =>
         ExtractZarPathCore(zarPath, outputDirectory, namePolicy, skipExisting, removeUpdate,
-            progress, ct, maxTotalBytes, maxEntries, jobs: 1);
+            progress, ct, maxTotalBytes, maxEntries, jobs: 1, log);
 
     /// <summary>
     /// Extracts a ZArchive to a host directory using a bounded worker pool for
@@ -876,9 +887,9 @@ public static class XisoZarchive
         bool skipExisting = false, bool removeUpdate = false,
         ExtractNamePolicy namePolicy = ExtractNamePolicy.Reject,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null) =>
+        long? maxTotalBytes = null, int? maxEntries = null, XisoLogOptions? log = null) =>
         ExtractZarPathCore(zarPath, outputDirectory, namePolicy, skipExisting, removeUpdate,
-            progress, ct, maxTotalBytes, maxEntries, jobs);
+            progress, ct, maxTotalBytes, maxEntries, jobs, log);
 
     /// <summary>
     /// Extracts a ZArchive with explicit name policy, <c>$SystemUpdate</c>
@@ -886,9 +897,10 @@ public static class XisoZarchive
     /// </summary>
     public static int ExtractZar(string zarPath, string outputDirectory, ExtractNamePolicy namePolicy,
         bool skipExisting, bool removeUpdate, int jobs, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null) =>
+        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null,
+        XisoLogOptions? log = null) =>
         ExtractZarPathCore(zarPath, outputDirectory, namePolicy, skipExisting, removeUpdate,
-            progress, ct, maxTotalBytes, maxEntries, jobs);
+            progress, ct, maxTotalBytes, maxEntries, jobs, log);
 
     /// <summary>
     /// Extracts a ZArchive from a seekable stream to a host directory. The
@@ -896,8 +908,10 @@ public static class XisoZarchive
     /// </summary>
     public static int ExtractZar(Stream source, string outputDirectory, bool skipExisting = false,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null, bool removeUpdate = false, int jobs = 1)
+        long? maxTotalBytes = null, int? maxEntries = null, bool removeUpdate = false, int jobs = 1,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         using ZArchiveReader reader = OpenZarStreamOrThrow(source);
         return ExtractZarReaderCore(reader, outputDirectory, ExtractNamePolicy.Reject, skipExisting, removeUpdate,
@@ -912,8 +926,9 @@ public static class XisoZarchive
     public static int ExtractZar(Stream source, string outputDirectory, ExtractNamePolicy namePolicy,
         bool skipExisting = false, bool removeUpdate = false, int jobs = 1,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null)
+        long? maxTotalBytes = null, int? maxEntries = null, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         using ZArchiveReader reader = OpenZarStreamOrThrow(source);
         return ExtractZarReaderCore(reader, outputDirectory, namePolicy, skipExisting, removeUpdate,
@@ -926,12 +941,13 @@ public static class XisoZarchive
     /// </summary>
     public static int ExtractZar(Interfaces.IBlockDevice sourceDevice, string outputDirectory,
         bool skipExisting = false, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
-        long? maxTotalBytes = null, int? maxEntries = null, bool removeUpdate = false, int jobs = 1)
+        long? maxTotalBytes = null, int? maxEntries = null, bool removeUpdate = false, int jobs = 1,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(sourceDevice);
         using BlockDeviceStream stream = new(sourceDevice, leaveOpen: true);
         return ExtractZar(stream, outputDirectory, skipExisting, progress, ct, maxTotalBytes, maxEntries,
-            removeUpdate, jobs);
+            removeUpdate, jobs, log);
     }
 
     /// <summary>
@@ -943,8 +959,10 @@ public static class XisoZarchive
     public static int ExtractZar(string zarPath, Interfaces.IFilesystem destination,
         ExtractNamePolicy namePolicy = ExtractNamePolicy.Reject, bool skipExisting = false,
         bool removeUpdate = false, int jobs = 1, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null)
+        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ArgumentNullException.ThrowIfNull(destination);
         using ZArchiveReader reader = OpenZarOrThrow(zarPath);
@@ -959,8 +977,10 @@ public static class XisoZarchive
     public static int ExtractZar(Stream source, Interfaces.IFilesystem destination,
         ExtractNamePolicy namePolicy = ExtractNamePolicy.Reject, bool skipExisting = false,
         bool removeUpdate = false, int jobs = 1, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null)
+        CancellationToken ct = default, long? maxTotalBytes = null, int? maxEntries = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(destination);
         using ZArchiveReader reader = OpenZarStreamOrThrow(source);
@@ -970,8 +990,9 @@ public static class XisoZarchive
 
     private static int ExtractZarPathCore(string zarPath, string outputDirectory, ExtractNamePolicy namePolicy,
         bool skipExisting, bool removeUpdate, IProgress<ProgressInfo>? progress, CancellationToken ct,
-        long? maxTotalBytes, int? maxEntries, int jobs)
+        long? maxTotalBytes, int? maxEntries, int jobs, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ArgumentException.ThrowIfNullOrEmpty(outputDirectory);
         ValidateExtractZarLimits(ct, maxTotalBytes, maxEntries, jobs);
@@ -1054,17 +1075,20 @@ public static class XisoZarchive
     /// <exception cref="IOException">The output exists and <paramref name="overwrite"/> is <c>false</c>, or an I/O error occurred.</exception>
     /// <exception cref="InvalidDataException">The archive is malformed.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int ConvertZarToIso(string zarPath, string? isoPath = null, bool overwrite = false,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        ConvertZarToIso(zarPath, isoPath, overwrite, removeUpdate: false, progress, ct);
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
+        ConvertZarToIso(zarPath, isoPath, overwrite, removeUpdate: false, progress, ct, log);
 
     /// <summary>
     /// Converts a ZArchive to a plain ISO, optionally excluding
     /// <c>$SystemUpdate</c> from the synthesized virtual image.
     /// </summary>
     public static int ConvertZarToIso(string zarPath, string? isoPath, bool overwrite, bool removeUpdate,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ct.ThrowIfCancellationRequested();
         string output = isoPath ?? DeriveIsoPath(zarPath);
@@ -1131,8 +1155,10 @@ public static class XisoZarchive
     /// caller owns <paramref name="source"/>; it is left open.
     /// </summary>
     public static int ConvertZarToIso(Stream source, string isoPath, bool overwrite = false,
-        bool removeUpdate = false, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        bool removeUpdate = false, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrEmpty(isoPath);
         ct.ThrowIfCancellationRequested();
@@ -1167,8 +1193,9 @@ public static class XisoZarchive
     /// to the virtual image length. The caller owns both streams.
     /// </summary>
     public static int ConvertZarToIso(Stream source, Stream destination, bool removeUpdate = false,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(destination);
         ct.ThrowIfCancellationRequested();

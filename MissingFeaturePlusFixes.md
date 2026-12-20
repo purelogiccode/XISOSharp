@@ -1143,14 +1143,26 @@ of two directions explicitly:
 
 ### `FIX-02` — Per-operation options and scoped state
 
-- **Status (2026-12-19): Core implemented.** `XisoLogOptions` now carries scoped
+- **Status (2026-12-20): Implemented.** `XisoLogOptions` carries scoped
   overrides for `Out`/`Error`, `Quiet`, `RealQuiet`, `RouteInfoToError`,
   `Warned`, `MediaEnable`, `RemoveSystemUpdate`, `XboxDiscLseek` and the four
   forwarding delegates; `Logger` resolves/updates the active `AsyncLocal` scope
   and falls back to the static compatibility path when no scope is active.
-  `DecodeXisoCore` no longer writes the global `Logger.XboxDiscLseek`. Concurrent
-  opposite media-enable/filter tests verify isolation. Remaining: adding explicit
-  `XisoLogOptions` parameters to every remaining API surface.
+  Scoped sinks now honor per-operation `Quiet`/`RealQuiet` as well as
+  `SuppressStaticOutput`. Explicit `XisoLogOptions? log = null` parameters were
+  added across the remaining public operation surfaces: `XisoWriter` local
+  directory/stream/device and async overloads, `XisoReader` rewrite/extract/
+  unpack/list/tree/decode/copy-out/repair/salvage/split facades (plus
+  `UnpackOptions.Log`), `XisoValidator` (`XisoValidationOptions.Log`),
+  `XisoSkeleton` Petrify/Apply/VerifyHashes, `XisoRedump` video/update/rebuild/
+  playable overloads (`XisoRebuildOptions.Log`), `XisoZarchive` create/extract/
+  convert, `CisoWriter`/`CisoReader`/`XisoCci`, `XisoSplitter`,
+  `RemapFilesystem`, `XisoPatcher`, `XisoOperations`, `SecuritySectors`,
+  `XboxPrng`, `XisoDiscInfo`, `XisoSecuritySector` and
+  `VirtualXisoBlockDevice` (plus `XisoAuditOptions.Log`). `PerOperationOptionsTests`
+  verifies local-writer sinks/quiet, concurrent rewrite isolation of
+  `MediaEnable`/`RemoveSystemUpdate`, validator media-enable isolation, and
+  CISO/ZAR/skeleton/remap log routing without touching static `Logger` state.
 Current static/global settings create cross-operation hazards and force
 XISOStudio's `XisoLibraryScope` semaphore:
 

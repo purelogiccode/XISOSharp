@@ -34,8 +34,11 @@ public interface IXisoLogger
 
 /// <summary>
 /// Options for routing one operation's log output to an
-/// <see cref="IXisoLogger"/> instead of the process-wide static
-/// <see cref="XISOSharp.Logger"/> writers (LIB-02).
+/// <see cref="IXisoLogger"/> (or scoped writers) and overriding
+/// <see cref="XISOSharp.Logger"/> policy flags without changing process-wide
+/// state (LIB-02, FIX-02). Pass directly to an operation's <c>log</c>
+/// parameter, through an options object's <c>Log</c> property, or inside
+/// <see cref="XisoLogScope.Begin(XisoLogOptions?)"/>.
 /// </summary>
 [SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
     Justification = "Public options: callers initialize these properties; XisoLogScope reads them.")]
@@ -66,10 +69,16 @@ public sealed record XisoLogOptions
     /// </summary>
     public TextWriter? Error { get; init; }
 
-    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.Quiet"/>.</summary>
+    /// <summary>
+    /// Optional per-operation override for <see cref="XISOSharp.Logger.Quiet"/>.
+    /// Suppresses informational output to both scoped sinks and static writers.
+    /// </summary>
     public bool? Quiet { get; init; }
 
-    /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.RealQuiet"/>.</summary>
+    /// <summary>
+    /// Optional per-operation override for <see cref="XISOSharp.Logger.RealQuiet"/>.
+    /// Suppresses all output, including errors, to scoped sinks and static writers.
+    /// </summary>
     public bool? RealQuiet { get; init; }
 
     /// <summary>Optional per-operation override for <see cref="XISOSharp.Logger.RouteInfoToError"/>.</summary>

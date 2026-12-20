@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using XISOSharp.Models;
 
+using XISOSharp.Logging;
+
 namespace XISOSharp;
 
 /// <summary>
@@ -361,8 +363,10 @@ public static class XisoSecuritySector
     /// challenge data in XGD1 sectors.
     /// </summary>
     /// <exception cref="InvalidDataException">Wrong size or unknown layer break.</exception>
-    public static byte[] Clean(ReadOnlySpan<byte> sector, bool ssv2 = false, bool fix = false)
+    public static byte[] Clean(ReadOnlySpan<byte> sector, bool ssv2 = false, bool fix = false,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (sector.Length != SsSize)
         {
             throw new InvalidDataException($"Invalid SS: expected {SsSize} bytes, got {sector.Length}.");
@@ -384,8 +388,9 @@ public static class XisoSecuritySector
     /// XGD1, malformed/Kreon XGD3, reserved-byte contamination and unsupported
     /// layouts are rejected with <see cref="InvalidDataException"/>.
     /// </summary>
-    public static byte[] Repair(ReadOnlySpan<byte> sector)
+    public static byte[] Repair(ReadOnlySpan<byte> sector, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (sector.Length != SsSize)
         {
             throw new InvalidDataException($"Invalid SS: expected {SsSize} bytes, got {sector.Length}.");
@@ -416,8 +421,9 @@ public static class XisoSecuritySector
     /// range indices, rebuilds both range tables, repairs the challenge table and
     /// applies fixed-angle cleaning.
     /// </summary>
-    public static byte[] Rebuild(ReadOnlySpan<byte> rawSector)
+    public static byte[] Rebuild(ReadOnlySpan<byte> rawSector, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (rawSector.Length < RawSectorSize)
         {
             throw new InvalidDataException(
@@ -493,8 +499,9 @@ public static class XisoSecuritySector
         return cleaned;
     }
 
-    /// <summary>Alias for <see cref="Rebuild(ReadOnlySpan{byte})"/> making the raw input explicit.</summary>
-    public static byte[] RebuildFromRaw(ReadOnlySpan<byte> rawSector) => Rebuild(rawSector);
+    /// <summary>Alias for <see cref="Rebuild(ReadOnlySpan{byte}, XisoLogOptions?)"/> making the raw input explicit.</summary>
+    public static byte[] RebuildFromRaw(ReadOnlySpan<byte> rawSector, XisoLogOptions? log = null) =>
+        Rebuild(rawSector, log);
 
     private static SecuritySectorPfi ParsePfi(byte[] data, int xgd, List<string> warnings)
     {

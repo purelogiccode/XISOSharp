@@ -392,6 +392,7 @@ public static class XisoReader
     {
         ArgumentNullException.ThrowIfNull(dev);
         ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
         ValidateAuditOptions(options);
         options.CancellationToken.ThrowIfCancellationRequested();
         try
@@ -1790,6 +1791,7 @@ public static class XisoReader
     /// (<c>dir=0x10, file=0x20</c>) for byte-identical rewrite output.
     /// </param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Rewrite(
         string xisoPath,
         string? outputPath,
@@ -1799,12 +1801,13 @@ public static class XisoReader
         int? skipSectors = null,
         int? prependSectors = null,
         IProgress<ProgressInfo>? progress = null,
-        bool preserveAttributes = false) =>
+        bool preserveAttributes = false,
+        XisoLogOptions? log = null) =>
         DecodeXiso(xisoPath, outputPath, ExtractMode.Rewrite, out outIsoPath, true, cancellationToken,
-            outputName, skipSectors, prependSectors, progress, preserveAttributes: preserveAttributes);
+            outputName, skipSectors, prependSectors, progress, preserveAttributes: preserveAttributes, log: log);
 
     /// <summary>
-    /// <see cref="Rewrite(string,string?,out string?,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,bool)"/>
+    /// <see cref="Rewrite(string,string?,out string?,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,bool, XisoLogOptions?)"/>
     /// with an explicit FILETIME for deterministic output.
     /// </summary>
     /// <param name="xisoPath">Path to the XISO file to rewrite.</param>
@@ -1818,6 +1821,7 @@ public static class XisoReader
     /// <param name="preserveAttributes">Preserve source dirent attribute bits.</param>
     /// <param name="fileTime">Fixed FILETIME to write; <c>0</c> is deterministic.</param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Rewrite(
         string xisoPath,
         string? outputPath,
@@ -1828,16 +1832,17 @@ public static class XisoReader
         int? prependSectors,
         IProgress<ProgressInfo>? progress,
         bool preserveAttributes,
-        ulong fileTime) =>
+        ulong fileTime,
+        XisoLogOptions? log = null) =>
         DecodeXiso(xisoPath, outputPath, ExtractMode.Rewrite, out outIsoPath, true, cancellationToken,
             outputName, skipSectors, prependSectors, progress, unpackOptions: null,
-            preserveAttributes: preserveAttributes, fileTime: fileTime);
+            preserveAttributes: preserveAttributes, fileTime: fileTime, log: log);
 
     /// <summary>
     /// Rewrites an already-open XISO stream directly onto a caller-supplied
     /// output stream without creating a temporary host file. Both streams remain
     /// open. Rewrite uses the backward-compatible traversal mode, matching
-    /// <see cref="Rewrite(string,string?,out string?,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,bool)"/>.
+    /// <see cref="Rewrite(string,string?,out string?,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,bool, XisoLogOptions?)"/>.
     /// </summary>
     /// <param name="imageStream">Readable, seekable source image stream.</param>
     /// <param name="imageName">Display/name source for volume naming and errors.</param>
@@ -1850,6 +1855,7 @@ public static class XisoReader
     /// <param name="fileTime">Optional fixed FILETIME for deterministic output.</param>
     /// <param name="volumeName">Optional volume root name override.</param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Rewrite(
         Stream imageStream,
         string imageName,
@@ -1860,7 +1866,8 @@ public static class XisoReader
         IProgress<ProgressInfo>? progress = null,
         bool preserveAttributes = false,
         ulong? fileTime = null,
-        string? volumeName = null)
+        string? volumeName = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(imageStream);
         ArgumentNullException.ThrowIfNull(outputStream);
@@ -1874,7 +1881,7 @@ public static class XisoReader
         return DecodeXisoCore(imageStream, imageName, null, ExtractMode.Rewrite, out _, true, cancellationToken,
             outputName: null, skipSectors, prependSectors, progress, unpackOptions: null,
             preserveAttributes: preserveAttributes, fileTime: fileTime, rewriteOutputStream: outputStream,
-            volumeName: volumeName);
+            volumeName: volumeName, log: log);
     }
 
     /// <summary>
@@ -1889,13 +1896,14 @@ public static class XisoReader
         IProgress<ProgressInfo>? progress = null,
         bool preserveAttributes = false,
         ulong? fileTime = null,
-        string? volumeName = null)
+        string? volumeName = null,
+        XisoLogOptions? log = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(xisoPath);
         ArgumentNullException.ThrowIfNull(outputStream);
         using Stream fs = OpenImageStream(xisoPath);
         return Rewrite(fs, xisoPath, outputStream, cancellationToken, skipSectors, prependSectors, progress,
-            preserveAttributes, fileTime, volumeName);
+            preserveAttributes, fileTime, volumeName, log);
     }
 
     /// <summary>
@@ -1915,8 +1923,10 @@ public static class XisoReader
         int? skipSectors,
         int? prependSectors,
         IProgress<ProgressInfo>? progress,
-        ulong? fileTime)
+        ulong? fileTime,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         cancellationToken.ThrowIfCancellationRequested();
         outIsoPath = null;
 
@@ -1972,7 +1982,7 @@ public static class XisoReader
             Directory.CreateDirectory(finalDirectory);
             return XisoWriter.CreateXiso(tempDirectory, finalDirectory, null, null, out outIsoPath,
                 Path.GetFileName(fullOutput), null, cancellationToken, prependSectors, null, progress,
-                fileTime);
+                fileTime, log: log);
         }
         finally
         {
@@ -2018,6 +2028,7 @@ public static class XisoReader
     /// event for each file actually written.
     /// </param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Extract(
         string xisoPath,
         string? outputPath,
@@ -2025,9 +2036,10 @@ public static class XisoReader
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null) =>
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
         DecodeXiso(xisoPath, outputPath, ExtractMode.Extract, out _, llCompat, cancellationToken,
-            skipSectors: skipSectors, progress: progress, unpackOptions: options);
+            skipSectors: skipSectors, progress: progress, unpackOptions: options, log: log);
 
     /// <summary>
     /// Stream-based <c>Extract</c>: extracts an already-open image
@@ -2043,6 +2055,7 @@ public static class XisoReader
     /// <param name="options">Optional resume options (<see cref="UnpackOptions.SkipExisting"/>).</param>
     /// <param name="progress">Optional structured progress channel.</param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Extract(
         Stream imageStream,
         string imageName,
@@ -2051,11 +2064,12 @@ public static class XisoReader
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null) =>
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
         DecodeXiso(imageStream, imageName, outputPath, ExtractMode.Extract, out _, llCompat,
-            cancellationToken, skipSectors: skipSectors, progress: progress, unpackOptions: options);
+            cancellationToken, skipSectors: skipSectors, progress: progress, unpackOptions: options, log: log);
 
-    /// <summary>Asynchronous wrapper over <see cref="Extract(string,string?,bool,CancellationToken,int?,UnpackOptions?,IProgress{ProgressInfo}?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="Extract(string,string?,bool,CancellationToken,int?,UnpackOptions?,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.</summary>
     public static Task<int> ExtractAsync(
         string xisoPath,
         string? outputPath,
@@ -2063,11 +2077,12 @@ public static class XisoReader
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null) =>
-        Task.Run(() => Extract(xisoPath, outputPath, llCompat, cancellationToken, skipSectors, options, progress),
-            cancellationToken);
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        Task.Run(() => Extract(xisoPath, outputPath, llCompat, cancellationToken, skipSectors, options, progress,
+            log), cancellationToken);
 
-    /// <summary>Asynchronous wrapper over <see cref="Extract(Stream,string,string?,bool,CancellationToken,int?,UnpackOptions?,IProgress{ProgressInfo}?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="Extract(Stream,string,string?,bool,CancellationToken,int?,UnpackOptions?,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.</summary>
     public static Task<int> ExtractAsync(
         Stream imageStream,
         string imageName,
@@ -2076,9 +2091,10 @@ public static class XisoReader
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null) =>
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
         Task.Run(() => Extract(imageStream, imageName, outputPath, llCompat, cancellationToken, skipSectors, options,
-            progress), cancellationToken);
+            progress, log), cancellationToken);
 
     /// <summary>
     /// Unpacks an entire XISO image to a directory.
@@ -2115,13 +2131,15 @@ public static class XisoReader
     /// </exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
     /// <exception cref="FileNotFoundException">Thrown when the input file does not exist.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int UnpackImage(
         string isoPath,
         string? outputPath = null,
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
         if (skipSectors < 0)
         {
@@ -2130,11 +2148,11 @@ public static class XisoReader
         }
 
         return Extract(isoPath, outputPath, !IsOptimized(isoPath, skipSectors), cancellationToken, skipSectors,
-            options, progress);
+            options, progress, log);
     }
 
     /// <summary>
-    /// Stream-based <see cref="UnpackImage(string, string?, CancellationToken, int?, UnpackOptions?, IProgress{ProgressInfo}?)"/>:
+    /// Stream-based <see cref="UnpackImage(string, string?, CancellationToken, int?, UnpackOptions?, IProgress{ProgressInfo}?, XisoLogOptions?)"/>:
     /// unpacks an already-open image, probing the optimized tag from the stream.
     /// The stream must be readable + seekable and is left open.
     /// </summary>
@@ -2146,6 +2164,7 @@ public static class XisoReader
     /// <param name="options">Optional resume options (<see cref="UnpackOptions.SkipExisting"/>).</param>
     /// <param name="progress">Optional structured progress channel.</param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int UnpackImage(
         Stream imageStream,
         string imageName,
@@ -2153,7 +2172,8 @@ public static class XisoReader
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
         if (skipSectors < 0)
         {
@@ -2162,11 +2182,11 @@ public static class XisoReader
         }
 
         return Extract(imageStream, imageName, outputPath, !IsOptimizedImage(imageStream, skipSectors),
-            cancellationToken, skipSectors, options, progress);
+            cancellationToken, skipSectors, options, progress, log);
     }
 
     /// <summary>
-    /// Filesystem-based <see cref="UnpackImage(string, string?, CancellationToken, int?, UnpackOptions?, IProgress{ProgressInfo}?)"/>:
+    /// Filesystem-based <see cref="UnpackImage(string, string?, CancellationToken, int?, UnpackOptions?, IProgress{ProgressInfo}?, XisoLogOptions?)"/>:
     /// unpacks into any <see cref="IFilesystem"/> destination — <see cref="LocalFilesystem"/>
     /// for disk, <see cref="MemoryFilesystem"/> for in-memory, or a custom store
     /// (zip archive, network upload, GUI preview; TODO #7, xdvdfs #166).
@@ -2205,13 +2225,15 @@ public static class XisoReader
     /// </exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
     /// <exception cref="FileNotFoundException">Thrown when the input file does not exist.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int UnpackImage(
         string isoPath,
         IFilesystem filesystem,
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(filesystem);
         if (skipSectors < 0)
@@ -2223,11 +2245,11 @@ public static class XisoReader
         using Stream fs = OpenImageStream(isoPath);
         return DecodeXisoCore(fs, isoPath, null, ExtractMode.Extract, out _,
             !IsOptimizedImage(fs, skipSectors), cancellationToken, null, skipSectors, null, progress, options,
-            filesystem);
+            filesystem, log: log);
     }
 
     /// <summary>
-    /// Stream+filesystem <see cref="UnpackImage(Stream, string, string?, CancellationToken, int?, UnpackOptions?, IProgress{ProgressInfo}?)"/>:
+    /// Stream+filesystem <see cref="UnpackImage(Stream, string, string?, CancellationToken, int?, UnpackOptions?, IProgress{ProgressInfo}?, XisoLogOptions?)"/>:
     /// unpacks an already-open image into any <see cref="IFilesystem"/> destination
     /// (TODO #7). The stream must be readable + seekable and is left open; files land
     /// at the filesystem root.
@@ -2244,6 +2266,7 @@ public static class XisoReader
     /// <exception cref="ArgumentException">
     /// Thrown when <paramref name="imageStream"/> is not readable + seekable.
     /// </exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int UnpackImage(
         Stream imageStream,
         string imageName,
@@ -2251,7 +2274,8 @@ public static class XisoReader
         CancellationToken cancellationToken = default,
         int? skipSectors = null,
         UnpackOptions? options = null,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(filesystem);
         if (skipSectors < 0)
@@ -2262,7 +2286,7 @@ public static class XisoReader
 
         return DecodeXisoCore(imageStream, imageName, null, ExtractMode.Extract, out _,
             !IsOptimizedImage(imageStream, skipSectors), cancellationToken, null, skipSectors, null, progress,
-            options, filesystem);
+            options, filesystem, log: log);
     }
 
     /// <summary>
@@ -2358,13 +2382,15 @@ public static class XisoReader
     /// filesystem begins (for Redump-style images with a video partition).
     /// </param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int List(
         string xisoPath,
         bool llCompat,
         CancellationToken cancellationToken = default,
-        int? skipSectors = null) =>
+        int? skipSectors = null,
+        XisoLogOptions? log = null) =>
         DecodeXiso(xisoPath, null, ExtractMode.List, out _, llCompat, cancellationToken,
-            skipSectors: skipSectors);
+            skipSectors: skipSectors, log: log);
 
     /// <summary>
     /// Stream-based <c>List</c>: lists files of an already-open image.
@@ -2375,9 +2401,10 @@ public static class XisoReader
         string imageName,
         bool llCompat,
         CancellationToken cancellationToken = default,
-        int? skipSectors = null) =>
+        int? skipSectors = null,
+        XisoLogOptions? log = null) =>
         DecodeXiso(imageStream, imageName, null, ExtractMode.List, out _, llCompat,
-            cancellationToken, skipSectors: skipSectors);
+            cancellationToken, skipSectors: skipSectors, log: log);
 
     /// <summary>
     /// Recursively lists all files in an XISO image in a tree format,
@@ -2394,13 +2421,15 @@ public static class XisoReader
     /// filesystem begins (for Redump-style images with a video partition).
     /// </param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Tree(
         string xisoPath,
         bool llCompat,
         CancellationToken cancellationToken = default,
-        int? skipSectors = null) =>
+        int? skipSectors = null,
+        XisoLogOptions? log = null) =>
         DecodeXiso(xisoPath, null, ExtractMode.Tree, out _, llCompat, cancellationToken,
-            skipSectors: skipSectors);
+            skipSectors: skipSectors, log: log);
 
     /// <summary>
     /// Stream-based <c>Tree</c>: tree-lists an already-open image.
@@ -2411,9 +2440,10 @@ public static class XisoReader
         string imageName,
         bool llCompat,
         CancellationToken cancellationToken = default,
-        int? skipSectors = null) =>
+        int? skipSectors = null,
+        XisoLogOptions? log = null) =>
         DecodeXiso(imageStream, imageName, null, ExtractMode.Tree, out _, llCompat,
-            cancellationToken, skipSectors: skipSectors);
+            cancellationToken, skipSectors: skipSectors, log: log);
 
     /// <summary>
     /// Main entry point for processing an XISO image. Verifies the image, then
@@ -2473,6 +2503,7 @@ public static class XisoReader
     /// </exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
     /// <exception cref="FileNotFoundException">Thrown when the input file does not exist.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int DecodeXiso(
         string xisoPath,
         string? outputPath,
@@ -2485,7 +2516,8 @@ public static class XisoReader
         int? prependSectors = null,
         IProgress<ProgressInfo>? progress = null,
         UnpackOptions? unpackOptions = null,
-        bool preserveAttributes = false)
+        bool preserveAttributes = false,
+        XisoLogOptions? log = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (mode == ExtractMode.Rewrite && StfsSharp.GodHeader.IsGodContainer(xisoPath))
@@ -2497,17 +2529,17 @@ public static class XisoReader
         if (mode == ExtractMode.Rewrite && StfsSharp.StfsPackage.IsStfsPackage(xisoPath))
         {
             return RewriteStfsPackage(xisoPath, outputPath, out outIsoPath, cancellationToken,
-                outputName, skipSectors, prependSectors, progress, fileTime: null);
+                outputName, skipSectors, prependSectors, progress, fileTime: null, log);
         }
 
         using Stream fs = OpenImageStream(xisoPath);
         return DecodeXisoCore(fs, xisoPath, outputPath, mode, out outIsoPath, llCompat,
             cancellationToken, outputName, skipSectors, prependSectors, progress, unpackOptions,
-            preserveAttributes: preserveAttributes);
+            preserveAttributes: preserveAttributes, log: log);
     }
 
     /// <summary>
-    /// <see cref="DecodeXiso(string,string?,ExtractMode,out string?,bool,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,UnpackOptions?,bool)"/>
+    /// <see cref="DecodeXiso(string,string?,ExtractMode,out string?,bool,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,UnpackOptions?,bool, XisoLogOptions?)"/>
     /// with an explicit FILETIME for rewrite mode.
     /// </summary>
     /// <param name="xisoPath">Path to the image.</param>
@@ -2524,6 +2556,7 @@ public static class XisoReader
     /// <param name="preserveAttributes">Preserve source dirent attribute bits on rewrite.</param>
     /// <param name="fileTime">Fixed FILETIME for the rewritten descriptor; <c>0</c> is deterministic.</param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int DecodeXiso(
         string xisoPath,
         string? outputPath,
@@ -2537,7 +2570,8 @@ public static class XisoReader
         IProgress<ProgressInfo>? progress,
         UnpackOptions? unpackOptions,
         bool preserveAttributes,
-        ulong fileTime)
+        ulong fileTime,
+        XisoLogOptions? log = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (mode == ExtractMode.Rewrite && StfsSharp.GodHeader.IsGodContainer(xisoPath))
@@ -2549,13 +2583,13 @@ public static class XisoReader
         if (mode == ExtractMode.Rewrite && StfsSharp.StfsPackage.IsStfsPackage(xisoPath))
         {
             return RewriteStfsPackage(xisoPath, outputPath, out outIsoPath, cancellationToken,
-                outputName, skipSectors, prependSectors, progress, fileTime);
+                outputName, skipSectors, prependSectors, progress, fileTime, log);
         }
 
         using Stream fs = OpenImageStream(xisoPath);
         return DecodeXisoCore(fs, xisoPath, outputPath, mode, out outIsoPath, llCompat,
             cancellationToken, outputName, skipSectors, prependSectors, progress, unpackOptions,
-            preserveAttributes: preserveAttributes, fileTime: fileTime);
+            preserveAttributes: preserveAttributes, fileTime: fileTime, log: log);
     }
 
     /// <summary>
@@ -2609,6 +2643,7 @@ public static class XisoReader
     /// Thrown when the XISO image contains no files.
     /// </exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int DecodeXiso(
         Stream imageStream,
         string imageName,
@@ -2621,7 +2656,8 @@ public static class XisoReader
         int? skipSectors = null,
         int? prependSectors = null,
         IProgress<ProgressInfo>? progress = null,
-        UnpackOptions? unpackOptions = null)
+        UnpackOptions? unpackOptions = null,
+        XisoLogOptions? log = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(imageStream);
@@ -2634,7 +2670,7 @@ public static class XisoReader
         }
 
         return DecodeXisoCore(imageStream, imageName, outputPath, mode, out outIsoPath, llCompat,
-            cancellationToken, outputName, skipSectors, prependSectors, progress, unpackOptions);
+            cancellationToken, outputName, skipSectors, prependSectors, progress, unpackOptions, log: log);
     }
 
     /// <summary>
@@ -2656,6 +2692,7 @@ public static class XisoReader
     /// <param name="fileTime">Optional fixed FILETIME for deterministic output.</param>
     /// <param name="volumeName">Optional volume root name override.</param>
     /// <returns>0 on success, non-zero on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int DecodeXiso(
         Stream imageStream,
         string imageName,
@@ -2668,7 +2705,8 @@ public static class XisoReader
         IProgress<ProgressInfo>? progress = null,
         bool preserveAttributes = false,
         ulong? fileTime = null,
-        string? volumeName = null)
+        string? volumeName = null,
+        XisoLogOptions? log = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         ArgumentNullException.ThrowIfNull(imageStream);
@@ -2685,7 +2723,7 @@ public static class XisoReader
         return DecodeXisoCore(imageStream, imageName, null, mode, out _, llCompat, cancellationToken,
             outputName: null, skipSectors, prependSectors, progress, unpackOptions: null,
             preserveAttributes: preserveAttributes, fileTime: fileTime, rewriteOutputStream: outputStream,
-            volumeName: volumeName);
+            volumeName: volumeName, log: log);
     }
 
     /// <summary>
@@ -2714,9 +2752,10 @@ public static class XisoReader
         bool preserveAttributes = false,
         ulong? fileTime = null,
         Stream? rewriteOutputStream = null,
-        string? volumeName = null)
+        string? volumeName = null,
+        XisoLogOptions? log = null)
     {
-        using IDisposable logScope = XisoLogScope.Begin(unpackOptions?.Log);
+        using IDisposable logScope = XisoLogScope.Begin(log ?? unpackOptions?.Log);
         outIsoPath = null;
 
         // Batch scripts can pass an empty -d (`-d "%UNSET_VAR%"`): fail fast
@@ -2941,6 +2980,7 @@ public static class XisoReader
     /// Ignored in non-rewrite modes.
     /// </param>
     /// <returns>A task that completes with the result code (0 on success, non-zero on error) and the output ISO path when in rewrite mode.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static async Task<(int Result, string? OutIsoPath)> DecodeXisoAsync(
         string xisoPath,
         string? outputPath,
@@ -2952,16 +2992,17 @@ public static class XisoReader
         int? prependSectors = null,
         IProgress<ProgressInfo>? progress = null,
         UnpackOptions? unpackOptions = null,
-        bool preserveAttributes = false) =>
+        bool preserveAttributes = false,
+        XisoLogOptions? log = null) =>
         await Task.Run(() =>
         {
             int result = DecodeXiso(xisoPath, outputPath, mode, out string? outPath, llCompat, cancellationToken,
-                outputName, skipSectors, prependSectors, progress, unpackOptions, preserveAttributes);
+                outputName, skipSectors, prependSectors, progress, unpackOptions, preserveAttributes, log);
             return (result, outPath);
         }, cancellationToken).ConfigureAwait(false);
 
     /// <summary>
-    /// <see cref="DecodeXisoAsync(string,string?,ExtractMode,bool,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,UnpackOptions?,bool)"/>
+    /// <see cref="DecodeXisoAsync(string,string?,ExtractMode,bool,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,UnpackOptions?,bool, XisoLogOptions?)"/>
     /// with an explicit FILETIME for deterministic rewrites.
     /// </summary>
     /// <param name="xisoPath">Path to the image.</param>
@@ -2977,6 +3018,7 @@ public static class XisoReader
     /// <param name="preserveAttributes">Preserve source dirent attribute bits on rewrite.</param>
     /// <param name="fileTime">Fixed FILETIME for the rewritten descriptor; <c>0</c> is deterministic.</param>
     /// <returns>A task that completes with the result code and output ISO path.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static async Task<(int Result, string? OutIsoPath)> DecodeXisoAsync(
         string xisoPath,
         string? outputPath,
@@ -2989,17 +3031,18 @@ public static class XisoReader
         IProgress<ProgressInfo>? progress,
         UnpackOptions? unpackOptions,
         bool preserveAttributes,
-        ulong fileTime) =>
+        ulong fileTime,
+        XisoLogOptions? log = null) =>
         await Task.Run(() =>
         {
             int result = DecodeXiso(xisoPath, outputPath, mode, out string? outPath, llCompat, cancellationToken,
-                outputName, skipSectors, prependSectors, progress, unpackOptions, preserveAttributes, fileTime);
+                outputName, skipSectors, prependSectors, progress, unpackOptions, preserveAttributes, fileTime, log);
             return (result, outPath);
         }, cancellationToken).ConfigureAwait(false);
 
     /// <summary>
     /// Stream-based <c>DecodeXisoAsync</c>: runs the stream
-    /// <see cref="DecodeXiso(Stream, string, string?, ExtractMode, out string?, bool, CancellationToken, string?, int?, int?, IProgress{ProgressInfo}?, UnpackOptions?)"/>
+    /// <see cref="DecodeXiso(Stream, string, string?, ExtractMode, out string?, bool, CancellationToken, string?, int?, int?, IProgress{ProgressInfo}?, UnpackOptions?, XisoLogOptions?)"/>
     /// overload on a thread-pool thread. The stream must be readable +
     /// seekable and is left open. Rewrite mode is refused.
     /// </summary>
@@ -3014,11 +3057,12 @@ public static class XisoReader
         int? skipSectors = null,
         int? prependSectors = null,
         IProgress<ProgressInfo>? progress = null,
-        UnpackOptions? unpackOptions = null) =>
+        UnpackOptions? unpackOptions = null,
+        XisoLogOptions? log = null) =>
         await Task.Run(() =>
         {
             int result = DecodeXiso(imageStream, imageName, outputPath, mode, out string? outPath, llCompat,
-                cancellationToken, outputName, skipSectors, prependSectors, progress, unpackOptions);
+                cancellationToken, outputName, skipSectors, prependSectors, progress, unpackOptions, log);
             return (result, outPath);
         }, cancellationToken).ConfigureAwait(false);
 
@@ -3528,6 +3572,7 @@ public static class XisoReader
     public static AuditResult AuditXiso(string isoPath, XisoAuditOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
         ValidateAuditOptions(options);
         options.CancellationToken.ThrowIfCancellationRequested();
         VolumeInfo volInfo = GetVolumeInfo(isoPath);
@@ -4760,17 +4805,18 @@ public static class XisoReader
     /// summary instead.
     /// </exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void CopyOut(string isoPath, string internalPath, string destPath,
         UnpackOptions? options = null, CancellationToken cancellationToken = default,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null, XisoLogOptions? log = null)
     {
         using Stream fs = OpenImageStream(isoPath);
-        CopyOut(fs, isoPath, internalPath, destPath, options, cancellationToken, progress);
+        CopyOut(fs, isoPath, internalPath, destPath, options, cancellationToken, progress, log);
     }
 
     /// <summary>
     /// Stream overload of
-    /// <see cref="CopyOut(string, string, string, UnpackOptions?, CancellationToken, IProgress{ProgressInfo}?)"/>
+    /// <see cref="CopyOut(string, string, string, UnpackOptions?, CancellationToken, IProgress{ProgressInfo}?, XisoLogOptions?)"/>
     /// over an already-open image (plain or CISO-backed). The stream must be
     /// readable + seekable and is left open.
     /// </summary>
@@ -4787,10 +4833,12 @@ public static class XisoReader
     /// destination or data failures.
     /// </exception>
     /// <exception cref="IOException">Thrown on read errors.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void CopyOut(Stream imageStream, string imageName, string internalPath, string destPath,
         UnpackOptions? options = null, CancellationToken cancellationToken = default,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log ?? options?.Log);
         cancellationToken.ThrowIfCancellationRequested();
         string isoPath = imageName;
         Stream fs = imageStream;
@@ -4846,9 +4894,13 @@ public static class XisoReader
     /// fit in free space.
     /// </exception>
     /// <exception cref="IOException">Thrown on read/write errors.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void CopyIn(string isoPath, string hostFile, string internalPath,
-        bool createBackup = true) =>
+        bool createBackup = true, XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         XisoPatcher.CopyIntoImage(isoPath, hostFile, internalPath, createBackup);
+    }
 
     /// <summary>
     /// Copies a host file or directory into an XISO image with explicit patch
@@ -4895,8 +4947,13 @@ public static class XisoReader
     /// The image is a CISO/CCI container or a split part; neither is patch-stable.
     /// </exception>
     /// <exception cref="IOException">Thrown on read/write errors.</exception>
-    public static RepairResult Repair(string isoPath, bool createBackup = true, bool dryRun = false) =>
-        XisoRepairer.RepairInPlace(isoPath, createBackup, dryRun);
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static RepairResult Repair(string isoPath, bool createBackup = true, bool dryRun = false,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return XisoRepairer.RepairInPlace(isoPath, createBackup, dryRun);
+    }
 
     /// <summary>
     /// Rebuilds a readable image from a corrupt one (TODO #26, Phase 2;
@@ -4918,13 +4975,18 @@ public static class XisoReader
     /// Not a valid XISO image, or the tree root itself is unreachable.
     /// </exception>
     /// <exception cref="IOException">Thrown on read/write errors.</exception>
-    public static SalvageResult Salvage(string sourcePath, string? outputPath = null) =>
-        XisoSalvager.Salvage(sourcePath, outputPath);
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static SalvageResult Salvage(string sourcePath, string? outputPath = null,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return XisoSalvager.Salvage(sourcePath, outputPath);
+    }
 
     /// <summary>
     /// Splits an XISO image into sector-aligned parts of at most
     /// <paramref name="partSizeBytes"/> bytes (TODO #17, xdvdfs #97; facade
-    /// over <see cref="XisoSplitter.Split(string,string,long,CancellationToken,IProgress{ProgressInfo}?)"/>).
+    /// over <see cref="XisoSplitter.Split(string,string,long,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>).
     /// </summary>
     /// <param name="isoPath">Path to the XISO image (plain <c>.iso</c>).</param>
     /// <param name="outputBase">Base path for the parts (<c>game</c> → <c>game.1.iso</c>, …).</param>
@@ -4932,35 +4994,41 @@ public static class XisoReader
     /// <param name="cancellationToken">Cancels the copy (partial parts removed).</param>
     /// <param name="progress">Optional <see cref="ProgressInfoType.FileProgress"/> reports.</param>
     /// <returns>Paths of the parts written, in join order.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static IReadOnlyList<string> SplitXiso(string isoPath, string outputBase, long partSizeBytes,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
-        XisoSplitter.Split(isoPath, outputBase, partSizeBytes, cancellationToken, progress);
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        XisoSplitter.Split(isoPath, outputBase, partSizeBytes, cancellationToken, progress, log);
 
     /// <summary>
     /// Splits an XISO image into two sector-aligned halves (TODO #17, xdvdfs
-    /// #97; facade over <see cref="XisoSplitter.SplitHalves(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>).
+    /// #97; facade over <see cref="XisoSplitter.SplitHalves(string,string,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>).
     /// </summary>
     /// <param name="isoPath">Path to the XISO image (plain <c>.iso</c>).</param>
     /// <param name="outputBase">Base path for the parts (<c>game</c> → <c>game.1.iso</c>, …).</param>
     /// <param name="cancellationToken">Cancels the copy (partial parts removed).</param>
     /// <param name="progress">Optional <see cref="ProgressInfoType.FileProgress"/> reports.</param>
     /// <returns>Paths of the parts written, in join order.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static IReadOnlyList<string> SplitXisoHalves(string isoPath, string outputBase,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
-        XisoSplitter.SplitHalves(isoPath, outputBase, cancellationToken, progress);
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        XisoSplitter.SplitHalves(isoPath, outputBase, cancellationToken, progress, log);
 
     /// <summary>
     /// Reassembles a split image into <paramref name="outputPath"/> (TODO #17,
-    /// xdvdfs #97; facade over <see cref="XisoSplitter.Join(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>).
+    /// xdvdfs #97; facade over <see cref="XisoSplitter.Join(string,string,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>).
     /// </summary>
     /// <param name="firstPartPath">Path of the first split part (<c>*.1.iso</c>).</param>
     /// <param name="outputPath">Destination for the reassembled image.</param>
     /// <param name="cancellationToken">Cancels the copy (partial output removed).</param>
     /// <param name="progress">Optional <see cref="ProgressInfoType.FileProgress"/> reports.</param>
     /// <returns><paramref name="outputPath"/>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static string JoinSplitXiso(string firstPartPath, string outputPath,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
-        XisoSplitter.Join(firstPartPath, outputPath, cancellationToken, progress);
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        XisoSplitter.Join(firstPartPath, outputPath, cancellationToken, progress, log);
 
     private static void CopyOutFile(Stream fs, EntryInfo entry, string internalPath, string destPath,
         VolumeInfo volInfo, UnpackOptions? options = null, CancellationToken cancellationToken = default,

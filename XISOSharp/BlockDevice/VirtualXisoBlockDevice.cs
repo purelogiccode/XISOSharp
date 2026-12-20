@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using XISOSharp.DataStructures;
 using XISOSharp.Interfaces;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp.BlockDevice;
@@ -77,6 +78,7 @@ public sealed class VirtualXisoBlockDevice : IBlockDevice
     /// the tree exceeds XDVDFS depth/size limits.
     /// </exception>
     /// <exception cref="XisoFileTooLargeException">A file exceeds the 32-bit size field.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static VirtualXisoBlockDevice Create(
         ISourceFilesystem source,
         string sourceRoot = "",
@@ -84,8 +86,10 @@ public sealed class VirtualXisoBlockDevice : IBlockDevice
         IReadOnlyList<string>? excludePatterns = null,
         bool removeSystemUpdate = false,
         ulong? fileTime = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -122,13 +126,15 @@ public sealed class VirtualXisoBlockDevice : IBlockDevice
     /// <returns>A read-only virtual sector image.</returns>
     /// <exception cref="ArgumentException"><paramref name="sourceDirectory"/> is empty.</exception>
     /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static VirtualXisoBlockDevice FromDirectory(
         string sourceDirectory,
         CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
         IReadOnlyList<string>? excludePatterns = null,
         bool removeSystemUpdate = false,
         ulong? fileTime = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        XisoLogOptions? log = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(sourceDirectory);
         string fullDirectory = Path.GetFullPath(sourceDirectory);
@@ -138,7 +144,7 @@ public sealed class VirtualXisoBlockDevice : IBlockDevice
         }
 
         return Create(new DirectorySourceFilesystem(fullDirectory), string.Empty, namePolicy, excludePatterns,
-            removeSystemUpdate, fileTime, cancellationToken);
+            removeSystemUpdate, fileTime, cancellationToken, log);
     }
 
     /// <summary>Length of the synthesized virtual XISO image in bytes.</summary>

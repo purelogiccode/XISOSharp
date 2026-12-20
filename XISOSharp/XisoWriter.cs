@@ -115,6 +115,7 @@ public static class XisoWriter
     /// per-operation progress counters are used and no process-wide lock is taken,
     /// so creating never reads or changes the process working directory.
     /// </remarks>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int CreateXiso(
         string rootDirectory,
         string? outputDirectory,
@@ -129,14 +130,18 @@ public static class XisoWriter
         IProgress<ProgressInfo>? progress = null,
         ulong? fileTime = null,
         long sourceDiscLseek = 0,
-        XisoLayoutSpec? layout = null) =>
-        CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
             out outIsoPath, inName, progressCallback, cancellationToken, prependSectors,
             excludePatterns, progress, fileTime, sourceDiscLseek, layout);
+    }
 
 #pragma warning disable CS1573 // Overload is documented by the main CreateXiso method.
     /// <summary>
-    /// <inheritdoc cref="CreateXiso(string,string?,AvlNode?,Stream?,out string?,string?,ProgressCallback?,CancellationToken,int?,IReadOnlyList{string}?,IProgress{ProgressInfo}?,ulong?,long,XisoLayoutSpec?)"/>
+    /// <inheritdoc cref="CreateXiso(string,string?,AvlNode?,Stream?,out string?,string?,ProgressCallback?,CancellationToken,int?,IReadOnlyList{string}?,IProgress{ProgressInfo}?,ulong?,long,XisoLayoutSpec?, XisoLogOptions?)"/>
     /// </summary>
     /// <param name="symlinkMode">
     /// How file and directory links are treated while building the source tree.
@@ -158,10 +163,14 @@ public static class XisoWriter
         ulong? fileTime,
         long sourceDiscLseek,
         XisoLayoutSpec? layout,
-        SymlinkMode symlinkMode) =>
-        CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
+        SymlinkMode symlinkMode,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
             out outIsoPath, inName, progressCallback, cancellationToken, prependSectors,
             excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode);
+    }
 #pragma warning restore CS1573
 
     /// <summary>
@@ -185,6 +194,7 @@ public static class XisoWriter
     /// <param name="layout">Optional explicit sector layout.</param>
     /// <param name="symlinkMode">How file and directory links are treated during source walks.</param>
     /// <returns>0 on success, 1 on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int CreateXiso(
         string rootDirectory,
         string? outputDirectory,
@@ -201,11 +211,15 @@ public static class XisoWriter
         ulong? fileTime = null,
         long sourceDiscLseek = 0,
         XisoLayoutSpec? layout = null,
-        SymlinkMode symlinkMode = SymlinkMode.Follow) =>
-        CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
             out outIsoPath, inName, progressCallback, cancellationToken, prependSectors,
             excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode,
             namePolicy: namePolicy);
+    }
 
     /// <summary>
     /// Creates an XISO image from a caller-supplied source filesystem with an
@@ -302,6 +316,7 @@ public static class XisoWriter
     /// <param name="symlinkMode">How file and directory links are treated.</param>
     /// <param name="namePolicy">How host component names are resolved.</param>
     /// <returns>0 on success, 1 on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int CreateXiso(
         string rootDirectory,
         Stream output,
@@ -314,10 +329,14 @@ public static class XisoWriter
         ulong? fileTime = null,
         XisoLayoutSpec? layout = null,
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn) =>
-        CreateXisoCore(rootDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(rootDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
             prependSectors, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
             namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
 
     /// <summary>
     /// Creates an XISO image from a host directory directly onto an
@@ -335,9 +354,11 @@ public static class XisoWriter
         ulong? fileTime = null,
         XisoLayoutSpec? layout = null,
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(outputDevice);
+        using IDisposable logScope = XisoLogScope.Begin(log);
         using WritableBlockDeviceStream output = new(outputDevice);
         return CreateXisoCore(rootDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
             prependSectors, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
@@ -365,10 +386,14 @@ public static class XisoWriter
         long sourceDiscLseek = 0,
         XisoLayoutSpec? layout = null,
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn) =>
-        CreateXisoCore(rootDirectory, null, inRoot, sourceStream, out _, null, progressCallback, cancellationToken,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(rootDirectory, null, inRoot, sourceStream, out _, null, progressCallback, cancellationToken,
             prependSectors, excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode,
             namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
 
     /// <summary>
     /// Creates or rewrites an XISO image directly onto an <see cref="IBlockDevice"/>.
@@ -388,9 +413,11 @@ public static class XisoWriter
         long sourceDiscLseek = 0,
         XisoLayoutSpec? layout = null,
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(outputDevice);
+        using IDisposable logScope = XisoLogScope.Begin(log);
         using WritableBlockDeviceStream output = new(outputDevice);
         return CreateXisoCore(rootDirectory, null, inRoot, sourceStream, out _, null, progressCallback, cancellationToken,
             prependSectors, excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode,
@@ -1699,6 +1726,7 @@ public static class XisoWriter
     /// <exception cref="ArgumentException">Thrown when <paramref name="outputIsoPath"/> is null or empty.</exception>
     /// <exception cref="DirectoryNotFoundException">Thrown when the source directory does not exist.</exception>
     /// <exception cref="XisoFileTooLargeException">Thrown when a source file exceeds ~4 GB.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int PackFromDirectory(
         string sourceDirectory,
         string outputIsoPath,
@@ -1707,7 +1735,8 @@ public static class XisoWriter
         CancellationToken cancellationToken = default,
         IProgress<ProgressInfo>? progress = null,
         ulong? fileTime = null,
-        XisoLayoutSpec? layout = null)
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
 
@@ -1722,12 +1751,12 @@ public static class XisoWriter
 
         return CreateXiso(sourceDirectory, outputDirectory, null, null, out _, inName,
             progressCallback, cancellationToken, excludePatterns: excludePatterns, progress: progress,
-            fileTime: fileTime, layout: layout);
+            fileTime: fileTime, layout: layout, log: log);
     }
 
 #pragma warning disable CS1573 // Overload is documented by the main PackFromDirectory method.
     /// <summary>
-    /// <inheritdoc cref="PackFromDirectory(string,string,IReadOnlyList{string}?,ProgressCallback?,CancellationToken,IProgress{ProgressInfo}?,ulong?,XisoLayoutSpec?)"/>
+    /// <inheritdoc cref="PackFromDirectory(string,string,IReadOnlyList{string}?,ProgressCallback?,CancellationToken,IProgress{ProgressInfo}?,ulong?,XisoLayoutSpec?, XisoLogOptions?)"/>
     /// </summary>
     /// <param name="symlinkMode">How file and directory links are treated.</param>
     public static int PackFromDirectory(
@@ -1739,7 +1768,8 @@ public static class XisoWriter
         IProgress<ProgressInfo>? progress,
         ulong? fileTime,
         XisoLayoutSpec? layout,
-        SymlinkMode symlinkMode)
+        SymlinkMode symlinkMode,
+        XisoLogOptions? log = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
 
@@ -1754,7 +1784,7 @@ public static class XisoWriter
 
         return CreateXiso(sourceDirectory, outputDirectory, null, null, out _, inName,
             progressCallback, cancellationToken, null, excludePatterns, progress, fileTime, 0, layout,
-            symlinkMode);
+            symlinkMode, log);
     }
 #pragma warning restore CS1573
 
@@ -1775,6 +1805,7 @@ public static class XisoWriter
     /// <param name="layout">Optional explicit sector layout.</param>
     /// <param name="symlinkMode">How file and directory links are treated.</param>
     /// <returns>0 on success, 1 on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int PackFromDirectory(
         string sourceDirectory,
         string outputIsoPath,
@@ -1785,7 +1816,8 @@ public static class XisoWriter
         IProgress<ProgressInfo>? progress = null,
         ulong? fileTime = null,
         XisoLayoutSpec? layout = null,
-        SymlinkMode symlinkMode = SymlinkMode.Follow)
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        XisoLogOptions? log = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
 
@@ -1799,7 +1831,7 @@ public static class XisoWriter
 
         return CreateXiso(sourceDirectory, outputDirectory, null, null, out _, inName,
             namePolicy, progressCallback, cancellationToken, excludePatterns: excludePatterns,
-            progress: progress, fileTime: fileTime, layout: layout, symlinkMode: symlinkMode);
+            progress: progress, fileTime: fileTime, layout: layout, symlinkMode: symlinkMode, log: log);
     }
 
     /// <summary>
@@ -1891,9 +1923,11 @@ public static class XisoWriter
         ulong? fileTime = null,
         XisoLayoutSpec? layout = null,
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(output);
+        using IDisposable logScope = XisoLogScope.Begin(log);
         return CreateXisoCore(sourceDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
             null, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
             namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
@@ -1914,9 +1948,11 @@ public static class XisoWriter
         ulong? fileTime = null,
         XisoLayoutSpec? layout = null,
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(outputDevice);
+        using IDisposable logScope = XisoLogScope.Begin(log);
         using WritableBlockDeviceStream output = new(outputDevice);
         return CreateXisoCore(sourceDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
             null, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
@@ -2021,6 +2057,7 @@ public static class XisoWriter
     /// <param name="fileTime">Optional fixed FILETIME for the volume descriptor (deterministic output).</param>
     /// <param name="layout">Optional explicit sector layout (PlanToEnhance Phase 8).</param>
     /// <returns>A task that completes with 0 on success, 1 on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static async Task<int> PackFromDirectoryAsync(
         string sourceDirectory,
         string outputIsoPath,
@@ -2029,10 +2066,11 @@ public static class XisoWriter
         CancellationToken cancellationToken = default,
         IProgress<ProgressInfo>? progress = null,
         ulong? fileTime = null,
-        XisoLayoutSpec? layout = null) =>
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null) =>
         await Task.Run(() => PackFromDirectory(
                 sourceDirectory, outputIsoPath, excludePatterns, progressCallback, cancellationToken, progress,
-                fileTime, layout),
+                fileTime, layout, log: log),
             cancellationToken).ConfigureAwait(false);
 
     /// <summary>
@@ -2647,6 +2685,7 @@ public static class XisoWriter
     /// </param>
     /// <param name="layout">Optional explicit sector layout (PlanToEnhance Phase 8).</param>
     /// <returns>A task that completes with 0 on success, 1 on error. The first tuple element is the result code; the second is the output ISO path.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static async Task<(int Result, string? OutIsoPath)> CreateXisoAsync(
         string rootDirectory,
         string? outputDirectory,
@@ -2659,12 +2698,13 @@ public static class XisoWriter
         IReadOnlyList<string>? excludePatterns = null,
         IProgress<ProgressInfo>? progress = null,
         ulong? fileTime = null,
-        XisoLayoutSpec? layout = null) =>
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null) =>
         await Task.Run(() =>
         {
             int result = CreateXiso(rootDirectory, outputDirectory, inRoot, sourceStream,
                 out string? outPath, inName, progressCallback, cancellationToken, prependSectors, excludePatterns,
-                progress, fileTime, layout: layout);
+                progress, fileTime, layout: layout, log: log);
             return (result, outPath);
         }, cancellationToken).ConfigureAwait(false);
 

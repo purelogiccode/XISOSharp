@@ -1,3 +1,5 @@
+using XISOSharp.Logging;
+
 namespace XISOSharp;
 
 /// <summary>
@@ -15,8 +17,11 @@ public static class SecuritySectors
     /// <param name="xgdType">0 = XGD1 (expects 16 ranges), else 1/2/3 expects 1 or 2 ranges.</param>
     /// <param name="quiet">Suppress info logging when false.</param>
     /// <returns>Array of start sectors, or <c>null</c> on error (already logged).</returns>
-    public static int[]? ParseFile(string path, long redumpLength, int xgdType, bool quiet = false)
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static int[]? ParseFile(string path, long redumpLength, int xgdType, bool quiet = false,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (!File.Exists(path))
         {
             Logger.LogErr(
@@ -76,8 +81,10 @@ public static class SecuritySectors
     /// <summary>
     /// Parses without requiring a physical file — useful for the <c>--security-sectors</c> CLI repeatability.
     /// </summary>
-    public static int[]? ParseLines(IEnumerable<string> lines, long redumpLength, int xgdType, bool quiet = false)
+    public static int[]? ParseLines(IEnumerable<string> lines, long redumpLength, int xgdType, bool quiet = false,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         List<int> securitySectors = new();
         long maxStart = (redumpLength / Constants.SectorSize) - 4096;
         int lineCount = 0;

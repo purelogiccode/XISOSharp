@@ -280,9 +280,25 @@ using (XisoLogScope.Begin(new XisoLogOptions { Sink = new MySink() }))
 
 Scopes use `AsyncLocal`, so two tasks can log to separate sinks. Static
 `Logger.Out`/`Error` writes are suppressed while a sink scope is active (set
-`SuppressStaticOutput = false` to keep both). `UnpackOptions.Log` applies a sink
-to extraction, and the new `ISourceFilesystem` writer overloads accept a
-`XisoLogOptions` argument.
+`SuppressStaticOutput = false` to keep both); a scoped sink also honors
+per-operation `Quiet`/`RealQuiet`. Pass `log: new XisoLogOptions { ... }` directly
+to the operation instead of using an ambient scope:
+
+```csharp
+XisoWriter.PackFromDirectory("src", "game.iso",
+    log: new XisoLogOptions { Sink = new MySink(), RemoveSystemUpdate = true });
+XisoReader.Rewrite("game.iso", "out", out _,
+    log: new XisoLogOptions { Sink = new MySink(), MediaEnable = false });
+XisoValidator.ValidateConversion("src.iso", "out.iso",
+    new XisoValidationOptions { VerifyChecksums = true, Log = new XisoLogOptions { MediaEnable = false } });
+```
+
+The explicit `log` parameter (or `Log` property on `UnpackOptions`,
+`XisoPatchOptions`, `XisoConversionOptions`, `XisoValidationOptions`,
+`XisoAuditOptions` and `XisoRebuildOptions`) is available across the writer,
+reader, validator, skeleton, Redump, ZAR, CISO/CCI, splitter, remap, patcher,
+operations, disc-info and security-sector APIs. Explicit `log` takes precedence
+over an options-object `Log` when both are supplied.
 
 ### Packing from a source filesystem (1.8)
 

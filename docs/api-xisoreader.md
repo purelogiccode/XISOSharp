@@ -88,29 +88,35 @@ Throws: `XisoFormatException` (invalid/corrupt), `IOException` (file too short),
 public static int Extract(
     string xisoPath, string? outputPath, bool llCompat,
     CancellationToken cancellationToken = default, int? skipSectors = null,
-    UnpackOptions? options = null, IProgress<ProgressInfo>? progress = null)
+    UnpackOptions? options = null, IProgress<ProgressInfo>? progress = null,
+    XisoLogOptions? log = null)
 
 public static int UnpackImage(
     string isoPath, string? outputPath = null,
     CancellationToken cancellationToken = default, int? skipSectors = null,
-    UnpackOptions? options = null, IProgress<ProgressInfo>? progress = null)
+    UnpackOptions? options = null, IProgress<ProgressInfo>? progress = null,
+    XisoLogOptions? log = null)
 
 public static int List(
     string xisoPath, bool llCompat,
-    CancellationToken cancellationToken = default, int? skipSectors = null)
+    CancellationToken cancellationToken = default, int? skipSectors = null,
+    XisoLogOptions? log = null)
 
 public static int Tree(
     string xisoPath, bool llCompat,
-    CancellationToken cancellationToken = default, int? skipSectors = null)
+    CancellationToken cancellationToken = default, int? skipSectors = null,
+    XisoLogOptions? log = null)
 
 public static int Rewrite(
     string xisoPath, string? outputPath, out string? outIsoPath,
     CancellationToken cancellationToken = default,
     string? outputName = null, int? skipSectors = null, int? prependSectors = null,
-    IProgress<ProgressInfo>? progress = null, bool preserveAttributes = false)
+    IProgress<ProgressInfo>? progress = null, bool preserveAttributes = false,
+    XisoLogOptions? log = null)
 
 // Deterministic rewrite overload (additive):
-public static int Rewrite(..., bool preserveAttributes, ulong fileTime)
+public static int Rewrite(..., bool preserveAttributes, ulong fileTime,
+    XisoLogOptions? log = null)
 ```
 
 | Parameter | Meaning |
@@ -124,7 +130,8 @@ public static int Rewrite(..., bool preserveAttributes, ulong fileTime)
 | `preserveAttributes` | Rewrite only: re-encode the source dirent attribute bits (RO/HID/SYS/NOR). Default `false` — extract-xiso byte parity (entries re-encoded with DIR/ARC defaults, `dir=0x10`/`file=0x20`) |
 | `fileTime` | Rewrite overload only: fixed FILETIME for the output descriptor; omit it to preserve the source timestamp, pass `0` for deterministic output (`--deterministic -r`) |
 | `progress` | Rewrite: structured progress channel (`IProgress<ProgressInfo>`) — see [XisoWriter API](api-xisowriter.md#structured-progress-iprogresprogressinfo). Extract: a `FileAdded` event per file actually written (skipped/excluded files are silent), plus a per-chunk `FileProgress` event (`Size` = bytes copied so far, `Count` = total file bytes) while each file copies |
-| `options` | Extract/unpack only: resume and parallelism options — see [Resume interrupted unpacks](#resume-interrupted-unpacks) |
+| `options` | Extract/unpack only: resume and parallelism options - see [Resume interrupted unpacks](#resume-interrupted-unpacks); `UnpackOptions.Log` accepts per-operation log options |
+| `log` | Optional per-operation `XisoLogOptions` (sink plus scoped `MediaEnable`/`RemoveSystemUpdate`/`Quiet`/`RealQuiet`/etc.); takes precedence over `options.Log` and leaves process-wide `Logger` state untouched |
 
 `UnpackImage` is the convenience form of `Extract`: it probes the optimized-tag marker
 to pick `llCompat` automatically and defaults the output directory to the ISO name

@@ -24,7 +24,8 @@ public static int PackFromDirectory(
     CancellationToken cancellationToken = default,
     IProgress<ProgressInfo>? progress = null,
     ulong? fileTime = null,
-    XisoLayoutSpec? layout = null)
+    XisoLayoutSpec? layout = null,
+    XisoLogOptions? log = null)
 
 public static async Task<int> PackFromDirectoryAsync(
     string sourceDirectory,
@@ -34,7 +35,8 @@ public static async Task<int> PackFromDirectoryAsync(
     CancellationToken cancellationToken = default,
     IProgress<ProgressInfo>? progress = null,
     ulong? fileTime = null,
-    XisoLayoutSpec? layout = null)
+    XisoLayoutSpec? layout = null,
+    XisoLogOptions? log = null)
 ```
 
 `PackFromDirectory` is the convenience form of `CreateXiso` for packing a directory
@@ -76,7 +78,11 @@ public static int CreateXiso(
 with `EnumerateEntries` and read with `OpenRead`, so no host source path is
 required. `MemoryFilesystem` implements `ISourceFilesystem` directly. Async
 variants (`PackFromDirectoryAsync`) accept the same arguments. Outputs are
-byte-identical to packing an equivalent host directory.
+byte-identical to packing an equivalent host directory. Every local, stream,
+device and source-filesystem overload accepts an optional `XisoLogOptions? log`
+for per-operation sinks and scoped policy overrides (`MediaEnable`,
+`RemoveSystemUpdate`, `Quiet`, `RealQuiet`, `Warned`, `XboxDiscLseek`, writers
+and forwarding hooks) without touching process-wide `Logger` state.
 
 ```csharp
 public static int CreateXiso(

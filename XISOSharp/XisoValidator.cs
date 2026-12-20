@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using XISOSharp.BlockDevice;
 using XISOSharp.Interfaces;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -28,11 +29,14 @@ public static class XisoValidator
     /// When <see cref="Logger.MediaEnable"/> is <c>true</c>, an output <c>.xbe</c> whose only
     /// difference from the source is the library's deterministic media-enable patch is accepted.
     /// </remarks>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static ValidationResult ValidateConversion(
         string sourcePath,
         string outputPath,
-        bool verifyChecksums = false) =>
-        ValidateConversion(sourcePath, outputPath, new XisoValidationOptions { VerifyChecksums = verifyChecksums });
+        bool verifyChecksums = false,
+        XisoLogOptions? log = null) =>
+        ValidateConversion(sourcePath, outputPath,
+            new XisoValidationOptions { VerifyChecksums = verifyChecksums, Log = log });
 
     /// <summary>
     /// Validates a conversion with explicit source-walking options.
@@ -49,6 +53,7 @@ public static class XisoValidator
         ArgumentException.ThrowIfNullOrEmpty(sourcePath);
         ArgumentException.ThrowIfNullOrEmpty(outputPath);
         ArgumentNullException.ThrowIfNull(options);
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
 
         ValidationSide sourceSide = ValidationSide.Open(sourcePath, options, isSource: true);
         ValidationSide outputSide = ValidationSide.Open(outputPath, options, isSource: false);
@@ -78,6 +83,7 @@ public static class XisoValidator
             throw new ArgumentException("Source and output streams must be different.", nameof(outputStream));
 
         options ??= new XisoValidationOptions();
+        using IDisposable logScope = XisoLogScope.Begin(options.Log);
         ValidationSide sourceSide = ValidationSide.OpenStream(sourceStream, sourceName, options, options.SkipSectors);
         ValidationSide outputSide = ValidationSide.OpenStream(outputStream, outputName, options,
             options.OutputSkipSectors);
@@ -374,12 +380,15 @@ public static class XisoValidator
     /// <param name="outputPath">Path to the output (for display).</param>
     /// <param name="checksumsVerified">
     /// Whether SHA-256 checksums were compared (the <c>verifyChecksums</c> argument
-    /// of <see cref="ValidateConversion(string,string,bool)"/>). Without it a clean result reports
+    /// of <see cref="ValidateConversion(string,string,bool,XisoLogOptions?)"/>). Without it a clean result reports
     /// <c>SKIPPED</c>, not <c>MATCH</c>.
     /// </param>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void LogResult(
-        ValidationResult result, string sourcePath, string outputPath, bool checksumsVerified = false)
+        ValidationResult result, string sourcePath, string outputPath, bool checksumsVerified = false,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         string sourceName = Path.GetFileName(sourcePath);
         string outputName = Path.GetFileName(outputPath);
 

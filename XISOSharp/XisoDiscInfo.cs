@@ -3,6 +3,8 @@ using XISOSharp.BlockDevice;
 using XISOSharp.Interfaces;
 using XISOSharp.Models;
 
+using XISOSharp.Logging;
+
 namespace XISOSharp;
 
 /// <summary>
@@ -63,9 +65,10 @@ public static class XisoDiscInfo
     /// <exception cref="FileNotFoundException">The image does not exist.</exception>
     /// <exception cref="InvalidDataException">The path is not a supported Xbox image.</exception>
     /// <exception cref="NotSupportedException">The path is a ZArchive or an STFS package (not a sector image).</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static XisoDiscLayout Read(string path, string? securitySectorsPath = null, int? skipSectors = null,
-        bool quiet = false) =>
-        ReadCore(path, securitySectorsPath, skipSectors, quiet, dmiPath: null, ssPath: null);
+        bool quiet = false, XisoLogOptions? log = null) =>
+        ReadCore(path, securitySectorsPath, skipSectors, quiet, dmiPath: null, ssPath: null, log);
 
     /// <summary>
     /// Reads the disc layout with explicit DMI and security-sector sidecar paths.
@@ -73,8 +76,8 @@ public static class XisoDiscInfo
     /// (or <c>SS_*.bin</c>) is discovered when present.
     /// </summary>
     public static XisoDiscLayout Read(string path, string? securitySectorsPath, int? skipSectors, bool quiet,
-        string? dmiPath, string? ssPath) =>
-        ReadCore(path, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath);
+        string? dmiPath, string? ssPath, XisoLogOptions? log = null) =>
+        ReadCore(path, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath, log);
 
     /// <summary>
     /// Reads disc layout information from an already-open logical image stream.
@@ -87,15 +90,17 @@ public static class XisoDiscInfo
     /// <param name="quiet">Suppress informational logging.</param>
     /// <param name="dmiPath">Optional explicit DMI sidecar path.</param>
     /// <param name="ssPath">Optional explicit SS sidecar path.</param>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static XisoDiscLayout Read(Stream imageStream, string imageName, string? securitySectorsPath = null,
-        int? skipSectors = null, bool quiet = false, string? dmiPath = null, string? ssPath = null)
+        int? skipSectors = null, bool quiet = false, string? dmiPath = null, string? ssPath = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(imageStream);
         ArgumentException.ThrowIfNullOrEmpty(imageName);
         if (!imageStream.CanRead || !imageStream.CanSeek)
             throw new ArgumentException("Image stream must be readable and seekable.", nameof(imageStream));
         return ReadFromStream(imageStream, imageName, XisoImageFormat.Iso, isContainer: false,
-            imageStream.Length, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath);
+            imageStream.Length, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath, log);
     }
 
     /// <summary>
@@ -104,17 +109,17 @@ public static class XisoDiscInfo
     /// </summary>
     public static XisoDiscLayout Read(IBlockDevice imageDevice, string imageName,
         string? securitySectorsPath = null, int? skipSectors = null, bool quiet = false,
-        string? dmiPath = null, string? ssPath = null)
+        string? dmiPath = null, string? ssPath = null, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(imageDevice);
         ArgumentException.ThrowIfNullOrEmpty(imageName);
         using BlockDeviceStream stream = new(imageDevice, leaveOpen: true);
         return ReadFromStream(stream, imageName, XisoImageFormat.Iso, isContainer: false,
-            stream.Length, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath);
+            stream.Length, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath, log);
     }
 
     private static XisoDiscLayout ReadCore(string path, string? securitySectorsPath, int? skipSectors,
-        bool quiet, string? dmiPath, string? ssPath)
+        bool quiet, string? dmiPath, string? ssPath, XisoLogOptions? log = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         if (!File.Exists(path) && !Directory.Exists(path))
@@ -136,13 +141,14 @@ public static class XisoDiscInfo
         bool isContainer = source.Format is not (XisoImageFormat.Iso or XisoImageFormat.SplitIso);
         using Stream stream = XisoImageSource.OpenRead(path);
         return ReadFromStream(stream, path, source.Format, isContainer, source.Length, securitySectorsPath,
-            skipSectors, quiet, dmiPath, ssPath);
+            skipSectors, quiet, dmiPath, ssPath, log);
     }
 
     private static XisoDiscLayout ReadFromStream(Stream stream, string path, XisoImageFormat format,
         bool isContainer, long fileLength, string? securitySectorsPath, int? skipSectors,
-        bool quiet, string? dmiPath, string? ssPath)
+        bool quiet, string? dmiPath, string? ssPath, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(path);
         List<string> warnings = [];
         long totalSectors = fileLength / SectorSize;

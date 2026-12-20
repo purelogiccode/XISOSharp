@@ -1,6 +1,7 @@
 using System.Text;
 using XISOSharp.BlockDevice;
 using XISOSharp.Interfaces;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 using ZArchiveSharp;
 
@@ -82,8 +83,9 @@ public static class XisoRedump
     /// does not exist, is not a known Redump size, or its wave cannot be determined.
     /// </summary>
     public static bool TryExtractVideo(string redumpPath, string? outputVideoPath, out string? outPath,
-        bool quiet = false, CancellationToken cancellationToken = default)
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         outPath = null;
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -120,13 +122,14 @@ public static class XisoRedump
     }
 
     /// <summary>
-    /// Stream variant of <see cref="TryExtractVideo(string,string?,out string?,bool,CancellationToken)"/>:
+    /// Stream variant of <see cref="TryExtractVideo(string,string?,out string?,bool,CancellationToken, XisoLogOptions?)"/>:
     /// reads a Redump image from <paramref name="redumpStream"/> and writes the
     /// video partition to <paramref name="videoOutput"/>. Both streams remain open.
     /// </summary>
     public static bool TryExtractVideo(Stream redumpStream, Stream videoOutput,
-        bool quiet = false, CancellationToken cancellationToken = default)
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(redumpStream);
         ArgumentNullException.ThrowIfNull(videoOutput);
         if (!redumpStream.CanRead || !redumpStream.CanSeek)
@@ -169,28 +172,28 @@ public static class XisoRedump
 
     /// <summary>
     /// Device variant of
-    /// <see cref="TryExtractVideo(Stream,Stream,bool,CancellationToken)"/>: reads
+    /// <see cref="TryExtractVideo(Stream,Stream,bool,CancellationToken, XisoLogOptions?)"/>: reads
     /// a Redump image from an <see cref="IBlockDevice"/>. The device remains open.
     /// </summary>
     public static bool TryExtractVideo(IBlockDevice redumpDevice, Stream videoOutput,
-        bool quiet = false, CancellationToken cancellationToken = default)
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(redumpDevice);
         using BlockDeviceStream input = new(redumpDevice, leaveOpen: true);
-        return TryExtractVideo(input, videoOutput, quiet, cancellationToken);
+        return TryExtractVideo(input, videoOutput, quiet, cancellationToken, log);
     }
 
     /// <summary>
     /// Device-output variant of
-    /// <see cref="TryExtractVideo(Stream,Stream,bool,CancellationToken)"/>: writes
+    /// <see cref="TryExtractVideo(Stream,Stream,bool,CancellationToken, XisoLogOptions?)"/>: writes
     /// the video partition to an <see cref="IBlockDevice"/>. The device remains open.
     /// </summary>
     public static bool TryExtractVideo(Stream redumpStream, IBlockDevice videoOutputDevice,
-        bool quiet = false, CancellationToken cancellationToken = default)
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(videoOutputDevice);
         using WritableBlockDeviceStream output = new(videoOutputDevice);
-        return TryExtractVideo(redumpStream, output, quiet, cancellationToken);
+        return TryExtractVideo(redumpStream, output, quiet, cancellationToken, log);
     }
 
     private static string DeriveVideoPath(string redumpPath)
@@ -248,8 +251,9 @@ public static class XisoRedump
     /// exist or its size is not XGD3.
     /// </summary>
     public static bool TryExtractUpdate(string videoPath, string? outputUpdatePath, bool wipe = true,
-        bool quiet = false)
+        bool quiet = false, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         if (!File.Exists(videoPath)) return false;
         long videoLen = new FileInfo(videoPath).Length;
         int videoType = XgdTables.GetVideoTypeBySize(videoLen);
@@ -268,12 +272,13 @@ public static class XisoRedump
     }
 
     /// <summary>
-    /// <see cref="TryExtractUpdate(string,string?,bool,bool)"/> with cancellation
+    /// <see cref="TryExtractUpdate(string,string?,bool,bool, XisoLogOptions?)"/> with cancellation
     /// support on the path overload.
     /// </summary>
     public static bool TryExtractUpdate(string videoPath, string? outputUpdatePath, bool wipe,
-        bool quiet, CancellationToken cancellationToken)
+        bool quiet, CancellationToken cancellationToken, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         cancellationToken.ThrowIfCancellationRequested();
         if (!File.Exists(videoPath)) return false;
         long videoLen = new FileInfo(videoPath).Length;
@@ -292,14 +297,15 @@ public static class XisoRedump
     }
 
     /// <summary>
-    /// Stream variant of <see cref="TryExtractUpdate(string,string?,bool,bool)"/>:
+    /// Stream variant of <see cref="TryExtractUpdate(string,string?,bool,bool, XisoLogOptions?)"/>:
     /// reads from a writable, seekable XGD3 video stream, writes the update file
     /// to <paramref name="updateOutput"/> and optionally zeroes it in place.
     /// Both streams remain open.
     /// </summary>
     public static bool TryExtractUpdate(Stream videoStream, Stream updateOutput, bool wipe = true,
-        bool quiet = false, CancellationToken cancellationToken = default)
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(videoStream);
         ArgumentNullException.ThrowIfNull(updateOutput);
         if (!videoStream.CanRead || !videoStream.CanSeek)
@@ -314,16 +320,16 @@ public static class XisoRedump
 
     /// <summary>
     /// Device variant of
-    /// <see cref="TryExtractUpdate(Stream,Stream,bool,bool,CancellationToken)"/>.
+    /// <see cref="TryExtractUpdate(Stream,Stream,bool,bool,CancellationToken, XisoLogOptions?)"/>.
     /// The video device remains open; when <paramref name="wipe"/> is true it
     /// must be writable.
     /// </summary>
     public static bool TryExtractUpdate(IBlockDevice videoDevice, Stream updateOutput, bool wipe = true,
-        bool quiet = false, CancellationToken cancellationToken = default)
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(videoDevice);
         using WritableBlockDeviceStream input = new(videoDevice);
-        return TryExtractUpdate(input, updateOutput, wipe, quiet, cancellationToken);
+        return TryExtractUpdate(input, updateOutput, wipe, quiet, cancellationToken, log);
     }
 
     private static bool TryExtractUpdateCore(Stream videoFs, string videoLabel, Stream updateFs,
@@ -401,13 +407,14 @@ public static class XisoRedump
     /// <param name="xisoPath">Game partition XISO, or a <c>.zar</c> sidecar standing in for it
     /// (a single embedded XISO image is used verbatim; otherwise the archived file tree is
     /// repacked into a temporary XISO — file data is exact, directory layout is regenerated).</param>
-    /// <param name="videoPath">Video partition (from <see cref="TryExtractVideo(string,string?,out string?,bool,CancellationToken)"/>).</param>
+    /// <param name="videoPath">Video partition (from <see cref="TryExtractVideo(string,string?,out string?,bool,CancellationToken, XisoLogOptions?)"/>).</param>
     /// <param name="fillerOrSeedPath">Optional filler file or 4-byte seed file (XGD1 PRNG). Pass null if unavailable.</param>
     /// <param name="updatePath">Optional XGD3 system-update file (<c>su20076000_00000000</c>).</param>
     /// <param name="outputRedumpPath">Destination Redump ISO.</param>
     /// <param name="securitySectorsPath">Optional path to <c>sectors.txt</c>; required when rebuilding from seed.</param>
     /// <param name="quiet">Suppress info output.</param>
     /// <param name="cancellationToken">Cancellation.</param>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool RebuildRedump(
         string xisoPath,
         string videoPath,
@@ -416,12 +423,13 @@ public static class XisoRedump
         string outputRedumpPath,
         string? securitySectorsPath = null,
         bool quiet = false,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        XisoLogOptions? log = null) =>
         RebuildRedump(xisoPath, videoPath, fillerOrSeedPath, updatePath, outputRedumpPath,
-            securitySectorsPath, quiet, cancellationToken, options: null);
+            securitySectorsPath, quiet, cancellationToken, options: null, log: log);
 
     /// <summary>
-    /// <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken)"/>
+    /// <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken, XisoLogOptions?)"/>
     /// with explicit options. Set <see cref="XisoRebuildOptions.AllowMissingFiller"/>
     /// (or use <c>RebuildPlayable</c>) for an explicitly lossy, playable
     /// rebuild that zero-fills missing filler/security-sector gaps and warns that
@@ -436,9 +444,11 @@ public static class XisoRedump
         string? securitySectorsPath,
         bool quiet,
         CancellationToken cancellationToken,
-        XisoRebuildOptions? options)
+        XisoRebuildOptions? options,
+        XisoLogOptions? log = null)
     {
         options ??= new XisoRebuildOptions();
+        using IDisposable logScope = XisoLogScope.Begin(log ?? options.Log);
         // The output is written while the inputs are still being read: refuse
         // to clobber any of them (xdvdfs #36).
         foreach (string? input in new[] { xisoPath, videoPath, fillerOrSeedPath, updatePath, securitySectorsPath })
@@ -481,42 +491,45 @@ public static class XisoRedump
         string outputRedumpPath,
         string? securitySectorsPath = null,
         bool quiet = false,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        XisoLogOptions? log = null) =>
         RebuildRedump(xisoPath, videoPath ?? string.Empty, fillerOrSeedPath, updatePath,
-            outputRedumpPath, securitySectorsPath, quiet, cancellationToken, XisoRebuildOptions.Playable);
+            outputRedumpPath, securitySectorsPath, quiet, cancellationToken, XisoRebuildOptions.Playable, log);
 
     /// <summary>Asynchronous wrapper over path TryExtractVideo.</summary>
     public static Task<(bool Success, string? OutPath)> TryExtractVideoAsync(string redumpPath,
-        string? outputVideoPath, bool quiet = false, CancellationToken cancellationToken = default) =>
+        string? outputVideoPath, bool quiet = false, CancellationToken cancellationToken = default,
+        XisoLogOptions? log = null) =>
         Task.Run(() =>
         {
-            bool ok = TryExtractVideo(redumpPath, outputVideoPath, out string? outPath, quiet, cancellationToken);
+            bool ok = TryExtractVideo(redumpPath, outputVideoPath, out string? outPath, quiet, cancellationToken,
+                log);
             return (ok, outPath);
         }, cancellationToken);
 
     /// <summary>Asynchronous wrapper over path TryExtractUpdate.</summary>
     public static Task<bool> TryExtractUpdateAsync(string videoPath, string? outputUpdatePath, bool wipe = true,
-        bool quiet = false, CancellationToken cancellationToken = default) =>
-        Task.Run(() => TryExtractUpdate(videoPath, outputUpdatePath, wipe, quiet, cancellationToken),
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null) =>
+        Task.Run(() => TryExtractUpdate(videoPath, outputUpdatePath, wipe, quiet, cancellationToken, log),
             cancellationToken);
 
     /// <summary>Asynchronous wrapper over path RebuildRedump.</summary>
     public static Task<bool> RebuildRedumpAsync(string xisoPath, string videoPath, string? fillerOrSeedPath,
         string? updatePath, string outputRedumpPath, string? securitySectorsPath = null, bool quiet = false,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default, XisoLogOptions? log = null) =>
         Task.Run(() => RebuildRedump(xisoPath, videoPath, fillerOrSeedPath, updatePath, outputRedumpPath,
-            securitySectorsPath, quiet, cancellationToken), cancellationToken);
+            securitySectorsPath, quiet, cancellationToken, log: log), cancellationToken);
 
     /// <summary>Asynchronous wrapper over path RebuildPlayable.</summary>
     public static Task<bool> RebuildPlayableAsync(string xisoPath, string? videoPath, string? fillerOrSeedPath,
         string? updatePath, string outputRedumpPath, string? securitySectorsPath = null, bool quiet = false,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default, XisoLogOptions? log = null) =>
         Task.Run(() => RebuildPlayable(xisoPath, videoPath, fillerOrSeedPath, updatePath, outputRedumpPath,
-            securitySectorsPath, quiet, cancellationToken), cancellationToken);
+            securitySectorsPath, quiet, cancellationToken, log), cancellationToken);
 
     /// <summary>
     /// Stream variant of
-    /// <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken,XisoRebuildOptions?)"/>:
+    /// <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken,XisoRebuildOptions?, XisoLogOptions?)"/>:
     /// rebuilds a Redump image from open streams without temporary component
     /// files. All streams remain open.
     /// </summary>
@@ -530,6 +543,7 @@ public static class XisoRedump
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="options">Optional rebuild policy options.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool RebuildRedump(
         Stream xisoStream,
         Stream? videoStream,
@@ -539,8 +553,11 @@ public static class XisoRedump
         string? securitySectorsPath = null,
         bool quiet = false,
         CancellationToken cancellationToken = default,
-        XisoRebuildOptions? options = null)
+        XisoRebuildOptions? options = null,
+        XisoLogOptions? log = null)
     {
+        options ??= new XisoRebuildOptions();
+        using IDisposable logScope = XisoLogScope.Begin(log ?? options.Log);
         ArgumentNullException.ThrowIfNull(xisoStream);
         ArgumentNullException.ThrowIfNull(outputRedumpStream);
         if (!xisoStream.CanRead || !xisoStream.CanSeek)
@@ -550,7 +567,6 @@ public static class XisoRedump
         if (ReferenceEquals(xisoStream, outputRedumpStream))
             throw new ArgumentException("XISO and output streams must be different.", nameof(outputRedumpStream));
 
-        options ??= new XisoRebuildOptions();
         cancellationToken.ThrowIfCancellationRequested();
         bool playable = options.AllowMissingFiller;
 
@@ -723,13 +739,14 @@ public static class XisoRedump
         Stream outputRedumpStream,
         string? securitySectorsPath = null,
         bool quiet = false,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        XisoLogOptions? log = null) =>
         RebuildRedump(xisoStream, videoStream, fillerOrSeedStream, updateStream, outputRedumpStream,
-            securitySectorsPath, quiet, cancellationToken, XisoRebuildOptions.Playable);
+            securitySectorsPath, quiet, cancellationToken, XisoRebuildOptions.Playable, log);
 
     /// <summary>
     /// Device variant of
-    /// <see cref="RebuildRedump(Stream,Stream?,Stream?,Stream?,Stream,string?,bool,CancellationToken,XisoRebuildOptions?)"/>.
+    /// <see cref="RebuildRedump(Stream,Stream?,Stream?,Stream?,Stream,string?,bool,CancellationToken,XisoRebuildOptions?, XisoLogOptions?)"/>.
     /// Devices remain open.
     /// </summary>
     public static bool RebuildRedump(
@@ -741,7 +758,8 @@ public static class XisoRedump
         string? securitySectorsPath = null,
         bool quiet = false,
         CancellationToken cancellationToken = default,
-        XisoRebuildOptions? options = null)
+        XisoRebuildOptions? options = null,
+        XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(xisoDevice);
         ArgumentNullException.ThrowIfNull(outputDevice);
@@ -753,7 +771,7 @@ public static class XisoRedump
         using BlockDeviceStream? updateStream = updateDevice is null ? null : new BlockDeviceStream(updateDevice, leaveOpen: true);
         using WritableBlockDeviceStream outputStream = new(outputDevice);
         return RebuildRedump(xisoStream, videoStream, fillerStream, updateStream, outputStream,
-            securitySectorsPath, quiet, cancellationToken, options);
+            securitySectorsPath, quiet, cancellationToken, options, log);
     }
 
     private static void ReadExactly(Stream stream, Span<byte> buffer)
@@ -1399,13 +1417,15 @@ public static class XisoRedump
     /// Tries to rebuild a Redump ISO by inferring video, filler, and update paths from additional files.
     /// </summary>
     /// <param name="additionalFiles">Candidate component files (video, filler, update).</param>
-    /// <param name="xisoPath">Game partition XISO path, or a <c>.zar</c> sidecar (see <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken)"/>).</param>
+    /// <param name="xisoPath">Game partition XISO path, or a <c>.zar</c> sidecar (see <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken, XisoLogOptions?)"/>).</param>
     /// <param name="outputRedumpPath">Destination Redump ISO path.</param>
     /// <param name="quiet">When <c>true</c>, suppresses logging.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool TryRebuildFromArgs(string[] additionalFiles, string xisoPath, string outputRedumpPath,
-        bool quiet = false)
+        bool quiet = false, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         // Attempt to infer video/filler/seed/update among additionalFiles by size/extension
         string? video = null, filler = null, update = null;
         foreach (string f in additionalFiles)
@@ -1436,6 +1456,6 @@ public static class XisoRedump
             return false;
         }
 
-        return RebuildRedump(xisoPath, video, filler, update, outputRedumpPath, null, quiet);
+        return RebuildRedump(xisoPath, video, filler, update, outputRedumpPath, null, quiet, log: log);
     }
 }

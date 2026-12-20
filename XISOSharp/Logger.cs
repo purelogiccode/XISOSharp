@@ -390,10 +390,12 @@ public static class Logger
     /// <param name="args">Format arguments.</param>
     public static void Log(string message, params object?[] args)
     {
+        bool quiet = Quiet;
+        bool realQuiet = RealQuiet;
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            if (scope.Sink is { } sink)
+            if (scope.Sink is { } sink && !quiet && !realQuiet)
             {
                 WriteScoped(sink.Log, message, args);
             }
@@ -404,7 +406,7 @@ public static class Logger
             }
         }
 
-        if (!Quiet && !RealQuiet)
+        if (!quiet && !realQuiet)
         {
             // Call sites pass pre-interpolated text (file names, tool output) that may
             // itself contain braces; only run composite formatting when args exist.
@@ -425,10 +427,12 @@ public static class Logger
     /// <param name="message">The line of text to write (no format arguments).</param>
     public static void LogLine(string message)
     {
+        bool quiet = Quiet;
+        bool realQuiet = RealQuiet;
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            if (scope.Sink is { } sink)
+            if (scope.Sink is { } sink && !quiet && !realQuiet)
             {
                 WriteScoped(sink.Log, message, Array.Empty<object?>());
             }
@@ -439,7 +443,7 @@ public static class Logger
             }
         }
 
-        if (!Quiet && !RealQuiet) InfoWriter.WriteLine(message);
+        if (!quiet && !realQuiet) InfoWriter.WriteLine(message);
         Forward(ForwardInfo, message, Array.Empty<object?>());
     }
 
@@ -521,10 +525,11 @@ public static class Logger
     /// <param name="args">Format arguments.</param>
     public static void LogErr(string message, params object?[] args)
     {
+        bool realQuiet = RealQuiet;
         XisoLogScope.ScopeState? scope = XisoLogScope.Current;
         if (scope is not null)
         {
-            if (scope.Sink is { } sink)
+            if (scope.Sink is { } sink && !realQuiet)
             {
                 WriteScoped(sink.LogError, message, args);
             }
@@ -532,7 +537,7 @@ public static class Logger
             if (scope.SuppressStaticOutput) return;
         }
 
-        if (!RealQuiet)
+        if (!realQuiet)
         {
             // See Log: never composite-format caller-interpolated text without args.
             if (args.Length == 0)

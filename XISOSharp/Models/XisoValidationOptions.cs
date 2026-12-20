@@ -1,3 +1,5 @@
+using XISOSharp.Logging;
+
 namespace XISOSharp.Models;
 
 /// <summary>
@@ -5,6 +7,12 @@ namespace XISOSharp.Models;
 /// </summary>
 public sealed record XisoValidationOptions
 {
+    /// <summary>
+    /// Optional per-operation log sink and policy overrides (including
+    /// <see cref="XisoLogOptions.MediaEnable"/>) for the validation pass.
+    /// </summary>
+    public XisoLogOptions? Log { get; init; }
+
     /// <summary>
     /// When <c>true</c>, also compare per-file SHA-256 checksums. Without it only
     /// file counts, paths and sizes are compared.

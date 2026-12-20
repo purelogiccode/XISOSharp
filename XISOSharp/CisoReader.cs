@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -29,8 +30,9 @@ public static class CisoReader
     /// ISO path, whose open then raises the accurate error. Only unexpected
     /// (non-I/O) failures propagate.
     /// </summary>
-    public static bool IsCso(string path)
+    public static bool IsCso(string path, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         try
         {
             using FileStream fs = new(path, FileMode.Open, FileAccess.Read, FileShare.Read, 256);
@@ -56,8 +58,10 @@ public static class CisoReader
     /// (<c>image.1.cso</c>, with <c>image.2.cso</c>, … resolved alongside). Returns 0 on success, 1 on error.
     /// </summary>
     public static int DecompressToIso(string csoPath, string? outputIsoPath = null,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ct.ThrowIfCancellationRequested();
         if (!File.Exists(csoPath)) throw new FileNotFoundException($"CSO not found: {csoPath}");
 
@@ -112,9 +116,11 @@ public static class CisoReader
     /// <param name="progress">Optional progress channel.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>0 on success, 1 on error; throws on invalid arguments.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static async Task<int> DecompressToIsoAsync(string csoPath, string? outputIsoPath = null,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        await Task.Run(() => DecompressToIso(csoPath, outputIsoPath, progress, ct), ct).ConfigureAwait(false);
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
+        await Task.Run(() => DecompressToIso(csoPath, outputIsoPath, progress, ct, log), ct).ConfigureAwait(false);
 
     /// <summary>
     /// Decompresses a CISO stream to an output stream. Both must be seekable.
@@ -124,8 +130,10 @@ public static class CisoReader
     /// as produced by <c>ciso 0.2.1</c> / <c>xdvdfs compress</c>.
     /// </summary>
     public static void DecompressStream(Stream source, Stream dest,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ct.ThrowIfCancellationRequested();
         if (!source.CanSeek) throw new ArgumentException("Source must be seekable", nameof(source));
         if (!dest.CanSeek) throw new ArgumentException("Destination must be seekable", nameof(dest));

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.IO.Compression;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -71,14 +72,16 @@ public static class CisoWriter
     /// <param name="progress">Optional progress channel.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>0 on success, 1 on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int CompressToCso(string sourcePath, string? outputCsoPath = null, int level = 6,
         long? splitBytes = null, byte version = VersionLz4,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        CompressToCso(sourcePath, outputCsoPath, level, splitBytes, version, 1, progress, ct);
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
+        CompressToCso(sourcePath, outputCsoPath, level, splitBytes, version, 1, progress, ct, log);
 
     /// <summary>
     /// Bounded-parallel variant of
-    /// <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken)"/>:
+    /// <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>:
     /// sectors are compressed by up to <paramref name="jobs"/> workers and
     /// written back in sector order, so the output is byte-identical to the
     /// single-threaded path. Only CISO v2/v1 compression benefits; level
@@ -100,28 +103,33 @@ public static class CisoWriter
     /// <paramref name="level"/> is outside 0..9, <paramref name="jobs"/> is
     /// outside 1..<see cref="MaxParallelism"/>, or <paramref name="splitBytes"/> is not positive.
     /// </exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int CompressToCso(string sourcePath, string? outputCsoPath, int level,
         long? splitBytes, byte version, int jobs,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
         CompressToCsoCore(sourcePath, outputCsoPath, level, splitBytes, version, jobs, progress, ct,
-            fileTime: null);
+            fileTime: null, log);
 
     /// <summary>
-    /// <see cref="CompressToCso(string, string?, int, long?, byte, int, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// <see cref="CompressToCso(string, string?, int, long?, byte, int, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>
     /// with an explicit volume descriptor FILETIME used when
     /// <paramref name="sourcePath"/> is a directory that must be packed before
     /// compression. Ignored for image inputs.
     /// </summary>
     public static int CompressToCso(string sourcePath, string? outputCsoPath, int level,
         long? splitBytes, byte version, int jobs, ulong? fileTime,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
         CompressToCsoCore(sourcePath, outputCsoPath, level, splitBytes, version, jobs, progress, ct,
-            fileTime);
+            fileTime, log);
 
     private static int CompressToCsoCore(string sourcePath, string? outputCsoPath, int level,
         long? splitBytes, byte version, int jobs,
-        IProgress<ProgressInfo>? progress, CancellationToken ct, ulong? fileTime)
+        IProgress<ProgressInfo>? progress, CancellationToken ct, ulong? fileTime,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ct.ThrowIfCancellationRequested();
 
         if (level < 0 || level > 9)
@@ -182,7 +190,7 @@ public static class CisoWriter
                 // Pack directory to temp XISO then compress. Mirrors xdvdfs cmd_compress path for is_dir.
                 tempIso = Path.Combine(Path.GetTempPath(), $"xisosh-temp-{Guid.NewGuid():N}.iso");
                 // Use PackFromDirectory (1:1 mapping). Exclude none.
-                int rc = XisoWriterInternal.PackFromDirectoryForCiso(sourcePath, tempIso, ct, fileTime);
+                int rc = XisoWriterInternal.PackFromDirectoryForCiso(sourcePath, tempIso, ct, fileTime, log);
                 if (rc != 0)
                     throw new IOException($"Failed to pack directory {sourcePath} to temp ISO");
                 sourceFile = tempIso;
@@ -300,20 +308,22 @@ public static class CisoWriter
         }
     }
 
-    /// <summary>Asynchronous variant of <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken)"/>.</summary>
+    /// <summary>Asynchronous variant of <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>.</summary>
     public static async Task<int> CompressToCsoAsync(string sourcePath, string? outputCsoPath = null, int level = 6,
         long? splitBytes = null, byte version = VersionLz4,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        await Task.Run(() => CompressToCso(sourcePath, outputCsoPath, level, splitBytes, version, progress, ct),
-                ct)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
+        await Task.Run(() => CompressToCso(sourcePath, outputCsoPath, level, splitBytes, version, progress, ct,
+                log), ct)
             .ConfigureAwait(false);
 
-    /// <summary>Asynchronous variant of the bounded-parallel <see cref="CompressToCso(string, string?, int, long?, byte, int, IProgress{ProgressInfo}?, CancellationToken)"/>.</summary>
+    /// <summary>Asynchronous variant of the bounded-parallel <see cref="CompressToCso(string, string?, int, long?, byte, int, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>.</summary>
     public static async Task<int> CompressToCsoAsync(string sourcePath, string? outputCsoPath, int level,
         long? splitBytes, byte version, int jobs,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        await Task.Run(() => CompressToCso(sourcePath, outputCsoPath, level, splitBytes, version, jobs, progress, ct),
-                ct)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
+        await Task.Run(() => CompressToCso(sourcePath, outputCsoPath, level, splitBytes, version, jobs, progress,
+                ct, log), ct)
             .ConfigureAwait(false);
 
     /// <summary>
@@ -324,11 +334,12 @@ public static class CisoWriter
     /// the destination is a <see cref="CisoSplitOutput"/>.
     /// </summary>
     public static void CompressStream(Stream source, Stream dest, int level = 6, byte version = VersionLz4,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        CompressStream(source, dest, level, version, 1, progress, ct);
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
+        CompressStream(source, dest, level, version, 1, progress, ct, log);
 
     /// <summary>
-    /// Bounded-parallel <see cref="CompressStream(Stream, Stream, int, byte, IProgress{ProgressInfo}?, CancellationToken)"/>:
+    /// Bounded-parallel <see cref="CompressStream(Stream, Stream, int, byte, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>:
     /// up to <paramref name="jobs"/> workers compress sectors in batches and
     /// the payloads are written in sector order, so the resulting CISO is
     /// byte-identical to the single-threaded writer. Progress events keep
@@ -345,9 +356,12 @@ public static class CisoWriter
     /// <paramref name="level"/> is outside 0..9, <paramref name="jobs"/> is
     /// outside 1..<see cref="MaxParallelism"/>, or the version is unknown.
     /// </exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void CompressStream(Stream source, Stream dest, int level, byte version, int jobs,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ct.ThrowIfCancellationRequested();
         if (level < 0 || level > 9)
             throw new ArgumentOutOfRangeException(nameof(level), "CISO level must be 0..9");
@@ -564,7 +578,7 @@ public static class CisoWriter
 
     /// <summary>
     /// Bounded-parallel sector compression used by
-    /// <see cref="CompressStream(Stream, Stream, int, byte, int, IProgress{ProgressInfo}?, CancellationToken)"/>.
+    /// <see cref="CompressStream(Stream, Stream, int, byte, int, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>.
     /// Sectors are read and compressed in batches; the payloads are then
     /// written in sector order with the same alignment and index encoding as
     /// the sequential writer, so the output is byte-identical.
@@ -746,7 +760,7 @@ public static class CisoWriter
 
     /// <summary>
     /// Derives the default <c>.cso</c> output path for <paramref name="sourcePath"/>
-    /// (same rule <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken)"/> uses when no explicit output is given):
+    /// (same rule <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/> uses when no explicit output is given):
     /// a directory maps to <c>&lt;parent&gt;/&lt;name&gt;.cso</c>, a file maps to its
     /// sibling with the image suffix (including a <c>.1</c> split marker) replaced by <c>.cso</c>.
     /// </summary>
@@ -790,7 +804,7 @@ public static class CisoWriter
     // Internal helper to avoid recursion with public CompressToCso calling PackFromDirectory which might call Compress again
     /// <summary>
     /// Internal packing helper for the CISO pipeline; packs a directory to an exact ISO path
-    /// without re-entering <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken)"/>.
+    /// without re-entering <see cref="CompressToCso(string, string?, int, long?, byte, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>.
     /// </summary>
     private static class XisoWriterInternal
     {
@@ -803,8 +817,9 @@ public static class CisoWriter
         /// <param name="ct">Cancellation token.</param>
         /// <param name="fileTime">Optional fixed volume FILETIME.</param>
         /// <returns>0 on success, 1 on error.</returns>
+        /// <param name="log">Optional per-operation log sink and policy overrides.</param>
         internal static int PackFromDirectoryForCiso(string sourceDirectory, string outputIsoPath,
-            CancellationToken ct, ulong? fileTime)
+            CancellationToken ct, ulong? fileTime, XisoLogOptions? log = null)
         {
             // Use XisoWriter.CreateXiso directly with explicit output name to avoid extra .iso
             string dir = Path.GetDirectoryName(Path.GetFullPath(outputIsoPath)) ?? Directory.GetCurrentDirectory();
@@ -812,7 +827,7 @@ public static class CisoWriter
             // CreateXiso expects rootDirectory + outputDirectory + inName; we want exact path
             // Use PackFromDirectory with outputIsoPath
             return XisoWriter.PackFromDirectory(sourceDirectory, outputIsoPath, cancellationToken: ct,
-                fileTime: fileTime);
+                fileTime: fileTime, log: log);
         }
     }
 }

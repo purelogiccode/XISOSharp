@@ -6,7 +6,7 @@ using ZArchiveSharp;
 namespace XISOSharp.Tests;
 
 /// <summary>
-/// End-to-end tests for <see cref="XisoZarchive.CreateZar(string, string?, long, bool, CancellationToken, ZArchiveSharp.IZarBlockCompressor?, IProgress{ZArchiveSharp.Pipeline.ZarProgress}?)"/>:
+/// End-to-end tests for <see cref="XisoZarchive.CreateZar(string, string?, long, bool, CancellationToken, ZArchiveSharp.IZarBlockCompressor?, IProgress{ZArchiveSharp.Pipeline.ZarProgress}?, XISOSharp.Logging.XisoLogOptions?)"/>:
 /// XISO → .zar conversion packs the image tree with real zstd blocks, so the
 /// output must round-trip through <see cref="ZArchiveTool"/> and the reference
 /// <c>zarchive.exe</c>, and must compress (not just store raw).

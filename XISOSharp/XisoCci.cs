@@ -1,4 +1,5 @@
 using CCISharp;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -16,7 +17,7 @@ namespace XISOSharp;
 /// not a guarantee. Parallel compression with <c>jobs</c> &gt; 1 is
 /// byte-identical to sequential output. <see cref="EncodingProfiles"/> exposes
 /// the level/encoder/parity capability table; the <c>CompressStream</c> and
-/// <see cref="DecompressStream(Stream, Stream, IProgress{ProgressInfo}?, CancellationToken)"/>
+/// <see cref="DecompressStream(Stream, Stream, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>
 /// methods mirror the CISO stream APIs for in-memory or caller-managed streams
 /// (single container).
 /// </remarks>
@@ -83,7 +84,7 @@ public static class XisoCci
     /// <summary>
     /// Compresses an uncompressed image stream into a single CCI container on a
     /// seekable destination stream. Both streams are rewound to position 0;
-    /// split output is path-only (<see cref="CompressToCci(string,string?,int,long,bool,int,IProgress{ProgressInfo}?,CancellationToken)"/>).
+    /// split output is path-only (<see cref="CompressToCci(string,string?,int,long,bool,int,IProgress{ProgressInfo}?,CancellationToken, XisoLogOptions?)"/>).
     /// </summary>
     /// <param name="source">Readable, seekable uncompressed image stream (for example an ISO <see cref="FileStream"/> or <see cref="MemoryStream"/>).</param>
     /// <param name="dest">Writable, seekable destination stream for the CCI container.</param>
@@ -96,13 +97,15 @@ public static class XisoCci
     /// <exception cref="InvalidDataException">The source image length exceeds the CCI sector/index range.</exception>
     /// <exception cref="OutOfMemoryException">The CCI index is too large to represent.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void CompressStream(Stream source, Stream dest, int level = 9,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
-        CompressStream(source, dest, level, jobs: 1, progress, ct);
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
+        CompressStream(source, dest, level, jobs: 1, progress, ct, log);
 
     /// <summary>
     /// Bounded-parallel variant of
-    /// <see cref="CompressStream(Stream, Stream, int, IProgress{ProgressInfo}?, CancellationToken)"/>:
+    /// <see cref="CompressStream(Stream, Stream, int, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>:
     /// up to <paramref name="jobs"/> workers encode sectors in batches and the
     /// blocks are written in sector order, so the output is byte-identical to
     /// <c>jobs: 1</c>.
@@ -117,9 +120,12 @@ public static class XisoCci
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is outside <c>0..12</c> or <paramref name="jobs"/> is outside <c>1..64</c>.</exception>
     /// <exception cref="ArgumentException">A stream is not readable/writable or seekable, or the source is empty.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void CompressStream(Stream source, Stream dest, int level, int jobs,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(dest);
         ArgumentOutOfRangeException.ThrowIfLessThan(level, 0);
@@ -169,9 +175,12 @@ public static class XisoCci
     /// <exception cref="InvalidDataException">The CCI header, index or sector data is invalid.</exception>
     /// <exception cref="IOException">Another I/O error occurred.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static void DecompressStream(Stream source, Stream dest,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(dest);
         ct.ThrowIfCancellationRequested();
@@ -268,11 +277,12 @@ public static class XisoCci
     /// <exception cref="NotSupportedException">The source is a ZArchive (convert it to ISO first).</exception>
     /// <exception cref="IOException">The output exists and <paramref name="overwrite"/> is <c>false</c>, or an I/O error occurred.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int CompressToCci(string sourcePath, string? outputCciPath = null, int level = 9,
         long splitBytes = DefaultSplitBytes, bool overwrite = false, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default) =>
+        CancellationToken ct = default, XisoLogOptions? log = null) =>
         CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs: 1, progress, ct,
-            fileTime: null);
+            fileTime: null, log);
 
     /// <summary>
     /// Compresses an image into one or more CCI parts with a bounded number of
@@ -292,26 +302,31 @@ public static class XisoCci
     /// <param name="ct">Cancellation token.</param>
     /// <returns><c>0</c> on success.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="level"/> is outside <c>0..12</c> or <paramref name="jobs"/> is outside <c>1..64</c>.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int CompressToCci(string sourcePath, string? outputCciPath, int level, long splitBytes,
-        bool overwrite, int jobs, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        bool overwrite, int jobs, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
         CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs, progress, ct,
-            fileTime: null);
+            fileTime: null, log);
 
     /// <summary>
-    /// <see cref="CompressToCci(string, string?, int, long, bool, int, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// <see cref="CompressToCci(string, string?, int, long, bool, int, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>
     /// with an explicit volume descriptor FILETIME used when
     /// <paramref name="sourcePath"/> is a directory that must be packed before
     /// compression. Ignored for image inputs.
     /// </summary>
     public static int CompressToCci(string sourcePath, string? outputCciPath, int level, long splitBytes,
         bool overwrite, int jobs, ulong? fileTime,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default) =>
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
         CompressToCciCore(sourcePath, outputCciPath, level, splitBytes, overwrite, jobs, progress, ct,
-            fileTime);
+            fileTime, log);
 
     private static int CompressToCciCore(string sourcePath, string? outputCciPath, int level, long splitBytes,
-        bool overwrite, int jobs, IProgress<ProgressInfo>? progress, CancellationToken ct, ulong? fileTime)
+        bool overwrite, int jobs, IProgress<ProgressInfo>? progress, CancellationToken ct, ulong? fileTime,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(sourcePath);
         ArgumentOutOfRangeException.ThrowIfLessThan(level, 0);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(level, 12);
@@ -360,7 +375,7 @@ public static class XisoCci
             {
                 tempIso = Path.Combine(Path.GetTempPath(), $"xisosh-temp-{Guid.NewGuid():N}.iso");
                 int packed = XisoWriter.PackFromDirectory(sourcePath, tempIso, cancellationToken: ct,
-                    fileTime: fileTime);
+                    fileTime: fileTime, log: log);
                 if (packed != 0)
                 {
                     throw new IOException($"Failed to pack directory {sourcePath} to a temporary ISO.");
@@ -432,9 +447,12 @@ public static class XisoCci
     /// <exception cref="FileNotFoundException">The CCI image was not found.</exception>
     /// <exception cref="IOException">The output exists and <paramref name="overwrite"/> is <c>false</c>, or an I/O error occurred.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int DecompressToIso(string cciPath, string? outputIsoPath = null, bool overwrite = false,
-        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default)
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(cciPath);
         ct.ThrowIfCancellationRequested();
 

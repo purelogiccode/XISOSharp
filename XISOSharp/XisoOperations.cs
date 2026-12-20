@@ -1,3 +1,5 @@
+using XISOSharp.Logging;
+
 namespace XISOSharp;
 
 /// <summary>
@@ -46,7 +48,8 @@ public static class XisoOperations
     /// Extracts random filler (gaps) from an XISO (or Redump game partition) to a separate file.
     /// </summary>
     public static bool ExtractFiller(string inputPath, string outputFillerPath, long isoOffset = 0,
-        long? xisoLengthOverride = null, bool quiet = false, CancellationToken cancellationToken = default)
+        long? xisoLengthOverride = null, bool quiet = false, CancellationToken cancellationToken = default,
+        XisoLogOptions? log = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (XisoPaths.AreSamePath(inputPath, outputFillerPath))
@@ -55,7 +58,7 @@ public static class XisoOperations
         long xisoLength = xisoLengthOverride ?? isoFs.Length - isoOffset;
         // If isoOffset lies inside a Redump, clamp to that partition's declared length via tables if possible
         // Caller may pass exact length; otherwise use file remainder.
-        return ExtractFiller(isoFs, isoOffset, xisoLength, outputFillerPath, quiet, cancellationToken);
+        return ExtractFiller(isoFs, isoOffset, xisoLength, outputFillerPath, quiet, cancellationToken, log);
     }
 
     /// <summary>
@@ -68,9 +71,11 @@ public static class XisoOperations
     /// <param name="quiet">When <c>true</c>, suppresses informational logging.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool ExtractFiller(FileStream isoFs, long isoOffset, long xisoLength, string outputFillerPath,
-        bool quiet = false, CancellationToken cancellationToken = default)
+        bool quiet = false, CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         cancellationToken.ThrowIfCancellationRequested();
         if (!string.IsNullOrEmpty(isoFs.Name) && XisoPaths.AreSamePath(isoFs.Name, outputFillerPath))
             throw new IOException($"Output '{outputFillerPath}' must not overwrite its input '{isoFs.Name}'");
@@ -147,10 +152,13 @@ public static class XisoOperations
     /// <param name="xisoOffset">Byte offset of the XISO partition.</param>
     /// <param name="quiet">When <c>true</c>, suppresses informational logging.</param>
     /// <returns>The seed value, or <c>null</c> if not an XGD1 image or extraction fails.</returns>
-    public static uint? ExtractSeed(string inputPath, long xisoOffset = 0, bool quiet = false)
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static uint? ExtractSeed(string inputPath, long xisoOffset = 0, bool quiet = false,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         using FileStream fs = new(inputPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
-        return XboxPrng.ExtractSeed(fs, xisoOffset, quiet);
+        return XboxPrng.ExtractSeed(fs, xisoOffset, quiet, log);
     }
 
     /// <summary>Tries to extract the XGD1 seed and write it as a 4-byte little-endian file.</summary>
@@ -159,9 +167,12 @@ public static class XisoOperations
     /// <param name="xisoOffset">Byte offset of the XISO partition.</param>
     /// <param name="quiet">When <c>true</c>, suppresses logging.</param>
     /// <returns><c>true</c> if the seed was extracted and written; otherwise <c>false</c>.</returns>
-    public static bool TryExtractSeed(string inputPath, string outputSeedPath, long xisoOffset = 0, bool quiet = false)
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static bool TryExtractSeed(string inputPath, string outputSeedPath, long xisoOffset = 0, bool quiet = false,
+        XisoLogOptions? log = null)
     {
-        uint? seed = ExtractSeed(inputPath, xisoOffset, quiet);
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        uint? seed = ExtractSeed(inputPath, xisoOffset, quiet, log);
         if (!seed.HasValue) return false;
         if (XisoPaths.AreSamePath(inputPath, outputSeedPath))
             throw new IOException($"Output '{outputSeedPath}' must not overwrite its input '{inputPath}'");
@@ -184,9 +195,11 @@ public static class XisoOperations
     /// <param name="quiet">When <c>true</c>, suppresses logging.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool WipeFiller(string inputPath, string outputPath, long isoOffset = 0, bool quiet = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         cancellationToken.ThrowIfCancellationRequested();
         if (XisoPaths.AreSamePath(inputPath, outputPath))
             throw new IOException($"Output '{outputPath}' must not overwrite its input '{inputPath}'");
@@ -273,9 +286,11 @@ public static class XisoOperations
     /// <param name="quiet">When <c>true</c>, suppresses logging.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool TrimXiso(string inputPath, string? outputPath, long isoOffset = 0, bool quiet = false,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         cancellationToken.ThrowIfCancellationRequested();
         string outPath = outputPath ?? inputPath; // if same, we'll truncate in place via temp
         bool inPlace = XisoPaths.AreSamePath(inputPath, outPath);
@@ -320,8 +335,9 @@ public static class XisoOperations
     /// avoiding double I/O. If outputPath is null, overwrites via temp.
     /// </summary>
     public static bool WipeAndTrim(string inputPath, string outputPath, long isoOffset = 0, bool quiet = false,
-        CancellationToken ct = default)
+        CancellationToken ct = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ct.ThrowIfCancellationRequested();
         if (XisoPaths.AreSamePath(inputPath, outputPath))
             throw new IOException($"Output '{outputPath}' must not overwrite its input '{inputPath}'");

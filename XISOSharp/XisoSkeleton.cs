@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using XISOSharp.BlockDevice;
 using XISOSharp.Interfaces;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -63,13 +64,15 @@ public static class XisoSkeleton
     /// </param>
     /// <param name="quiet">Suppress info.</param>
     /// <param name="ct">Cancellation token.</param>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static bool Petrify(string inputPath, string? skeletonPath = null, string? hashPath = null,
-        long isoOffset = 0, long? xisoLength = null, bool quiet = false, CancellationToken ct = default) =>
+        long isoOffset = 0, long? xisoLength = null, bool quiet = false, CancellationToken ct = default,
+        XisoLogOptions? log = null) =>
         Petrify(inputPath, skeletonPath, hashPath, isoOffset, xisoLength, quiet, ct,
-            HashAlgorithmName.SHA1, progress: null);
+            HashAlgorithmName.SHA1, progress: null, log: log);
 
     /// <summary>
-    /// <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken)"/>
+    /// <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken, XisoLogOptions?)"/>
     /// with an explicit sidecar hash algorithm and structured progress.
     /// Supported algorithms are SHA-1 (default), SHA-256 and MD5; the resulting
     /// sidecar is consumed by <c>Apply</c> and <c>VerifyHashes</c>, which infer
@@ -77,8 +80,10 @@ public static class XisoSkeleton
     /// </summary>
     public static bool Petrify(string inputPath, string? skeletonPath, string? hashPath,
         long isoOffset, long? xisoLength, bool quiet, CancellationToken ct,
-        HashAlgorithmName hashAlgorithm, IProgress<ProgressInfo>? progress)
+        HashAlgorithmName hashAlgorithm, IProgress<ProgressInfo>? progress,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ct.ThrowIfCancellationRequested();
         if (!IsSupportedHashAlgorithm(hashAlgorithm))
             throw new ArgumentException($"Unsupported hash algorithm: {hashAlgorithm.Name}", nameof(hashAlgorithm));
@@ -99,7 +104,7 @@ public static class XisoSkeleton
     }
 
     /// <summary>
-    /// Stream overload of <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken, HashAlgorithmName, IProgress{ProgressInfo}?)"/>.
+    /// Stream overload of <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken, HashAlgorithmName, IProgress{ProgressInfo}?, XisoLogOptions?)"/>.
     /// The input stream must be readable and seekable; the skeleton is written at
     /// the current position of <paramref name="skeletonOutput"/> (which must be
     /// writable and seekable), and neither stream is disposed. When
@@ -109,8 +114,9 @@ public static class XisoSkeleton
     public static bool Petrify(Stream input, Stream skeletonOutput, TextWriter? hashWriter,
         long isoOffset = 0, long? xisoLength = null, bool quiet = false,
         HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(skeletonOutput);
         if (!input.CanRead || !input.CanSeek)
@@ -140,50 +146,51 @@ public static class XisoSkeleton
     }
 
     /// <summary>
-    /// <see cref="Petrify(Stream, Stream, TextWriter?, long, long?, bool, HashAlgorithmName?, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// <see cref="Petrify(Stream, Stream, TextWriter?, long, long?, bool, HashAlgorithmName?, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>
     /// reading from an <see cref="IBlockDevice"/> source. The device remains open.
     /// </summary>
     public static bool Petrify(IBlockDevice input, Stream skeletonOutput, TextWriter? hashWriter,
         long isoOffset = 0, long? xisoLength = null, bool quiet = false,
         HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(skeletonOutput);
         using BlockDeviceStream inputStream = new(input, leaveOpen: true);
         return Petrify(inputStream, skeletonOutput, hashWriter, isoOffset, xisoLength, quiet, hashAlgorithm,
-            progress, ct);
+            progress, ct, log);
     }
 
     /// <summary>
-    /// <see cref="Petrify(Stream, Stream, TextWriter?, long, long?, bool, HashAlgorithmName?, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// <see cref="Petrify(Stream, Stream, TextWriter?, long, long?, bool, HashAlgorithmName?, IProgress{ProgressInfo}?, CancellationToken, XisoLogOptions?)"/>
     /// writing the skeleton to an <see cref="IBlockDevice"/> destination. The
     /// device remains open.
     /// </summary>
     public static bool Petrify(Stream input, IBlockDevice skeletonOutputDevice, TextWriter? hashWriter,
         long isoOffset = 0, long? xisoLength = null, bool quiet = false,
         HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(skeletonOutputDevice);
         using WritableBlockDeviceStream output = new(skeletonOutputDevice);
         output.SetLength(0);
-        bool ok = Petrify(input, output, hashWriter, isoOffset, xisoLength, quiet, hashAlgorithm, progress, ct);
+        bool ok = Petrify(input, output, hashWriter, isoOffset, xisoLength, quiet, hashAlgorithm, progress, ct,
+            log);
         if (ok)
             output.Flush();
         return ok;
     }
 
     /// <summary>
-    /// Asynchronous wrapper over <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken, HashAlgorithmName, IProgress{ProgressInfo}?)"/>.
+    /// Asynchronous wrapper over <see cref="Petrify(string, string?, string?, long, long?, bool, CancellationToken, HashAlgorithmName, IProgress{ProgressInfo}?, XisoLogOptions?)"/>.
     /// </summary>
     public static Task<bool> PetrifyAsync(string inputPath, string? skeletonPath = null, string? hashPath = null,
         long isoOffset = 0, long? xisoLength = null, bool quiet = false,
         HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
-        CancellationToken ct = default) =>
+        CancellationToken ct = default, XisoLogOptions? log = null) =>
         Task.Run(() => Petrify(inputPath, skeletonPath, hashPath, isoOffset, xisoLength, quiet, ct,
-            hashAlgorithm ?? HashAlgorithmName.SHA1, progress), ct);
+            hashAlgorithm ?? HashAlgorithmName.SHA1, progress, log), ct);
 
     private static bool PetrifyCore(Stream isoFs, long isoLen, Stream skelFs, TextWriter? hashWriter,
         string? skelLabel, string? hashLabel, long isoOffset, long? xisoLength, bool quiet,
@@ -428,29 +435,33 @@ public static class XisoSkeleton
     /// </exception>
     /// <exception cref="IOException">A file cannot be read or written.</exception>
     /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Apply(string skeletonPath, string sourceDirectory, string outputPath,
-        string? hashPath = null, CancellationToken cancellationToken = default, bool strictNames = false) =>
+        string? hashPath = null, CancellationToken cancellationToken = default, bool strictNames = false,
+        XisoLogOptions? log = null) =>
         Apply(skeletonPath, sourceDirectory, outputPath, hashPath, cancellationToken, strictNames,
-            SymlinkMode.Follow, progress: null);
+            SymlinkMode.Follow, progress: null, log: log);
 
     /// <summary>
-    /// <see cref="Apply(string,string,string,string?,CancellationToken,bool)"/> with an
+    /// <see cref="Apply(string,string,string,string?,CancellationToken,bool, XisoLogOptions?)"/> with an
     /// explicit host-symlink policy for <paramref name="sourceDirectory"/>.
     /// </summary>
     public static int Apply(string skeletonPath, string sourceDirectory, string outputPath,
-        string? hashPath, CancellationToken cancellationToken, bool strictNames, SymlinkMode symlinkMode) =>
+        string? hashPath, CancellationToken cancellationToken, bool strictNames, SymlinkMode symlinkMode,
+        XisoLogOptions? log = null) =>
         Apply(skeletonPath, sourceDirectory, outputPath, hashPath, cancellationToken, strictNames,
-            symlinkMode, progress: null);
+            symlinkMode, progress: null, log: log);
 
     /// <summary>
-    /// <see cref="Apply(string,string,string,string?,CancellationToken,bool,SymlinkMode)"/>
+    /// <see cref="Apply(string,string,string,string?,CancellationToken,bool,SymlinkMode, XisoLogOptions?)"/>
     /// with structured progress events (<see cref="ProgressInfoType.FileProgress"/>
     /// per chunk and <see cref="ProgressInfoType.FileAdded"/> per restored file).
     /// </summary>
     public static int Apply(string skeletonPath, string sourceDirectory, string outputPath,
         string? hashPath, CancellationToken cancellationToken, bool strictNames, SymlinkMode symlinkMode,
-        IProgress<ProgressInfo>? progress)
+        IProgress<ProgressInfo>? progress, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(skeletonPath);
         ArgumentException.ThrowIfNullOrEmpty(sourceDirectory);
         ArgumentException.ThrowIfNullOrEmpty(outputPath);
@@ -552,10 +563,12 @@ public static class XisoSkeleton
     /// <param name="strictNames">Fail on invalid source component names when <c>true</c>.</param>
     /// <param name="progress">Optional structured progress channel.</param>
     /// <returns>The number of files restored.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int Apply(Stream skeletonStream, ISourceFilesystem sourceFilesystem, Stream outputStream,
         TextReader? hashReader = null, CancellationToken cancellationToken = default, bool strictNames = false,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(skeletonStream);
         ArgumentNullException.ThrowIfNull(sourceFilesystem);
         ArgumentNullException.ThrowIfNull(outputStream);
@@ -587,8 +600,10 @@ public static class XisoSkeleton
     /// </summary>
     public static int Apply(Stream skeletonStream, string sourceDirectory, Stream outputStream,
         TextReader? hashReader = null, CancellationToken cancellationToken = default, bool strictNames = false,
-        SymlinkMode symlinkMode = SymlinkMode.Follow, IProgress<ProgressInfo>? progress = null)
+        SymlinkMode symlinkMode = SymlinkMode.Follow, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(skeletonStream);
         ArgumentException.ThrowIfNullOrEmpty(sourceDirectory);
         ArgumentNullException.ThrowIfNull(outputStream);
@@ -623,7 +638,7 @@ public static class XisoSkeleton
     /// </summary>
     public static int Apply(IBlockDevice skeletonDevice, ISourceFilesystem sourceFilesystem,
         IBlockDevice outputDevice, TextReader? hashReader = null, CancellationToken cancellationToken = default,
-        bool strictNames = false, IProgress<ProgressInfo>? progress = null)
+        bool strictNames = false, IProgress<ProgressInfo>? progress = null, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(skeletonDevice);
         ArgumentNullException.ThrowIfNull(sourceFilesystem);
@@ -631,7 +646,7 @@ public static class XisoSkeleton
         using BlockDeviceStream skeletonStream = new(skeletonDevice, leaveOpen: true);
         using WritableBlockDeviceStream outputStream = new(outputDevice);
         return Apply(skeletonStream, sourceFilesystem, outputStream, hashReader, cancellationToken, strictNames,
-            progress);
+            progress, log);
     }
 
     private static void ValidateApplyStreams(Stream skeletonStream, Stream outputStream)
@@ -804,13 +819,14 @@ public static class XisoSkeleton
     }
 
     /// <summary>
-    /// Asynchronous wrapper over <see cref="Apply(string,string,string,string?,CancellationToken,bool,SymlinkMode,IProgress{ProgressInfo}?)"/>.
+    /// Asynchronous wrapper over <see cref="Apply(string,string,string,string?,CancellationToken,bool,SymlinkMode,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.
     /// </summary>
     public static Task<int> ApplyAsync(string skeletonPath, string sourceDirectory, string outputPath,
         string? hashPath = null, CancellationToken cancellationToken = default, bool strictNames = false,
-        SymlinkMode symlinkMode = SymlinkMode.Follow, IProgress<ProgressInfo>? progress = null) =>
+        SymlinkMode symlinkMode = SymlinkMode.Follow, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
         Task.Run(() => Apply(skeletonPath, sourceDirectory, outputPath, hashPath, cancellationToken,
-            strictNames, symlinkMode, progress), cancellationToken);
+            strictNames, symlinkMode, progress, log), cancellationToken);
 
     private sealed class SourceFile(string displayName, long length, Func<Stream> openRead)
     {
@@ -1110,17 +1126,18 @@ public static class XisoSkeleton
         return expected;
     }
 
-    /// <summary>Asynchronous wrapper over <see cref="VerifyHashes(Stream,string,TextReader,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="VerifyHashes(Stream,string,TextReader,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.</summary>
     public static Task<HashVerificationResult> VerifyHashesAsync(Stream imageStream, string imageName,
         TextReader hashReader, CancellationToken cancellationToken = default,
-        IProgress<ProgressInfo>? progress = null) =>
-        Task.Run(() => VerifyHashes(imageStream, imageName, hashReader, cancellationToken, progress),
+        IProgress<ProgressInfo>? progress = null, XisoLogOptions? log = null) =>
+        Task.Run(() => VerifyHashes(imageStream, imageName, hashReader, cancellationToken, progress, log),
             cancellationToken);
 
-    /// <summary>Asynchronous wrapper over <see cref="VerifyHashes(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    /// <summary>Asynchronous wrapper over <see cref="VerifyHashes(string,string,CancellationToken,IProgress{ProgressInfo}?, XisoLogOptions?)"/>.</summary>
     public static Task<HashVerificationResult> VerifyHashesAsync(string imagePath, string hashFilePath,
-        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
-        Task.Run(() => VerifyHashes(imagePath, hashFilePath, cancellationToken, progress), cancellationToken);
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null,
+        XisoLogOptions? log = null) =>
+        Task.Run(() => VerifyHashes(imagePath, hashFilePath, cancellationToken, progress, log), cancellationToken);
 
     /// <summary>
     /// Verifies an image against the <c>.hash</c> sidecar produced by
@@ -1136,18 +1153,20 @@ public static class XisoSkeleton
     /// <exception cref="ArgumentException">A path is empty.</exception>
     /// <exception cref="FileNotFoundException">The image or hash file does not exist.</exception>
     /// <exception cref="InvalidDataException">A hash-file line is malformed.</exception>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static HashVerificationResult VerifyHashes(string imagePath, string hashFilePath,
-        CancellationToken cancellationToken = default) =>
-        VerifyHashes(imagePath, hashFilePath, cancellationToken, progress: null);
+        CancellationToken cancellationToken = default, XisoLogOptions? log = null) =>
+        VerifyHashes(imagePath, hashFilePath, cancellationToken, progress: null, log: log);
 
     /// <summary>
-    /// <see cref="VerifyHashes(string, string, CancellationToken)"/> with a
+    /// <see cref="VerifyHashes(string, string, CancellationToken, XisoLogOptions?)"/> with a
     /// structured progress channel forwarded to the underlying sidecar hash
     /// pass.
     /// </summary>
     public static HashVerificationResult VerifyHashes(string imagePath, string hashFilePath,
-        CancellationToken cancellationToken, IProgress<ProgressInfo>? progress)
+        CancellationToken cancellationToken, IProgress<ProgressInfo>? progress, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(imagePath);
         ArgumentException.ThrowIfNullOrEmpty(hashFilePath);
         cancellationToken.ThrowIfCancellationRequested();
@@ -1178,10 +1197,12 @@ public static class XisoSkeleton
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="progress">Optional structured progress channel.</param>
     /// <returns>Per-file comparison results and totals.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static HashVerificationResult VerifyHashes(Stream imageStream, string imageName,
         TextReader hashReader, CancellationToken cancellationToken = default,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentNullException.ThrowIfNull(imageStream);
         ArgumentNullException.ThrowIfNull(hashReader);
         if (!imageStream.CanRead || !imageStream.CanSeek)
@@ -1200,12 +1221,12 @@ public static class XisoSkeleton
     /// </summary>
     public static HashVerificationResult VerifyHashes(IBlockDevice device, string imageName,
         TextReader hashReader, CancellationToken cancellationToken = default,
-        IProgress<ProgressInfo>? progress = null)
+        IProgress<ProgressInfo>? progress = null, XisoLogOptions? log = null)
     {
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(hashReader);
         using BlockDeviceStream stream = new(device, leaveOpen: true);
-        return VerifyHashes(stream, imageName, hashReader, cancellationToken, progress);
+        return VerifyHashes(stream, imageName, hashReader, cancellationToken, progress, log);
     }
 
     private static IEnumerable<string> ReadLines(TextReader reader)

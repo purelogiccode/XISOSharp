@@ -1,5 +1,6 @@
 using System.Text;
 using XISOSharp.DataStructures;
+using XISOSharp.Logging;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -199,16 +200,17 @@ public static class RemapFilesystem
     /// Paths are returned with leading '/'.
     /// </summary>
     public static IReadOnlyList<(string HostPath, string ImagePath)> DryRunRemap(string sourceDir,
-        IReadOnlyList<RemapRule> rules) =>
-        DryRunRemap(sourceDir, rules, SymlinkMode.Follow);
+        IReadOnlyList<RemapRule> rules, XisoLogOptions? log = null) =>
+        DryRunRemap(sourceDir, rules, SymlinkMode.Follow, log);
 
     /// <summary>
-    /// <see cref="DryRunRemap(string,IReadOnlyList{RemapRule})"/> with an explicit
+    /// <see cref="DryRunRemap(string,IReadOnlyList{RemapRule}, XisoLogOptions?)"/> with an explicit
     /// host-symlink policy.
     /// </summary>
     public static IReadOnlyList<(string HostPath, string ImagePath)> DryRunRemap(string sourceDir,
-        IReadOnlyList<RemapRule> rules, SymlinkMode symlinkMode)
+        IReadOnlyList<RemapRule> rules, SymlinkMode symlinkMode, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(sourceDir);
         ArgumentNullException.ThrowIfNull(rules);
         if (!Directory.Exists(sourceDir))
@@ -245,19 +247,21 @@ public static class RemapFilesystem
     /// When <c>null</c> (default), the current time is written.
     /// </param>
     /// <param name="layout">Optional explicit sector layout (PlanToEnhance Phase 8).</param>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
     public static int BuildImage(string sourceDir, string outputIsoPath, IReadOnlyList<RemapRule> rules,
         IProgress<ProgressInfo>? progress = null, CancellationToken ct = default, ulong? fileTime = null,
-        XisoLayoutSpec? layout = null) =>
-        BuildImage(sourceDir, outputIsoPath, rules, progress, ct, fileTime, layout, SymlinkMode.Follow);
+        XisoLayoutSpec? layout = null, XisoLogOptions? log = null) =>
+        BuildImage(sourceDir, outputIsoPath, rules, progress, ct, fileTime, layout, SymlinkMode.Follow, log);
 
     /// <summary>
-    /// <see cref="BuildImage(string,string,IReadOnlyList{RemapRule},IProgress{ProgressInfo}?,CancellationToken,ulong?,XisoLayoutSpec?)"/>
+    /// <see cref="BuildImage(string,string,IReadOnlyList{RemapRule},IProgress{ProgressInfo}?,CancellationToken,ulong?,XisoLayoutSpec?, XisoLogOptions?)"/>
     /// with an explicit host-symlink policy.
     /// </summary>
     public static int BuildImage(string sourceDir, string outputIsoPath, IReadOnlyList<RemapRule> rules,
         IProgress<ProgressInfo>? progress, CancellationToken ct, ulong? fileTime,
-        XisoLayoutSpec? layout, SymlinkMode symlinkMode)
+        XisoLayoutSpec? layout, SymlinkMode symlinkMode, XisoLogOptions? log = null)
     {
+        using IDisposable logScope = XisoLogScope.Begin(log);
         ArgumentException.ThrowIfNullOrEmpty(sourceDir);
         ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
         ArgumentNullException.ThrowIfNull(rules);

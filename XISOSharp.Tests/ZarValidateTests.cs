@@ -7,7 +7,7 @@ namespace XISOSharp.Tests;
 
 /// <summary>
 /// Validation with ZArchive (<c>.zar</c>) inputs (PlanToEnhance Phase 3):
-/// <see cref="XisoValidator.ValidateConversion(string,string,bool)"/> compares a ZAR name tree with
+/// <see cref="XisoValidator.ValidateConversion(string,string,bool,XISOSharp.Logging.XisoLogOptions?)"/> compares a ZAR name tree with
 /// a sector image, and the CLI <c>validate</c> verb accepts <c>.zar</c> on
 /// either side.
 /// </summary>
