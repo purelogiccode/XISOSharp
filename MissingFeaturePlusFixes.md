@@ -84,13 +84,13 @@ not requests to duplicate those applications.
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `INP-01` | Growable images for `XisoPatcher` / in-place space compaction | Missing | P1 |
-| `INP-02` | Delete, rename/move, mkdir and attribute mutation in images | Missing | P2 |
-| `INP-03` | Copy-in from streams, `ISourceFilesystem`, `IBlockDevice`; container outputs; copy-in options | Partial | P1 |
-| `INP-04` | Transactional safety and progress/cancellation for patching | Enhancement | P2 |
+| `INP-01` | Growable images for `XisoPatcher` / in-place space compaction | Implemented | P1 |
+| `INP-02` | Delete, rename/move, mkdir and attribute mutation in images | Implemented | P2 |
+| `INP-03` | Copy-in from streams, `ISourceFilesystem`, `IBlockDevice`; container outputs; copy-in options | Implemented | P1 |
+| `INP-04` | Transactional safety and progress/cancellation for patching | Implemented | P2 |
 | `INP-05` | Direct transform pipelines (STFS/GOD/compressed/split → ISO/CISO/CCI/ZAR) without temp ISO/tree | Implemented | P2 |
 | `INP-06` | Timestamp/determinism parity for directory-based `compress`/`convert` | Implemented | P2 |
-| `FIX-01` | Rewrite `-s` removes `$SystemUpdate` contents but leaves the folder entry | Fix | P1 |
+| `FIX-01` | Rewrite `-s` removes `$SystemUpdate` contents but leaves the folder entry | Fixed | P1 |
 
 ### `INP-01` — Growable in-place patching
 
@@ -277,9 +277,9 @@ not requests to duplicate those applications.
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `API-01` | Stream / `IBlockDevice` output and input overloads for writers, skeleton, splitter, ZAR, CCI, redump | Missing | P1 |
-| `API-02` | Reusable virtual/in-memory XISO image source and writer-to-stream | Missing | P1 |
-| `API-03` | Complete `IBlockDevice`/`Stream` + async/progress overload matrix | Partial | P2 |
+| `API-01` | Stream / `IBlockDevice` output and input overloads for writers, skeleton, splitter, ZAR, CCI, redump | Implemented | P1 |
+| `API-02` | Reusable virtual/in-memory XISO image source and writer-to-stream | Implemented | P1 |
+| `API-03` | Complete `IBlockDevice`/`Stream` + async/progress overload matrix | Implemented | P2 |
 | `API-04` | First-class ZAR random-access reader, virtual image/block device, and `IBlockDevice` path | Implemented | P1 |
 | `API-05` | Unified image/explorer abstraction across ISO/split/CISO/CCI/GOD/STFS/ZAR | Implemented | P2 |
 | `API-06` | Typed lookup/detection failures and probe diagnostics | Implemented | P2 |
@@ -442,9 +442,9 @@ This also supports in-memory test fixtures and network/cloud streaming targets.
 | `FMT-03` | ZIP/7z/RAR archive bridge as `ISourceFilesystem` helper | Out of scope / adapter | P3 |
 | `FMT-04` | STFS write/rebuild/re-sign, CON/LIVE/PIRS, saves/profiles/DLC | Out of scope | — |
 | `FMT-05` | XEX decryption/section decompression and XBE editing/signing | Out of scope | — |
-| `FMT-06` | CCI HC exact parity, CCI stream APIs, split-set recovery validation | Enhancement | P2 |
-| `FMT-07` | Charset/name policy for create/pack/copy-in (CP1252/Latin-1, sanitize/auto-rename) | Enhancement | P2 |
-| `FMT-08` | ZArchive write/extract options and filter completeness | Enhancement | P2 |
+| `FMT-06` | CCI HC exact parity, CCI stream APIs, split-set recovery validation | Implemented | P2 |
+| `FMT-07` | Charset/name policy for create/pack/copy-in (CP1252/Latin-1, sanitize/auto-rename) | Implemented | P2 |
+| `FMT-08` | ZArchive write/extract options and filter completeness | Implemented | P2 |
 | `FMT-09` | GOD/SVOD writer/repack (read-only currently) | Out of scope / research | P3 |
 | `FMT-10` | Broader ISO9660/ECMA-119 track/TOC and descriptor parsing | Enhancement | P3 |
 
@@ -614,11 +614,11 @@ Derived from `References/ParseXboxMetadata-main` (`ParseDMI.py`, `ParseSS.py`,
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `DISC-01` | DMI sector parser, model, inspection and validation | Missing | P2 |
-| `DISC-02` | Full SS sector parser/model (`SS.bin`/raw sector) and `sectors.txt` bridge | Missing | P1 |
-| `DISC-03` | SS cleaning, challenge-table repair, and raw-2064-sector SS rebuild | Missing | P1/P2 |
+| `DISC-01` | DMI sector parser, model, inspection and validation | Implemented | P2 |
+| `DISC-02` | Full SS sector parser/model (`SS.bin`/raw sector) and `sectors.txt` bridge | Implemented | P1 |
+| `DISC-03` | SS cleaning, challenge-table repair, and raw-2064-sector SS rebuild | Implemented | P1/P2 |
 | `DISC-04` | PFI/DMI/SS cross-validation and Redump rebuild integration | Implemented | P2 |
-| `DISC-05` | Extended XBE/XEX certificate metadata from ParseXBE/ParseXEX | Partial | P2 |
+| `DISC-05` | Extended XBE/XEX certificate metadata from ParseXBE/ParseXEX | Implemented | P2 |
 | `DISC-06` | Disc-sidecar automation (`DMI.bin`/`SS.bin`/`sectors.txt` discovery/naming) | Implemented | P2 |
 
 ### `DISC-01` — DMI sector metadata
@@ -842,7 +842,7 @@ implementation is needed**.
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `STF-01` | Expose `StfsPackageInfo`/`GodVolumeInfo` layout and `Validate` reports in CLI/JSON | Enhancement | P2 |
+| `STF-01` | Expose `StfsPackageInfo`/`GodVolumeInfo` layout and `Validate` reports in CLI/JSON | Implemented | P2 |
 | `STF-02` | STFS/GOD progress/cancellation and extraction option parity | Implemented | P2 |
 | `STF-03` | Direct STFS/GOD streaming pipelines to ISO/CISO/CCI/ZAR (`INP-05`: implemented) | Implemented | P2 |
 | `STF-04` | Detection/factory/adapter reuse and public GOD adapter docs | Implemented | P3 |
@@ -922,12 +922,12 @@ implementation is needed**.
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `ARC-01` | Rebuild from trimmed/wiped XISO without filler (playable/lossy mode) | Missing | P2 |
+| `ARC-01` | Rebuild from trimmed/wiped XISO without filler (playable/lossy mode) | Implemented | P2 |
 | `ARC-02` | `sectors.txt` export/generation and security-range tooling | Implemented | P2 |
-| `ARC-03` | DAT parser/verifier breadth (schemas, streams, compressed DATs, batch) | Enhancement | P2 |
+| `ARC-03` | DAT parser/verifier breadth (schemas, streams, compressed DATs, batch) | Implemented | P2 |
 | `ARC-04` | Deep data/layout audit and richer conversion validation | Implemented | P2 |
 | `ARC-05` | Broader safe repair/salvage and recovery reporting | Implemented | P2 |
-| `ARC-06` | Skeleton/hash sidecar algorithms and streaming | Enhancement | P2 |
+| `ARC-06` | Skeleton/hash sidecar algorithms and streaming | Implemented | P2 |
 
 ### `ARC-01` — Lossy/trimmed rebuild
 
@@ -1034,12 +1034,12 @@ schema examples. This helps archival users repair missing/malformed sidecars.
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `CLI-01` | Multi-image extract/unpack batch naming and destination policy | Enhancement | P2 |
-| `CLI-02` | JSON summaries and progress events for mutating/batch verbs | Missing | P2 |
-| `CLI-03` | `--jobs` parity for ZAR/STFS extraction and other heavy paths | Partial | P2 |
-| `CLI-04` | Batch coverage for `verify-dat`, `verify-hashes`, `file-hashes`, `hash`, `checksum` | Enhancement | P2 |
-| `CLI-05` | Expose new patcher operations/options (`--copy-in` symlink/dry-run, delete/move/mkdir/grow) | Enhancement | P2 |
-| `CLI-06` | `--file-time`/`--deterministic` on directory `compress` and batch-equivalent controls | Partial | P2 |
+| `CLI-01` | Multi-image extract/unpack batch naming and destination policy | Implemented | P2 |
+| `CLI-02` | JSON summaries and progress events for mutating/batch verbs | Implemented | P2 |
+| `CLI-03` | `--jobs` parity for ZAR/STFS extraction and other heavy paths | Implemented | P2 |
+| `CLI-04` | Batch coverage for `verify-dat`, `verify-hashes`, `file-hashes`, `hash`, `checksum` | Implemented | P2 |
+| `CLI-05` | Expose new patcher operations/options (`--copy-in` symlink/dry-run, delete/move/mkdir/grow) | Implemented | P2 |
+| `CLI-06` | `--file-time`/`--deterministic` on directory `compress` and batch-equivalent controls | Implemented | P2 |
 | `CLI-07` | Optional compatibility alias/policy flags (`-o[ffset]` style, charset, progress verbosity) | Enhancement | P3 |
 
 ### `CLI-01` - Multi-image extract/unpack naming
@@ -1151,7 +1151,7 @@ of two directions explicitly:
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `GUI-01` | Expose existing CLI safety/policy options in tabs (resume, continue-on-error, name-policy, jobs, symlink-mode, strict-names, deterministic, layout/file-time) | Enhancement | P2 |
+| `GUI-01` | Expose existing CLI safety/policy options in tabs (resume, continue-on-error, name-policy, jobs, symlink-mode, strict-names, deterministic, layout/file-time) | Implemented | P2 |
 | `GUI-02` | Add Explorer/browser tab with tree, metadata, per-file copy-out, hashes and previews (reuse `XisoExplorer`/`XisoImage`) | Implemented | P2 |
 | `GUI-03` | Add missing verbs/panels (Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE info) | Implemented | P2 |
 | `GUI-04` | In-process library backend instead of shelling out to CLI, with structured progress/cancel | Implemented | P3 |
@@ -1209,11 +1209,11 @@ of two directions explicitly:
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `FIX-02` | Per-operation immutable options and scoped logger settings (eliminate global-state serialization) | Fix/Enhancement | P1 |
+| `FIX-02` | Per-operation immutable options and scoped logger settings (eliminate global-state serialization) | Implemented | P1 |
 | `PERF-01` | Performance benchmarks/optimizations for new directory copy, ZAR/CHD streams, CCI HC, hashing/validation | Implemented | P2 |
 | `SEC-01` | Fuzz/regression hardening for directory copy-in, ZAR/STFS name trees and new XML/container paths | Implemented | P2 |
 | `TEST-01` | Add upstream regression fixtures (XboxKit #4/#5, real Redump/XRD/CCI samples) and cross-platform symlink/case tests | Implemented | P2 |
-| `DOC-01` | Keep docs, API reference, known limitations, upstream scan and this backlog synchronized | Enhancement | P3 |
+| `DOC-01` | Keep docs, API reference, known limitations, upstream scan and this backlog synchronized | Implemented | P3 |
 
 ### `FIX-02` — Per-operation options and scoped state
 
@@ -1294,8 +1294,16 @@ XISOStudio's `XisoLibraryScope` semaphore:
   symlink policy, case collisions, long/Latin-1 names and sector-0/standard
   header updates.
 
-### `DOC-01` — Documentation and planning hygiene
+### `DOC-01` - Documentation and planning hygiene
 
+- **Status (2026-12-20): Implemented.** Synced completed status tables across
+  the backlog (`INP-01`-`INP-06`, `FIX-01`/`FIX-02`, `API-01`-`API-06`,
+  `FMT-01`/`FMT-06`-`FMT-08`, `DISC-01`-`DISC-06`, `STF-01`-`STF-05`,
+  `ARC-01`-`ARC-06`, `CLI-01`-`CLI-06`, `GUI-01`-`GUI-04`, `DOC-01`),
+  keeping remaining open work (`CLI-07`, `FMT-02`/`FMT-03` adapters,
+  `FMT-09`/`FMT-10` and out-of-scope items) explicit. Docs, completions,
+  man page, API baseline, known limitations and `docs/project-history.md`
+  remain synchronized with each batch.
 - Link this backlog from `docs/README.md`/`README.md` if it becomes the active
   planning document; keep `docs/known-limitations.md`, API docs, CLI help,
   shell completions, man page and compatibility matrix synchronized with every

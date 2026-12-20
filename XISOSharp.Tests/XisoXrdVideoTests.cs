@@ -89,7 +89,7 @@ public sealed class XisoXrdVideoTests : IDisposable
         string redump = Path.Combine(work, "game8.iso");
         byte[] xisoBytes = File.ReadAllBytes(xiso);
         using FileStream fs = new(redump, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        fs.SetLength(XgdTables.RedumpIsoLength[redumpType]);
+        SparseFile.Prepare(fs, XgdTables.RedumpIsoLength[redumpType]);
         fs.Seek(XgdTables.XisoOffset[xisoType], SeekOrigin.Begin);
         fs.Write(xisoBytes);
 
