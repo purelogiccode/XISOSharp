@@ -4277,7 +4277,7 @@ public static class XisoReader
                         e.IsDir && string.Equals(e.Name, segment, StringComparison.OrdinalIgnoreCase));
 
                 if (match.Name == null)
-                    throw new InvalidDataException($"Path not found: {internalPath}");
+                    throw XisoPathErrors.NotFound(internalPath);
 
                 dirStart = ((long)match.Sector * Constants.SectorSize) + volInfo.DiscLseek;
                 tableSize = match.Size;
@@ -4627,6 +4627,22 @@ public static class XisoReader
 
             fs.Seek(absOffset, SeekOrigin.Begin);
 
+            // SEC-01/TEST-01 (XboxKit #4 analogue): the entry header and name must
+            // fit inside both the directory table and the image. A truncated table
+            // must fail with a named TOC error instead of reading adjacent file
+            // data or surfacing a bare end-of-stream from the ushort reader.
+            if (offset > tableSize - Constants.FilenameOffset)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': entry header at offset {offset} exceeds directory table size {tableSize}.");
+            }
+
+            if (absOffset > fs.Length - Constants.FilenameOffset)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': entry header at offset {offset} (seek {absOffset}) points outside the image (length {fs.Length}).");
+            }
+
             ReadExact(fs, shortBuf);
             ushort lOffset = BinaryPrimitives.ReadUInt16LittleEndian(shortBuf);
 
@@ -4671,6 +4687,18 @@ public static class XisoReader
 
             ReadExact(fs, byteBuf);
             byte filenameLength = byteBuf[0];
+
+            if (offset > tableSize - Constants.FilenameOffset - filenameLength)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': filename at offset {offset} (length {filenameLength}) exceeds directory table size {tableSize}.");
+            }
+
+            if (absOffset > fs.Length - Constants.FilenameOffset - filenameLength)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': filename at offset {offset} (length {filenameLength}) points outside the image (length {fs.Length}).");
+            }
 
             byte[] nameBuf = new byte[filenameLength];
             ReadExact(fs, nameBuf);
@@ -4855,7 +4883,7 @@ public static class XisoReader
 
         EntryInfo? entry = GetEntryInfo(fs, isoPath, internalPath);
         if (entry == null)
-            throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+            throw XisoPathErrors.NotFound(internalPath, $"Path not found in XISO: {internalPath}");
 
         if (entry.IsDirectory)
         {
@@ -5629,7 +5657,7 @@ public static class XisoReader
         ArgumentOutOfRangeException.ThrowIfNegative(fileOffset);
 
         EntryInfo entry = GetEntryInfo(imageStream, imageName, internalPath)
-                          ?? throw new InvalidDataException($"Path not found: {internalPath}");
+                          ?? throw XisoPathErrors.NotFound(internalPath);
         if (entry.IsDirectory)
             throw new InvalidDataException($"Cannot read a directory: {internalPath}");
         if (buffer.IsEmpty || fileOffset >= entry.FileSize)
@@ -6388,6 +6416,22 @@ public static class XisoReader
 
             fs.Seek(absOffset, SeekOrigin.Begin);
 
+            // SEC-01/TEST-01 (XboxKit #4 analogue): the entry header and name must
+            // fit inside both the directory table and the image. A truncated table
+            // must fail with a named TOC error instead of reading adjacent file
+            // data or surfacing a bare end-of-stream from the ushort reader.
+            if (offset > tableSize - Constants.FilenameOffset)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': entry header at offset {offset} exceeds directory table size {tableSize}.");
+            }
+
+            if (absOffset > fs.Length - Constants.FilenameOffset)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': entry header at offset {offset} (seek {absOffset}) points outside the image (length {fs.Length}).");
+            }
+
             ReadExact(fs, shortBuf);
             ushort lOffset = BinaryPrimitives.ReadUInt16LittleEndian(shortBuf);
 
@@ -6435,6 +6479,18 @@ public static class XisoReader
 
             ReadExact(fs, byteBuf);
             byte filenameLength = byteBuf[0];
+
+            if (offset > tableSize - Constants.FilenameOffset - filenameLength)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': filename at offset {offset} (length {filenameLength}) exceeds directory table size {tableSize}.");
+            }
+
+            if (absOffset > fs.Length - Constants.FilenameOffset - filenameLength)
+            {
+                throw new IOException(
+                    $"invalid TOC entry at '{contextPath}': filename at offset {offset} (length {filenameLength}) points outside the image (length {fs.Length}).");
+            }
 
             byte[] nameBuf = new byte[filenameLength];
             ReadExact(fs, nameBuf);

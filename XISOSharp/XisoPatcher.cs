@@ -327,7 +327,7 @@ public static class XisoPatcher
             string relative = string.Join('/', segments);
             string parent = segments.Length <= 1 ? string.Empty : string.Join('/', segments[..^1]);
             if (!target.DirectoryExists(parent))
-                throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+                throw XisoPathErrors.NotFound(internalPath, $"Path not found in XISO: {internalPath}");
             SourceEntry? existing = target.EnumerateEntries(parent).FirstOrDefault(e =>
                 string.Equals(e.Name, segments[^1], StringComparison.OrdinalIgnoreCase));
             if (existing is { IsDirectory: true })
@@ -356,7 +356,7 @@ public static class XisoPatcher
         if (!target.DirectoryExists(parent) && target.DirectoryExists(relativePath))
             return;
         if (!target.DirectoryExists(parent))
-            throw new InvalidDataException($"Path not found in XISO: {contextPath}");
+            throw XisoPathErrors.NotFound(contextPath, $"Path not found in XISO: {contextPath}");
         SourceEntry? existing = target.EnumerateEntries(parent).FirstOrDefault(e =>
             string.Equals(e.Name, segments[^1], StringComparison.OrdinalIgnoreCase));
         if (existing is { IsDirectory: false })
@@ -520,14 +520,15 @@ public static class XisoPatcher
         if (Logger.MediaEnable &&
             string.Equals(Path.GetExtension(relativePath), ".xbe", StringComparison.OrdinalIgnoreCase))
         {
-            if (info.Length > Array.MaxLength)
+            using Stream output = target.CreateFile(relativePath, info.Length);
+            long written = CopyPatchedStream(input, hostFile, info.Length, output,
+                options.CancellationToken);
+            if (written != info.Length)
+            {
                 throw new IOException(
-                    $"Host file '{hostFile}' is too large to patch as an XBE ({info.Length} bytes).");
-            byte[] data = new byte[(int)info.Length];
-            input.ReadExactly(data);
-            ApplyXbeMediaPatch(Path.GetFileName(relativePath), data);
-            using Stream output = target.CreateFile(relativePath, data.Length);
-            output.Write(data, 0, data.Length);
+                    $"Host file '{hostFile}' ended early while copying into the image.");
+            }
+
             return;
         }
 
@@ -569,8 +570,12 @@ public static class XisoPatcher
             throw new FileNotFoundException($"Host file not found: {hostFile}", hostFile);
 
         string fileName = SplitInternalPath(internalPath)[^1];
-        byte[] newData = ReadHostFileForPatch(hostFile, fileName, options.CancellationToken);
-        ApplySingleFilePatch(target, newData, fileName, internalPath, options);
+        long length = new FileInfo(hostFile).Length;
+        if (length > uint.MaxValue)
+            throw new XisoFileTooLargeException(fileName, length);
+        PatchFileSource source = PatchFileSource.FromHostFile(hostFile);
+        source.ValidateLength(length);
+        ApplySingleFilePatch(target, source, length, fileName, internalPath, options);
     }
 
     private static void CopySourcePathIntoImage(PatchTarget target, ISourceFilesystem sourceFilesystem,
@@ -589,21 +594,69 @@ public static class XisoPatcher
         }
 
         string fileName = SplitInternalPath(internalPath)[^1];
-        byte[] newData = ReadSourceFileForPatch(sourceFilesystem, storePath, fileName, length,
-            options.CancellationToken);
-        ApplySingleFilePatch(target, newData, fileName, internalPath, options);
+        if (length < 0)
+            throw new InvalidDataException($"Source filesystem reported a negative length for '{storePath}'.");
+        if (length > uint.MaxValue)
+            throw new XisoFileTooLargeException(fileName, length);
+        PatchFileSource source = PatchFileSource.FromSourceFile(sourceFilesystem, storePath);
+        ApplySingleFilePatch(target, source, length, fileName, internalPath, options);
     }
 
     private static void CopyStreamIntoImage(PatchTarget target, Stream sourceStream, string internalPath,
         XisoPatchOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(sourceStream);
         using IDisposable logScope = XisoLogScope.Begin(options.Log);
         options.CancellationToken.ThrowIfCancellationRequested();
         internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy);
         string fileName = SplitInternalPath(internalPath)[^1];
-        byte[] newData = ReadStreamForPatch(sourceStream, fileName, options.CancellationToken);
-        ApplySingleFilePatch(target, newData, fileName, internalPath, options);
+
+        if (sourceStream.CanSeek)
+        {
+            long start = sourceStream.Position;
+            long remaining = sourceStream.Length - start;
+            if (remaining < 0)
+                remaining = 0;
+            if (remaining > uint.MaxValue)
+                throw new XisoFileTooLargeException(fileName, remaining);
+            PatchFileSource seekable = PatchFileSource.FromSeekableStream(sourceStream, start, remaining,
+                fileName);
+            ApplySingleFilePatch(target, seekable, remaining, fileName, internalPath, options);
+            return;
+        }
+
+        // Non-seekable streams have no length before reading; spool to a temp
+        // file (bounded 64 KiB buffer) so planning can allocate sectors without
+        // holding the whole file in memory.
+        string tempPath = Path.Combine(Path.GetTempPath(), $"xiso-copyin-{Guid.NewGuid():N}.tmp");
+        long length = 0;
+        try
+        {
+            using (FileStream spool = new(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                       65536, FileOptions.SequentialScan))
+            {
+                byte[] buffer = new byte[65536];
+                while (true)
+                {
+                    options.CancellationToken.ThrowIfCancellationRequested();
+                    int read = sourceStream.Read(buffer, 0, buffer.Length);
+                    if (read <= 0)
+                        break;
+                    length += read;
+                    if (length > uint.MaxValue)
+                        throw new XisoFileTooLargeException(fileName, length);
+                    spool.Write(buffer, 0, read);
+                }
+            }
+
+            PatchFileSource spooled = PatchFileSource.FromHostFile(tempPath);
+            ApplySingleFilePatch(target, spooled, length, fileName, internalPath, options);
+        }
+        finally
+        {
+            TryDeleteFile(tempPath);
+        }
     }
 
     private static (string StorePath, bool IsDirectory, long Length) ResolveSourceEntry(
@@ -631,12 +684,11 @@ public static class XisoPatcher
         throw new FileNotFoundException($"Source path not found: {sourcePath}", sourcePath);
     }
 
-    private static void ApplySingleFilePatch(PatchTarget target, byte[] newData, string fileName,
-        string internalPath, XisoPatchOptions options)
+    private static void ApplySingleFilePatch(PatchTarget target, PatchFileSource source, long newLength,
+        string fileName, string internalPath, XisoPatchOptions options)
     {
         string[] segments = SplitInternalPath(internalPath);
         string progressPath = internalPath.Replace('\\', '/');
-        ApplyXbeMediaPatch(fileName, newData);
 
         using Stream planStream = target.OpenReadStream();
         VolumeInfo volInfo = XisoReader.GetVolumeInfo(planStream, target.Label);
@@ -664,13 +716,13 @@ public static class XisoPatcher
         if (existing != null)
         {
             replacePlan = PlanReplaceFile(space, layout, volInfo.DiscLseek, canonicalParent,
-                existing, newData, internalPath);
+                existing, newLength, internalPath);
             finalLength = ComputeGrownLength(space, volInfo);
             writtenSector = replacePlan.TargetSector;
         }
         else
         {
-            addPlan = PlanAddFile(space, layout, volInfo.DiscLseek, canonicalParent, fileName, newData,
+            addPlan = PlanAddFile(space, layout, volInfo.DiscLseek, canonicalParent, fileName, newLength,
                 siblings!, internalPath);
             finalLength = ComputeGrownLength(space, volInfo);
             writtenSector = addPlan.DataSector;
@@ -678,6 +730,8 @@ public static class XisoPatcher
 
         if (options.DryRun)
             return;
+
+        source.ValidateLength(newLength);
 
         // Close the planning view before opening a path target with Share.None.
         ClosePlanningStream(planStream);
@@ -687,7 +741,8 @@ public static class XisoPatcher
             ReplaceFilePlan plan = replacePlan;
             ExecuteTransactionalPatch(target, options, finalLength, tx =>
             {
-                ReplaceFile(tx, plan, newData, canonicalParent, fileName, existing!, options, progressPath);
+                ReplaceFile(tx, plan, source, newLength, canonicalParent, fileName, existing!, options,
+                    progressPath);
                 ApplyGrowDescriptors(tx, volInfo, finalLength, options);
             });
         }
@@ -696,7 +751,7 @@ public static class XisoPatcher
             AddFilePlan plan = addPlan!;
             ExecuteTransactionalPatch(target, options, finalLength, tx =>
             {
-                AddFile(tx, plan, newData, options, progressPath);
+                AddFile(tx, plan, source, newLength, options, progressPath);
                 ApplyGrowDescriptors(tx, volInfo, finalLength, options);
             });
         }
@@ -704,7 +759,7 @@ public static class XisoPatcher
         options.Progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
             Path: progressPath,
             Sector: writtenSector,
-            Size: newData.Length));
+            Size: newLength));
         options.Progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
     }
 
@@ -751,7 +806,7 @@ public static class XisoPatcher
         PatchNode parent = LoadParentForMutation(tree, segments[..^1], internalPath);
         string leaf = segments[^1];
         if (!parent.Children.TryGetValue(leaf, out PatchNode? target))
-            throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+            throw XisoPathErrors.NotFound(internalPath, $"Path not found in XISO: {internalPath}");
 
         if (target.IsDirectory)
         {
@@ -800,7 +855,7 @@ public static class XisoPatcher
         PatchNode sourceParent = LoadParentForMutation(tree, sourceSegments[..^1], sourceInternalPath);
         string sourceName = sourceSegments[^1];
         if (!sourceParent.Children.TryGetValue(sourceName, out PatchNode? source))
-            throw new InvalidDataException($"Path not found in XISO: {sourceInternalPath}");
+            throw XisoPathErrors.NotFound(sourceInternalPath, $"Path not found in XISO: {sourceInternalPath}");
 
         string destinationName = destinationSegments[^1];
         ValidateDirectoryEntryName(destinationName, destinationInternalPath);
@@ -932,7 +987,7 @@ public static class XisoPatcher
         PatchNode parent = LoadParentForMutation(tree, segments[..^1], internalPath);
         string leaf = segments[^1];
         if (!parent.Children.TryGetValue(leaf, out PatchNode? target))
-            throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+            throw XisoPathErrors.NotFound(internalPath, $"Path not found in XISO: {internalPath}");
 
         bool applyChildren = recursive && target.IsDirectory;
         if (applyChildren)
@@ -1148,115 +1203,6 @@ public static class XisoPatcher
         }
     }
 
-    private static byte[] ReadHostFileForPatch(string hostFile, string fileName, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        using FileStream input = new(hostFile, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
-            FileOptions.SequentialScan);
-        long hostLength = input.Length;
-        if (hostLength > uint.MaxValue)
-            throw new XisoFileTooLargeException(fileName, hostLength);
-        if (hostLength > Array.MaxLength)
-            throw new IOException(
-                $"Host file '{hostFile}' is too large to copy into an image in one operation ({hostLength} bytes).");
-
-        byte[] data = new byte[(int)hostLength];
-        int readTotal = 0;
-        while (readTotal < data.Length)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int read = input.Read(data, readTotal, Math.Min(1 << 20, data.Length - readTotal));
-            if (read <= 0)
-                throw new IOException($"Host file '{hostFile}' changed size while being read.");
-            readTotal += read;
-        }
-
-        if (input.ReadByte() != -1 || input.Length != hostLength)
-            throw new IOException($"Host file '{hostFile}' changed size while being read.");
-        return data;
-    }
-
-    private static byte[] ReadSourceFileForPatch(ISourceFilesystem sourceFilesystem, string storePath,
-        string fileName, long length, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (length < 0)
-            throw new InvalidDataException($"Source filesystem reported a negative length for '{storePath}'.");
-        if (length > uint.MaxValue)
-            throw new XisoFileTooLargeException(fileName, length);
-        if (length > Array.MaxLength)
-        {
-            throw new IOException(
-                $"Source file '{storePath}' is too large to copy into an image in one operation ({length} bytes).");
-        }
-
-        using Stream input = sourceFilesystem.OpenRead(storePath);
-        if (input.CanSeek && input.Length != length)
-        {
-            throw new IOException(
-                $"Source file '{storePath}' changed size while copying into the image (expected {length} bytes, now {input.Length}).");
-        }
-
-        byte[] data = new byte[(int)length];
-        int readTotal = 0;
-        while (readTotal < data.Length)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int read = input.Read(data, readTotal, Math.Min(1 << 20, data.Length - readTotal));
-            if (read <= 0)
-                throw new IOException($"Source file '{storePath}' changed size while being read.");
-            readTotal += read;
-        }
-
-        if (input.ReadByte() != -1)
-            throw new IOException($"Source file '{storePath}' changed size while being read.");
-        return data;
-    }
-
-    private static byte[] ReadStreamForPatch(Stream sourceStream, string fileName,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(sourceStream);
-        cancellationToken.ThrowIfCancellationRequested();
-        long knownLength = -1;
-        if (sourceStream.CanSeek)
-        {
-            knownLength = sourceStream.Length - sourceStream.Position;
-            if (knownLength < 0)
-                knownLength = 0;
-            if (knownLength > uint.MaxValue)
-                throw new XisoFileTooLargeException(fileName, knownLength);
-            if (knownLength > Array.MaxLength)
-            {
-                throw new IOException(
-                    $"Source stream is too large to copy into an image in one operation ({knownLength} bytes).");
-            }
-        }
-
-        using MemoryStream buffer = knownLength is >= 0 and <= int.MaxValue
-            ? new MemoryStream((int)knownLength)
-            : new MemoryStream();
-        byte[] chunk = new byte[65536];
-        long total = 0;
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int read = sourceStream.Read(chunk, 0, chunk.Length);
-            if (read <= 0)
-                break;
-            total += read;
-            if (total > Array.MaxLength)
-            {
-                throw new IOException(
-                    "Source stream is too large to copy into an image in one operation.");
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return buffer.ToArray();
-    }
-
     private sealed class PatchFileSource
     {
         private readonly Func<Stream> _openRead;
@@ -1297,6 +1243,22 @@ public static class XisoPatcher
         internal static PatchFileSource FromSourceFile(ISourceFilesystem sourceFilesystem, string storePath)
         {
             return new PatchFileSource(storePath, () => sourceFilesystem.OpenRead(storePath), validate: null);
+        }
+
+        internal static PatchFileSource FromSeekableStream(Stream stream, long start, long length,
+            string displayName)
+        {
+            return new PatchFileSource(displayName,
+                () => new BoundedSubStream(stream, start, length, ownsParent: false),
+                expected =>
+                {
+                    if (stream.CanSeek && stream.Length - start != expected)
+                    {
+                        throw new IOException(
+                            $"Source stream '{displayName}' changed size while copying into the image " +
+                            $"(expected {expected} bytes, now {stream.Length - start}).");
+                    }
+                });
         }
     }
 
@@ -1393,37 +1355,37 @@ public static class XisoPatcher
         bool Reallocated);
 
     private static ReplaceFilePlan PlanReplaceFile(PatchSpace space, SectorLayout layout, long discLseek,
-        string canonicalParent, EntryInfo existing, byte[] newData, string internalPath)
+        string canonicalParent, EntryInfo existing, long newLength, string internalPath)
     {
         FileSectorExtent parent = FindDirExtent(layout, canonicalParent, internalPath);
         uint oldSectors = SectorAllocator.RequiredSectors(existing.FileSize);
-        uint need = SectorAllocator.RequiredSectors((ulong)newData.Length);
+        uint need = SectorAllocator.RequiredSectors((ulong)newLength);
         if (need > oldSectors)
         {
-            uint target = space.AllocateOrThrow(need, (ulong)newData.Length);
+            uint target = space.AllocateOrThrow(need, (ulong)newLength);
             return new ReplaceFilePlan(discLseek, parent, oldSectors, target, need, Reallocated: true);
         }
 
         // need == oldSectors == 0: the old StartSector dangles (writer convention
-        // for empty files) — FileSize 0 is never dereferenced, so touch nothing.
+        // for empty files) - FileSize 0 is never dereferenced, so touch nothing.
         return new ReplaceFilePlan(discLseek, parent, oldSectors, existing.StartSector, oldSectors,
             Reallocated: false);
     }
 
-    private static void ReplaceFile(PatchTransaction tx, ReplaceFilePlan plan, byte[] newData,
-        string canonicalParent, string fileName, EntryInfo existing, XisoPatchOptions options,
+    private static void ReplaceFile(PatchTransaction tx, ReplaceFilePlan plan, PatchFileSource source,
+        long newLength, string canonicalParent, string fileName, EntryInfo existing, XisoPatchOptions options,
         string progressPath)
     {
         if (plan.WriteSpanSectors > 0)
         {
             EnterPatchPhase("data", options);
-            WriteSectorsWithProgress(tx, plan.DiscLseek, plan.TargetSector, newData, plan.WriteSpanSectors,
-                options.Progress, progressPath);
+            WritePatchSourceToTransaction(tx, plan.DiscLseek, plan.TargetSector, plan.WriteSpanSectors,
+                source, newLength, fileName, options.Progress, progressPath, options.CancellationToken);
         }
 
         EnterPatchPhase("table", options);
         PatchEntryRecord(tx, plan.DiscLseek, plan.Parent, fileName, plan.TargetSector,
-            (uint)newData.Length, canonicalParent);
+            (uint)newLength, canonicalParent);
 
         if (plan.Reallocated && plan.OldSectors > 0)
         {
@@ -1444,19 +1406,20 @@ public static class XisoPatcher
         long HeaderBase,
         FileSectorExtent? Grandparent,
         string? GrandparentPath,
-        string? ParentEntryName);
+        string? ParentEntryName,
+        string FileName);
 
     private static AddFilePlan PlanAddFile(PatchSpace space, SectorLayout layout, long discLseek,
-        string canonicalParent, string fileName, byte[] newData,
+        string canonicalParent, string fileName, long newLength,
         List<DirectoryEntryTableWriter.DirectoryTableEntry> siblings, string internalPath)
     {
         FileSectorExtent parent = FindDirExtent(layout, canonicalParent, internalPath);
         List<DirectoryEntryTableWriter.DirectoryTableEntry> tableEntries = new(siblings);
 
-        uint dataSectors = SectorAllocator.RequiredSectors((ulong)newData.Length);
-        uint dataSector = space.AllocateOrThrow(dataSectors, (ulong)newData.Length);
+        uint dataSectors = SectorAllocator.RequiredSectors((ulong)newLength);
+        uint dataSector = space.AllocateOrThrow(dataSectors, (ulong)newLength);
         tableEntries.Add(new DirectoryEntryTableWriter.DirectoryTableEntry(
-            fileName, false, dataSector, (uint)newData.Length));
+            fileName, false, dataSector, (uint)newLength));
 
         AvlNode? table;
         try
@@ -1499,17 +1462,17 @@ public static class XisoPatcher
         }
 
         return new AddFilePlan(discLseek, parent, dataSector, dataSectors, tableBytes, newTableSize,
-            tableTarget, moved, headerBase, grandparent, grandparentPath, parentEntryName);
+            tableTarget, moved, headerBase, grandparent, grandparentPath, parentEntryName, fileName);
     }
 
-    private static void AddFile(PatchTransaction tx, AddFilePlan plan, byte[] newData,
-        XisoPatchOptions options, string progressPath)
+    private static void AddFile(PatchTransaction tx, AddFilePlan plan, PatchFileSource source,
+        long newLength, XisoPatchOptions options, string progressPath)
     {
-        if (newData.Length > 0)
+        if (newLength > 0)
         {
             EnterPatchPhase("data", options);
-            WriteSectorsWithProgress(tx, plan.DiscLseek, plan.DataSector, newData, plan.DataSectors,
-                options.Progress, progressPath);
+            WritePatchSourceToTransaction(tx, plan.DiscLseek, plan.DataSector, plan.DataSectors,
+                source, newLength, plan.FileName, options.Progress, progressPath, options.CancellationToken);
         }
 
         EnterPatchPhase("table", options);
@@ -1773,7 +1736,7 @@ public static class XisoPatcher
                 return e;
         }
 
-        throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+        throw XisoPathErrors.NotFound(internalPath, $"Path not found in XISO: {internalPath}");
     }
 
     private static string ResolveCanonicalParentPath(Stream imageStream, string imageLabel, string[] segments,
@@ -1798,7 +1761,7 @@ public static class XisoPatcher
             }
 
             if (match == null)
-                throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+                throw XisoPathErrors.NotFound(internalPath, $"Path not found in XISO: {internalPath}");
             current = current.Equals("/", StringComparison.Ordinal) ? "/" + match : current + "/" + match;
         }
 
@@ -1854,26 +1817,19 @@ public static class XisoPatcher
         return segments;
     }
 
-    private static void ApplyXbeMediaPatch(string fileName, byte[] data)
+    private static void ApplyMediaEnablePatternToBuffer(byte[] buffer, int length)
     {
-        // Same gate and byte edit as XisoWriter.WriteFileData: patch every occurrence
-        // of the media-enable pattern so a copied-in .xbe boots like a packed one.
-        if (!Logger.MediaEnable || fileName.Length < 4 ||
-            !string.Equals(fileName[^4..], ".xbe", StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        BoyerMoore bm = new(Constants.MediaEnable);
-        bm.Init();
+        ReadOnlySpan<byte> pattern = Constants.MediaEnable;
+        Span<byte> span = buffer.AsSpan(0, length);
         int pos = 0;
-        while (pos < data.Length)
+        while (pos <= length - pattern.Length)
         {
-            int found = bm.Search(data, pos, data.Length - pos);
+            int found = span[pos..].IndexOf(pattern);
             if (found < 0)
                 break;
-            data[found + Constants.MediaEnableBytePos] = Constants.MediaEnableByte;
-            pos = found + Constants.MediaEnableLength;
+            int index = pos + found;
+            buffer[index + Constants.MediaEnableBytePos] = Constants.MediaEnableByte;
+            pos = index + pattern.Length;
         }
     }
 
@@ -1897,33 +1853,6 @@ public static class XisoPatcher
         BinaryPrimitives.WriteUInt32LittleEndian(buf[..4], rootSector);
         BinaryPrimitives.WriteUInt32LittleEndian(buf[4..], rootSize);
         tx.Write(headerBase + Constants.HeaderDataLength, buf);
-    }
-
-    private static void WriteSectorsWithProgress(PatchTransaction tx, long discLseek, uint startSector,
-        byte[] data, uint spanSectors, IProgress<ProgressInfo>? progress, string progressPath)
-    {
-        long spanBytes = (long)spanSectors * Constants.SectorSize;
-        if (data.Length > spanBytes)
-            throw new ArgumentException("Data does not fit the sector span.", nameof(data));
-
-        long baseOffset = discLseek + ((long)startSector * Constants.SectorSize);
-        int offset = 0;
-        while (offset < data.Length)
-        {
-            // TX writes are chunked and cancellation-checked internally.
-            int count = Math.Min(65536, data.Length - offset);
-            tx.Write(baseOffset + offset, data.AsSpan(offset, count));
-            offset += count;
-            progress?.Report(new ProgressInfo(
-                ProgressInfoType.FileProgress,
-                Count: data.Length,
-                Path: progressPath,
-                Sector: startSector,
-                Size: offset));
-        }
-
-        if (spanBytes > data.Length)
-            tx.Wipe(baseOffset + data.Length, spanBytes - data.Length, Constants.PadByte);
     }
 
     private static void WipeSectors(PatchTransaction tx, long discLseek, uint startSector, uint sectors) =>
@@ -2070,10 +1999,10 @@ public static class XisoPatcher
         foreach (string segment in parentSegments)
         {
             if (!current.Children.TryGetValue(segment, out PatchNode? next))
-                throw new InvalidDataException($"Path not found in XISO: {contextPath}");
+                throw XisoPathErrors.NotFound(contextPath, $"Path not found in XISO: {contextPath}");
             if (!next.IsDirectory)
             {
-                throw new InvalidDataException(
+                throw XisoPathErrors.NotFound(contextPath,
                     $"Path not found in XISO: {contextPath} ('{next.CanonicalPath}' is not a directory).");
             }
 
@@ -2284,10 +2213,12 @@ public static class XisoPatcher
                 foreach (string segment in segments[..^1])
                 {
                     if (!current.Children.TryGetValue(segment, out PatchNode? next))
-                        throw new InvalidDataException($"Path not found in XISO: {internalPath}");
+                        throw XisoPathErrors.NotFound(internalPath, $"Path not found in XISO: {internalPath}");
                     if (!next.IsDirectory)
-                        throw new InvalidDataException(
+                    {
+                        throw XisoPathErrors.NotFound(internalPath,
                             $"Path not found in XISO: {internalPath} ('{next.CanonicalPath}' is not a directory).");
+                    }
                     LoadDirectoryChildren(planStream, target.Label, dirExtents, next);
                     current = next;
                 }
@@ -2421,70 +2352,38 @@ public static class XisoPatcher
         if (expected == 0 && spanBytes == 0)
             return;
 
-        bool isXbe = Logger.MediaEnable && write.Node.Name.Length >= 4 &&
-                     string.Equals(write.Node.Name[^4..], ".xbe", StringComparison.OrdinalIgnoreCase);
-        long targetOffset = discLseek + ((long)write.TargetSector * Constants.SectorSize);
-        if (isXbe)
-        {
-            byte[] data = ReadPatchFileBytes(write.Source, expected, cancellationToken);
-            ApplyXbeMediaPatch(write.Node.Name, data);
-            WriteSectorsWithProgress(tx, discLseek, write.TargetSector, data, spanSectors,
-                progress, write.Node.CanonicalPath.Replace('\\', '/'));
-            return;
-        }
-
+        string progressPath = write.Node.CanonicalPath.Replace('\\', '/');
         if (expected == 0)
         {
-            tx.Wipe(targetOffset, spanBytes, Constants.PadByte);
+            tx.Wipe(discLseek + ((long)write.TargetSector * Constants.SectorSize), spanBytes, Constants.PadByte);
             return;
         }
 
-        byte[] buffer = new byte[65536];
-        long copied = 0;
-        string progressPath = write.Node.CanonicalPath.Replace('\\', '/');
-        using Stream input = write.Source.OpenRead();
-        if (input.CanSeek && input.Length != expected)
-        {
-            throw new IOException(
-                $"Source file '{write.Source.DisplayName}' changed size while copying into the image " +
-                $"(expected {expected} bytes, now {input.Length}).");
-        }
-
-        while (copied < expected)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            int toRead = (int)Math.Min(buffer.Length, expected - copied);
-            int read = input.Read(buffer, 0, toRead);
-            if (read <= 0)
-            {
-                throw new IOException(
-                    $"Source file '{write.Source.DisplayName}' changed size while copying into the image.");
-            }
-
-            tx.Write(targetOffset + copied, buffer.AsSpan(0, read));
-            copied += read;
-            progress?.Report(new ProgressInfo(
-                ProgressInfoType.FileProgress,
-                Count: expected,
-                Path: progressPath,
-                Sector: write.TargetSector,
-                Size: copied));
-        }
-
-        if (spanBytes > copied)
-            tx.Wipe(targetOffset + copied, spanBytes - copied, Constants.PadByte);
+        WritePatchSourceToTransaction(tx, discLseek, write.TargetSector, spanSectors, write.Source, expected,
+            write.Node.Name, progress, progressPath, cancellationToken);
     }
 
-    private static byte[] ReadPatchFileBytes(PatchFileSource source, long expected,
+    private static void WritePatchSourceToTransaction(
+        PatchTransaction tx,
+        long discLseek,
+        uint targetSector,
+        uint spanSectors,
+        PatchFileSource source,
+        long expected,
+        string fileName,
+        IProgress<ProgressInfo>? progress,
+        string progressPath,
         CancellationToken cancellationToken)
     {
-        if (expected > Array.MaxLength)
-        {
+        long spanBytes = (long)spanSectors * Constants.SectorSize;
+        if (expected > spanBytes)
             throw new IOException(
-                $"Source file '{source.DisplayName}' is too large to copy into an image in one operation ({expected} bytes).");
-        }
+                $"Source file '{source.DisplayName}' does not fit the planned sector span ({expected} > {spanBytes} bytes).");
 
-        cancellationToken.ThrowIfCancellationRequested();
+        bool isXbe = Logger.MediaEnable && fileName.Length >= 4 &&
+                     string.Equals(fileName[^4..], ".xbe", StringComparison.OrdinalIgnoreCase);
+        long targetOffset = discLseek + ((long)targetSector * Constants.SectorSize);
+        long written = 0;
         using Stream input = source.OpenRead();
         if (input.CanSeek && input.Length != expected)
         {
@@ -2493,20 +2392,121 @@ public static class XisoPatcher
                 $"(expected {expected} bytes, now {input.Length}).");
         }
 
-        byte[] data = new byte[(int)expected];
-        int total = 0;
-        while (total < data.Length)
+        ProcessPatchSource(input, source.DisplayName, expected, isXbe,
+            (buffer, offset, count) =>
+            {
+                tx.Write(targetOffset + written, buffer.AsSpan(offset, count));
+                written += count;
+                progress?.Report(new ProgressInfo(
+                    ProgressInfoType.FileProgress,
+                    Count: expected,
+                    Path: progressPath,
+                    Sector: targetSector,
+                    Size: written));
+            },
+            cancellationToken);
+
+        if (written != expected)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int read = input.Read(data, total, Math.Min(1 << 20, data.Length - total));
-            if (read <= 0)
-                throw new IOException($"Source file '{source.DisplayName}' changed size while being read.");
-            total += read;
+            throw new IOException(
+                $"Source file '{source.DisplayName}' changed size while copying into the image " +
+                $"(expected {expected} bytes, wrote {written}).");
         }
 
+        if (spanBytes > expected)
+            tx.Wipe(targetOffset + expected, spanBytes - expected, Constants.PadByte);
+    }
+
+    private static long CopyPatchedStream(Stream input, string displayName, long expected,
+        Stream output, CancellationToken cancellationToken)
+    {
+        long written = 0;
+        ProcessPatchSource(input, displayName, expected, patchMediaEnable: true,
+            (buffer, offset, count) =>
+            {
+                output.Write(buffer, offset, count);
+                written += count;
+            },
+            cancellationToken);
+        return written;
+    }
+
+    private static void ProcessPatchSource(
+        Stream input,
+        string displayName,
+        long expected,
+        bool patchMediaEnable,
+        Action<byte[], int, int> sink,
+        CancellationToken cancellationToken)
+    {
+        if (!patchMediaEnable)
+        {
+            byte[] buffer = new byte[65536];
+            long copied = 0;
+            while (copied < expected)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int toRead = (int)Math.Min(buffer.Length, expected - copied);
+                int read = input.Read(buffer, 0, toRead);
+                if (read <= 0)
+                {
+                    throw new IOException(
+                        $"Source file '{displayName}' changed size while copying into the image.");
+                }
+
+                sink(buffer, 0, read);
+                copied += read;
+            }
+
+            if (input.ReadByte() != -1)
+            {
+                throw new IOException(
+                    $"Source file '{displayName}' changed size while copying into the image.");
+            }
+
+            return;
+        }
+
+        // Bounded media-enable patch scan: keep the last 7 bytes between chunks
+        // so the 8-byte pattern can straddle read boundaries without buffering
+        // the whole file.
+        byte[] work = new byte[65536 + Constants.MediaEnableLength - 1];
+        int carry = 0;
+        long consumed = 0;
+        while (consumed < expected)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int toRead = (int)Math.Min(65536, expected - consumed);
+            int read = input.Read(work, carry, toRead);
+            if (read <= 0)
+            {
+                throw new IOException(
+                    $"Source file '{displayName}' changed size while copying into the image.");
+            }
+
+            consumed += read;
+            int total = carry + read;
+            if (total >= Constants.MediaEnableLength)
+            {
+                ApplyMediaEnablePatternToBuffer(work, total);
+                int emit = total - (Constants.MediaEnableLength - 1);
+                sink(work, 0, emit);
+                Buffer.BlockCopy(work, emit, work, 0, Constants.MediaEnableLength - 1);
+                carry = Constants.MediaEnableLength - 1;
+            }
+            else
+            {
+                carry = total;
+            }
+        }
+
+        if (carry > 0)
+            sink(work, 0, carry);
         if (input.ReadByte() != -1)
-            throw new IOException($"Source file '{source.DisplayName}' changed size while being read.");
-        return data;
+        {
+            throw new IOException(
+                $"Source file '{displayName}' changed size while copying into the image.");
+        }
     }
 
     private static void WipeExcluding(PatchTransaction tx, long discLseek, SectorWipe wipe,

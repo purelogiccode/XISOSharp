@@ -127,6 +127,8 @@ public static class XisoRanges
                     }
 
                     long cur = isoOffset + rootOffset + offset;
+                    string tableContext = "directory table";
+                    ValidateEntryHeaderBounds(isoFs, cur, offset, rootSize, tableContext);
                     long curOffset = cur / SectorSize;
                     long curSize = (rootSize - offset + SectorSize - 1) / SectorSize;
                     for (long i = curOffset; i < curOffset + curSize; i++) sysSectors.Add((uint)i);
@@ -150,6 +152,7 @@ public static class XisoRanges
                     uint entrySize = ReadUInt(isoFs);
                     bool isDirectory = ((byte)isoFs.ReadByte() & 0x10) != 0;
                     byte nameLength = (byte)isoFs.ReadByte();
+                    ValidateEntryNameBounds(isoFs, cur, offset, rootSize, nameLength, tableContext);
                     byte[] nameBuf = new byte[nameLength];
                     if (nameLength > 0)
                     {
@@ -243,6 +246,38 @@ public static class XisoRanges
         long fileOffset = (isoOffset + entry.EntryOffset) / SectorSize;
         long fileSize = (entry.EntrySize + SectorSize - 1) / SectorSize;
         for (long i = fileOffset; i < fileOffset + fileSize; i++) fileSectors.Add((uint)i);
+    }
+
+    private static void ValidateEntryHeaderBounds(Stream isoFs, long pos, long offset, uint dirSize,
+        string context)
+    {
+        if ((ulong)offset + Constants.FilenameOffset > dirSize)
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry at '{context}': entry header at offset {offset} exceeds directory table size {dirSize}.");
+        }
+
+        if (pos < 0 || pos > isoFs.Length - Constants.FilenameOffset)
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry at '{context}': entry header at offset {offset} (seek {pos}) points outside the image (length {isoFs.Length}).");
+        }
+    }
+
+    private static void ValidateEntryNameBounds(Stream isoFs, long pos, long offset, uint dirSize,
+        int nameLength, string context)
+    {
+        if ((ulong)offset + Constants.FilenameOffset + (ulong)nameLength > dirSize)
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry at '{context}': filename at offset {offset} (length {nameLength}) exceeds directory table size {dirSize}.");
+        }
+
+        if (pos < 0 || pos > isoFs.Length - Constants.FilenameOffset - nameLength)
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry at '{context}': filename at offset {offset} (length {nameLength}) points outside the image (length {isoFs.Length}).");
+        }
     }
 
     private static void ValidateExtent(Stream isoFs, long isoOffset, long entryOffset, uint entrySize,
@@ -542,6 +577,9 @@ public static class XisoRanges
                             $"invalid TOC entry at '{dirPath}': table offset {offset} (seek {pos}) points outside the image (length {isoFs.Length}).");
                     }
 
+                    string entryContext = dirPath.Length == 0 ? "/" : dirPath;
+                    ValidateEntryHeaderBounds(isoFs, pos, offset, dirSize, entryContext);
+
                     isoFs.Seek(pos, SeekOrigin.Begin);
 
                     ushort leftChild = ReadUShort(isoFs);
@@ -564,6 +602,7 @@ public static class XisoRanges
                     uint entrySize = ReadUInt(isoFs);
                     byte attributes = (byte)isoFs.ReadByte();
                     byte nameLength = (byte)isoFs.ReadByte();
+                    ValidateEntryNameBounds(isoFs, pos, offset, dirSize, nameLength, entryContext);
                     byte[] nameBuf = new byte[nameLength];
                     if (nameLength > 0)
                     {

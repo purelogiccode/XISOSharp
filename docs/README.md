@@ -137,7 +137,7 @@ sit at the repository root with no grouping folders.
 | `XISOSharp.Tests` | xUnit test suite |
 | `XISOSharp.Benchmarks` | BenchmarkDotNet benchmarks (AVL tree, Boyer-Moore, sector math + end-to-end pack/list/extract/hash/CISO/CCI/large-image I/O) |
 | `XISOSharp.BattleTests` | CLI-vs-reference oracle harness (`extract-xiso` / `xdvdfs` / `xboxkit`) |
-| `XISOSharp.Fuzz` | Mutation fuzzer (TOC, CISO, CCI, ZAR, STFS, XBE/XEX) |
+| `XISOSharp.Fuzz` | Mutation fuzzer (ISO/split/CISO/CCI/GOD/ZAR/STFS, copy-in planner, DAT XML/gzip, stream/device and unified adapters) |
 | `XISOSharp.AotSmoke` | NativeAOT publish/run smoke check |
 | `XISOSharp.TestDataGenerator` | Deterministic `TestData/` fixture and public synthetic corpus generator |
 | `XISOSharp.Sample` | Library walkthrough console app |

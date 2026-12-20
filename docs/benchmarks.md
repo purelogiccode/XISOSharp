@@ -48,6 +48,16 @@ All values are the BenchmarkDotNet mean after at least three measured
 iterations. `Pack`/`CisoCompress`/`CciCompress` include writing the output file;
 `Extract` includes creating the destination tree on disk.
 
+The copy-in benchmarks (`CopyInHostFile`, `CopyInSeekableStream`,
+`CopyInNonSeekableStream`, `CopyInDirectory`) stream a 16 MiB host source into a
+cloned base ISO; `[MemoryDiagnoser]` reports their bounded allocations (64 KiB
+stream buffers, plus a temp-file spool for the non-seekable case). Refresh them
+locally with:
+
+```powershell
+dotnet run --project XISOSharp.Benchmarks -c Release -- --filter "*CopyIn*" --exporters markdown
+```
+
 ## CLI comparison
 
 Command (script in the repository):

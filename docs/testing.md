@@ -58,6 +58,7 @@ Highlights:
 | Reader gap-closers (multi-sector tables, disc probes, device errors, sentinels) | `XisoCoverageTests.cs` |
 | Legacy interop (reference extract-xiso legacy-layout images via `llCompat` extract/list/rewrite) | `XisoLegacyInteropTests.cs` |
 | In-place patching (file replace/add, recursive directory merge, table moves, errors, backup, `.xbe`, `--copy-in` CLI) | `XisoPatcherTests.cs` |
+| Architecture &amp; hardening batch (unified `IXisoImage`/`IXisoExplorer` over ISO/split/CISO/CCI/GOD/ZAR/STFS, typed path misses, bounded copy-in allocation, XboxKit #4/#5 synthetic fixtures) | `ArchitectureHardeningBatchTests.cs` |
 | Extraction robustness (truncation errors, file context, `--continue-on-error`, CLI) | `ExtractRobustnessTests.cs` |
 | XISO → ZAR conversion (extract round-trip, zstd ratio gate, reader hashes, `removeUpdate`, offsets, `zarchive.exe` interop) | `XisoZarConvertTests.cs` |
 | ZAR input (list/extract/checksum/convert, depth-bound rejection, pre-sized exact extraction) | `ZarInputTests.cs` |
@@ -150,8 +151,12 @@ create round-trip.
 ## Benchmarks
 
 - In-process: `dotnet run --project XISOSharp.Benchmarks -c Release -- --filter
-  "*XisoEndToEnd*"` covers pack, open/list, hash, extract, CISO, CCI and random
-  reads.
+  "*XisoEndToEnd*"` covers pack, open/list, hash, extract, CISO, CCI, random
+  reads and bounded copy-in (`CopyInHostFile`, `CopyInSeekableStream`,
+  `CopyInNonSeekableStream`, `CopyInDirectory`).
+- Allocation checks: `ArchitectureHardeningBatchTests` asserts bounded
+  allocations for 16 MiB single-file and 8 MiB seekable/non-seekable stream
+  copy-in (`GC.GetAllocatedBytesForCurrentThread`).
 - End-to-end CLI comparison: `pwsh -File scripts/bench-compare.ps1 -Iterations 2
   -SizeMiB 1024` compares create/extract against `extract-xiso` and `xdvdfs`.
 - Numbers, hardware and caveats are recorded in [Benchmarks](benchmarks.md).
@@ -241,6 +246,23 @@ cannot occur), mid-copy I/O races, ACL-only permission paths, volume
 re-checks after a successful entry lookup, and legacy degenerate table
 shapes neither writer emits.
 
+## Mutation fuzzing
+
+`XISOSharp.Fuzz` is a bounded, deterministic mutation fuzzer over synthetic
+fixtures (no copyrighted game data). It mutates/truncates ISO, CISO, CCI, ZAR,
+GOD, STFS and XML/gzip DAT inputs and drives every read/write surface:
+
+```bash
+dotnet run --project XISOSharp.Fuzz/XISOSharp.Fuzz.csproj -c Release -- --seconds 120 --seed 20261101
+```
+
+Targets cover plain/container image reads (`XisoImageSource.OpenRead`/
+`OpenBlockDevice`), `XisoExplorer`, `XisoImageFactory`, ZAR entry traversal and
+virtual images, `StfsImage`/`StfsPackage` trees and validation, DAT parsing, and
+the `XisoPatcher` planner (malformed/internal paths, directory copy dry-runs,
+table relocation/no-space/case-collision planning). Only documented
+format/I/O/argument failures are accepted; anything else fails the run.
+
 ## Benchmarks
 
 `XISOSharp.Benchmarks` uses BenchmarkDotNet (`[MemoryDiagnoser]`) for:
@@ -250,7 +272,7 @@ shapes neither writer emits.
 | `AvlTreeBenchmarks` | AVL insert performance |
 | `BoyerMooreBenchmarks` | Pattern search performance |
 | `NumSectorsBenchmarks` | Sector math |
-| `XisoEndToEndBenchmarks` | Pack, open/list, full-image hash, CISO compress/decompress |
+| `XisoEndToEndBenchmarks` | Pack, open/list, full-image hash, CISO/CCI compress/decompress, random read, and single-file/stream/recursive-directory copy-in |
 
 ```bash
 dotnet run --project XISOSharp.Benchmarks -c Release

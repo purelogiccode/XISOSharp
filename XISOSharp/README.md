@@ -211,9 +211,45 @@ XisoWriter.CreateXiso("source_folder", "output_folder", null, null, out _, "game
 Namespaces: core operations live in `XISOSharp`; data models, records, and enums
 (`UnpackOptions`, `ProgressInfo`, `ExplorerNode`, `XisoExplorerOptions`,
 `ProcessRunResult`, `AuditResult`, …) live in `XISOSharp.Models`; interfaces
-(`IBlockDevice`, `IFilesystem`) live in `XISOSharp.Interfaces`. Add
-`using XISOSharp.Models;` (and `using XISOSharp.Interfaces;`) alongside
-`using XISOSharp;` in consuming code.
+(`IBlockDevice`, `IFilesystem`, `IXisoImage`, `IXisoExplorer`) live in
+`XISOSharp.Interfaces`. Add `using XISOSharp.Models;` (and
+`using XISOSharp.Interfaces;`) alongside `using XISOSharp;` in consuming code.
+
+### Unified image abstraction (`IXisoImage`, `IXisoExplorer`)
+
+`XisoImageFactory.Open` / `TryOpen` returns the same read-only `IXisoImage`
+contract for every supported source: plain/split ISO, CISO, CCI, GOD/SVOD and
+ZAR (adapted by `XisoImage`, including the ZAR virtual sector view) and
+single-file XBLA/XBLIG STFS packages (adapted by `StfsImage`). `XisoImage` and
+`XisoExplorer` implement `IXisoImage`/`IXisoExplorer`; `IXisoExplorer` exposes
+source/format/length/volume metadata, `List`/`ListChildren`/`ListFlat`, node
+lookup (`GetNode`/`TryGetNode`), bounded streams (`OpenReadStream`/
+`TryOpenReadStream`), `ReadFile` (whole file and bounded range), `CopyOut`,
+per-file hashing and XBE/XEX parsing. `IXisoImage` adds `IsOptimized`,
+`GetTitleInfo`, `Extract`, `ComputeImageHash` (null for STFS, which has no
+sector image) and `Validate`.
+
+```csharp
+using XISOSharp.Interfaces;
+
+using IXisoImage image = XisoImageFactory.Open(path); // ISO/CISO/CCI/GOD/ZAR/STFS
+Console.WriteLine($"{image.Format} {image.Length}");
+byte[] readme = image.ReadFile("/readme.txt");
+TitleInfo? title = image.GetTitleInfo();
+AuditResult? audit = image.Validate();
+
+if (!XisoImageFactory.TryOpen(path, out IXisoImage? opened))
+    Console.WriteLine("Unsupported or invalid image.");
+```
+
+Path-miss diagnostics are typed without changing legacy exceptions:
+`XisoReader`/`XisoExplorer`/`XisoImage`/`XisoZarchive`/`XisoPatcher` still throw
+`InvalidDataException` with the historical messages, now carrying metadata read
+by `XisoPathErrors.IsPathNotFound(exception, out string? internalPath)`. New
+adapter APIs (`StfsImage`) throw `XisoPathNotFoundException` (derives
+`IOException`, exposes `InternalPath`); `XisoPathErrors` classifies both forms.
+`XisoImage.Open` still refuses STFS with `NotSupportedException`; use
+`XisoImageFactory.Open`/`XisoImage.OpenAny` or `StfsImage.Open`.
 
 ### XisoReader
 
@@ -352,18 +388,27 @@ lifetime (VFS/mount mode), where operations are serialized by an internal lock a
 case-insensitive.
 
 ```csharp
-public sealed class XisoExplorer : IDisposable
+public sealed class XisoExplorer : IDisposable, IXisoExplorer
 {
     public XisoExplorer(string isoPath); // fail fast: ArgumentException / FileNotFoundException / XisoFormatException
     public XisoExplorer(string isoPath, XisoExplorerOptions options); // KeepOpen / Share (FileShare)
     public string IsoPath { get; }
+    public string SourcePath { get; }   // IXisoExplorer alias of IsoPath
+    public XisoImageFormat Format { get; }
+    public long Length { get; }
     public XisoExplorerOptions Options { get; }
     public VolumeInfo Volume { get; }
     public bool IsKeepOpen { get; }
+    public IReadOnlyList<ExplorerNode> List(string internalPath = "/");
     public IReadOnlyList<ExplorerNode> ListChildren(string internalPath);
+    public IReadOnlyList<ExplorerNode> ListFlat(string internalPath = "/");
     public ExplorerNode? GetNode(string internalPath); // synthetic "/" root; null when missing
+    public bool TryGetNode(string internalPath, out ExplorerNode? node);
     public Stream OpenReadStream(string internalPath); // bounded to the file size; InvalidDataException on dir/missing
     public Stream OpenReadStream(ExplorerNode node);   // ArgumentException when the node is a directory
+    public bool TryOpenReadStream(string internalPath, out Stream? stream);
+    public byte[] ReadFile(string internalPath);
+    public int ReadFile(string internalPath, Span<byte> buffer, long fileOffset);
     public void CopyOut(string internalPath, string destPath, UnpackOptions? options = null,
         CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null);
     public string? ComputeHashHex(string internalPath, HashAlgorithmName algorithm); // null when missing
@@ -644,7 +689,7 @@ copy/wipe chunks.
 
 #### `CopyIn`
 
-Copies a host file or directory into an XISO image, modifying it in place: a file replaces the entry at `internalPath` when it exists, or adds a new file when only its parent directory exists; a directory merges recursively (existing subdirectories merge, existing files are replaced, new files and empty directories are added). A `.old` backup of the pre-patch image is written first (an existing backup is kept) unless `createBackup` is false.
+Copies a host file or directory into an XISO image, modifying it in place: a file replaces the entry at `internalPath` when it exists, or adds a new file when only its parent directory exists; a directory merges recursively (existing subdirectories merge, existing files are replaced, new files and empty directories are added). A `.old` backup of the pre-patch image is written first (an existing backup is kept) unless `createBackup` is false. Host files, `ISourceFilesystem` entries and caller streams are copied in bounded 64 KiB buffers (non-seekable streams spool through a temp file so planning still knows the length; `.xbe` media-enable patching scans incrementally across chunk boundaries) instead of materializing whole files in memory.
 
 ```csharp
 public static void CopyIn(string isoPath, string hostFile, string internalPath, bool createBackup = true)
@@ -1603,12 +1648,29 @@ public sealed class ExtractFileException : ExtractErrorException
 
 #### `XisoFormatException`
 
-Thrown when an XISO image has an invalid format — missing or corrupt header magic, truncated image, or sector pointers that exceed file bounds.
+Thrown when an XISO image has an invalid format - missing or corrupt header magic, truncated image, or sector pointers that exceed file bounds.
 
 ```csharp
 public class XisoFormatException : IOException
 {
     public XisoFormatException(string message)
+}
+```
+
+#### `XisoPathNotFoundException`
+
+Typed path-miss exception thrown by new adapter APIs such as `StfsImage` when an
+image-internal path does not exist. It derives from `IOException`, preserves the
+historical `Path not found: <path>` message and exposes `InternalPath`. Legacy
+sector-image APIs keep throwing `InvalidDataException` with the same message and
+attach the path in `Exception.Data`; use
+`XisoPathErrors.IsPathNotFound(exception, out string? path)` to classify either
+form without matching message text.
+
+```csharp
+public sealed class XisoPathNotFoundException : IOException
+{
+    public string InternalPath { get; }
 }
 ```
 
@@ -2051,6 +2113,7 @@ Its runtime dependencies beyond the .NET runtime are [ZArchiveSharp](https://www
 ## Performance
 
 - **2 MB read/write buffer** for file copy operations, configurable via `Constants.ReadWriteBufferSize`.
+- **Bounded copy-in streaming**: host files, `ISourceFilesystem` entries and streams copy through 64 KiB buffers (non-seekable streams spool to a delete-on-close temp file); `.xbe` media-enable scanning keeps a 7-byte carry instead of loading the file. `ArchitectureHardeningBatchTests` asserts bounded allocation for 16 MiB host/8 MiB stream copy-in and `XisoEndToEndBenchmarks` includes `CopyInHostFile`/`CopyInSeekableStream`/`CopyInNonSeekableStream`/`CopyInDirectory` with `[MemoryDiagnoser]`.
 - **Boyer-Moore search** for efficient `.xbe` media-enable pattern matching.
 - **AVL balanced tree** for O(log n) directory lookups during create/rewrite.
 - **Synchronous I/O** for maximum throughput; async overloads are provided for UI responsiveness, not I/O concurrency.

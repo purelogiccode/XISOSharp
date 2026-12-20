@@ -1,7 +1,7 @@
 # XISOSharp.Tests
 
 [![CI](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml/badge.svg)](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-2348-brightgreen)
+![Tests](https://img.shields.io/badge/tests-2541-brightgreen)
 [![.NET](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010%20%7C%2011-512BD4)](https://dotnet.microsoft.com/)
 [![xUnit](https://img.shields.io/badge/xUnit-2.9.3-blueviolet)](https://xunit.net/)
 [![Test SDK](https://img.shields.io/badge/test--sdk-18.13.0-blueviolet)](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk)
@@ -40,7 +40,7 @@ Unit tests for the XISOSharp.Core library. Uses xUnit to verify the correctness 
 - **Legacy interop** — images created by the reference extract-xiso (legacy layout) round-trip through `llCompat` extract/list/rewrite
 - **File copier** — `XisoFileCopier.CopyExact` size matrix, truncation counts, short-read stitching, pooled buffers, mid-copy cancel, per-chunk `FileProgress` on copy-out/unpack
 - **Filesystem destinations** — `IFilesystem`/`LocalFilesystem`/`MemoryFilesystem` semantics, generic `UnpackImage` byte-parity with the legacy disk unpack, resume/continue-on-error/cancel/truncation through custom destinations
-- **Image explorer** — `XisoExplorer` load/navigate/copy-out/hash/XEX/path helpers over `.iso` and `.cso` (engine behind the Tester's Explore tab)
+- **Image explorer** - `XisoExplorer` (and the `IXisoExplorer`/`IXisoImage` contracts) load/navigate/list-flat/read-file/copy-out/hash/XEX/path helpers over `.iso`/containers (engine behind the Tester's Explore tab)
 - **Image splitting** - `XisoSplitter` split/halves/join round-trips, sector alignment, guards, progress/cancel, `split`/`join` CLI verbs
 - **Container input** - `XisoImageSource` detection table (ISO/XISO/IMG/CISO/split CISO/CCI/split CCI/split ISO/ZAR), magic sniffing, `CciBlockDevice`, split-ISO seeks, and CCI/split-ISO/ZAR reader-verb parity with plain ISO
 - **CCI** - `XisoCci` single/split round-trips, default-path helpers, CLI `--format cci`, `--cci-level` (fast and HC), `--jobs` parity, `--cci-split`, multi-digit part discovery, `cci`/`uncci` aliases, and in-place refusal guards; `CisoTests` covers recompressing a CISO through the direct decompressed view
@@ -53,6 +53,7 @@ Unit tests for the XISOSharp.Core library. Uses xUnit to verify the correctness 
 - **Direct conversion pipelines (`INP-05`)** - `XisoConverter` library matrix (ISO/split/CISO/CCI/GOD/ZAR/STFS -> ISO/CISO/CCI/ZAR), lazy STFS `ISourceFilesystem`, `SkipSectors`/`PrependSectors`/`RemoveSystemUpdate`/FILETIME options, stream-to-stream API, and CLI `convert` options/validation/collision guards (`XisoConverterTests.cs`, `CliConvertPipelineTests.cs`)
 - **Per-operation log/policy isolation (`FIX-02`)** - explicit `XisoLogOptions` parameters/options across writer, reader, validator, skeleton, Redump, ZAR/CISO/CCI, splitter, remap and security/disc APIs; scoped sink `Quiet`/`RealQuiet`; concurrent media-enable/filter/quiet isolation (`PerOperationOptionsTests.cs`)
 - **Validation policy and sidecars (`ARC-02`/`ARC-04`/`DISC-04`/`DISC-06`)** - validator attribute/deterministic/layout/timestamp policies with structured issue details in JSON/reports and container-aware comparisons; PFI geometry + layer-break, DMI PFI CRC vs PVD wave, SS PSN data start/final, duplicate range-table, CPR_MAI and Media ID/XeMID cross-validation; lower-confidence DMI/SS fallback; synthetic XGD1/XGD2/XGD3 sectors; shared sidecar discovery/ambiguity rules and atomic dry-run/backup exports (`ValidationSidecarBatchTests.cs`)
+- **Architecture & hardening batch (`API-05`/`API-06`/`PERF-01`/`SEC-01`/`TEST-01`)** - unified `IXisoImage`/`IXisoExplorer` over ISO/split/CISO/CCI/GOD/ZAR/STFS with `XisoImageFactory` and `StfsImage`, typed path-miss diagnostics (`XisoPathNotFoundException`/`XisoPathErrors`) preserving legacy `InvalidDataException` metadata, bounded-allocation streaming copy-in (host/stream/non-seekable/`.xbe` chunk boundary), and synthetic XboxKit #4/#5 truncated-entry/extent-boundary/deep-cycle fixtures (`ArchitectureHardeningBatchTests.cs`)
 - **Redump input guard** - every redump mode (`--video`/`--random`/`--seed`/`--wipe`/`--trim`/`--petrify`/`--update`/`--zar`) refuses `.cci`/`.cso`, split-ISO and `.zar` inputs with a decompress/convert/join message while a plain ISO still runs; `MainViewModelTests` covers the bidirectional ZAR tab, `CliCommandsTests.Convert`/the GUI self-test cover the convert argv, and `NoBugReport`-tagged overwrite refusals are asserted too
 - **JSON output** - `--json` (schemaVersion 1) for `info`/`list`/`tree`/`checksum`/`sector-layout`/`ranges`/`filetime`/`xex-info`/`xbe-info`/`validate`/`version` plus batch/mutating reports (`extract`/`unpack`/`compress`/`decompress`/`convert`/`split`/`create`/`copy-in`/`copy-out`/mutation/repair/salvage/audit); `--progress-json` NDJSON events and `--report-json` files; stdout/stderr separation, multi-image list documents, CCI input, and golden schema/report assertions
 - **Preallocation / sequential I/O** - `IFilesystem.CreateFile(path, expectedLength)` pre-sizing, `LocalFilesystem`/`MemoryFilesystem` overrides, default-member fallback for custom stores, and entry sizes passed through extraction
@@ -95,7 +96,7 @@ Unit tests for the XISOSharp.Core library. Uses xUnit to verify the correctness 
 - **Xbox 360 metadata** - embedded `default.xex` XDBF/XSRC fields for GOD/STFS, thumbnail export and loose `.xex`/`.xbe` parsing
 - **Parallel collection verbs** - `--jobs 1..64` output/JSON parity for checksum/hash/file-hashes/verify-hashes/verify-dat/audit/batch extract/list/tree/rewrite; parallel copy-out directories and STFS `--jobs` acceptance
 - **Name/link/determinism policy** - 42-character Latin-1 rules, `--strict-names`, symlink follow/skip/reject, host-I/O diagnostics and deterministic rewrite FILETIME
-- **Counts** - 2348 passed / 1 opt-in skip on `net11.0`; 2270 / 1 on each of `net8.0`/`net9.0`/`net10.0`
+- **Counts** - 2541 passed / 4 skipped on `net11.0`; 2450 / 4 on each of `net8.0`/`net9.0`/`net10.0`
 
 ## Running Tests
 

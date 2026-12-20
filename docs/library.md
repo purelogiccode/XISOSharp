@@ -82,12 +82,14 @@ directly for CCI container validation.
 Core operations live in `XISOSharp`; data models, records, and enums
 (`UnpackOptions`, `ProcessRunResult`, `ExplorerNode`, `XisoExplorerOptions`,
 `VolumeInfo`, `EntryInfo`, `AuditResult`, `ProgressInfo`, `ExtractMode`, …) live in
-`XISOSharp.Models`; `IBlockDevice` / `IFilesystem` live in `XISOSharp.Interfaces`.
-Internal data structures stay in `XISOSharp.DataStructures`.
+`XISOSharp.Models`; `IBlockDevice` / `IFilesystem` / `IXisoImage` /
+`IXisoExplorer` live in `XISOSharp.Interfaces`. Internal data structures stay
+in `XISOSharp.DataStructures`.
 
 | Type | Purpose |
 |---|---|
 | [`XisoImage`](api-utilities.md#xisoimage) / `XisoImageHash` | Open-once disposable facade (list/read/extract/validate/title/hash, async wrappers) + full-image CRC32/MD5/SHA-1/SHA-256/SHA3-256 |
+| `IXisoImage` / `IXisoExplorer` / `XisoImageFactory` / `StfsImage` | Unified read-only image contract across ISO/split/CISO/CCI/GOD/ZAR (`XisoImage`) and XBLA/XBLIG STFS (`StfsImage`), with `XisoImageFactory.Open`/`TryOpen`; `XisoImage` and `XisoExplorer` implement the interfaces |
 | [`XisoReader`](api-xisoreader.md) | Verify, extract, list, tree, rewrite, info, `ls`, audit, repair, salvage, hash, per-file hash sidecars, copy-out, copy-in, checksum, filetime, split/join, loose XEX/XBE info, XEX title metadata, BlockDevice overloads |
 | `XisoDiscInfo` / `XisoDiscLayout` | Redump/XGD layout inspector: XGD type/wave, video/game partitions, validated PFI geometry/layer break, embedded/`sectors.txt`/SS security ranges, DMI/SS sidecar discovery and cross-validation warnings, lower-confidence fallback and `ToSectorsTxt()` |
 | `XisoSidecars` / `XisoDmi` / `XisoSecuritySector` | Shared sidecar/companion discovery rules; DMI and full security-sector parsers, cleaning/repair/rebuild transforms and sidecar exports |
@@ -104,9 +106,9 @@ Internal data structures stay in `XISOSharp.DataStructures`.
 | `VirtualXisoBlockDevice` | In-memory virtual XISO sector source over an `ISourceFilesystem` (or `FromDirectory`), with cached metadata, lazy file extents, `OpenRead` stream view and `WriteTo` materialization |
 | `XisoZarchive` (read APIs) | `ListZar`, `ExtractZar`, `ConvertZarToIso` alongside the existing `CreateZar` |
 | `StfsSharp.StfsPackage` / `StfsEntry` / `StfsPackageInfo` | Read-only XBLA/XBLIG single-file STFS package (from the `StfsSharp` package): file table, hash-chain block lists, `Find`, `ReadAllBytes`, `CopyTo`, `ExtractTo`, `Validate` hash-tree verification and volume/title metadata |
-| [`XisoExplorer`](api-utilities.md#xisoexplorer--xisoattributes) / [`XisoAttributes`](api-utilities.md#xisoexplorer--xisoattributes) | In-place exploration (list/get/copy/hash/XEX/XBE, bounded `OpenReadStream`, keep-open VFS mode) + Windows attribute mapping |
+| [`XisoExplorer`](api-utilities.md#xisoexplorer--xisoattributes) / [`XisoAttributes`](api-utilities.md#xisoexplorer--xisoattributes) | In-place exploration implementing `IXisoExplorer` (`List`/`ListChildren`/`ListFlat`/`ReadFile`/get/copy/hash/XEX/XBE, bounded `OpenReadStream`, keep-open VFS mode) + Windows attribute mapping |
 | [`XisoWriter`](api-xisowriter.md) | Create and rewrite images (including direct `Stream`/`IBlockDevice` output) + `build-image` remap (`CreateFromRemapTree`) |
-| [`XisoPatcher`](api-xisoreader.md#copyin) / [`DirectoryEntryTableWriter`](api-xisowriter.md#directoryentrytablewriter) | Transactional in-place file/directory patching (host, `ISourceFilesystem` and stream sources; path, stream and device targets; container repack via `CopyIntoNewImage`) and structural mutations (undo-journal rollback on failure/cancel, growable, progress) + single-table build/serialize primitive |
+| [`XisoPatcher`](api-xisoreader.md#copyin) / [`DirectoryEntryTableWriter`](api-xisowriter.md#directoryentrytablewriter) | Transactional in-place file/directory patching (host, `ISourceFilesystem` and stream sources; path, stream and device targets; container repack via `CopyIntoNewImage`; bounded 64 KiB streaming copy-in, non-seekable stream temp spool and incremental `.xbe` media-enable scan) and structural mutations (undo-journal rollback on failure/cancel, growable, progress) + single-table build/serialize primitive |
 | [`Logger`](api-utilities.md#logger) | Configurable text output with quiet/silent modes |
 | `ISourceFilesystem` / `SourceEntry` | Read-side source store for packing without host paths (1.8) |
 | `IXisoLogger` / `XisoLogOptions` / `XisoLogScope` | Per-call log sinks for concurrent operations (1.8) |
@@ -122,7 +124,7 @@ Internal data structures stay in `XISOSharp.DataStructures`.
 | [`BlockDevice/*`](api-utilities.md#blockdevice) | `IBlockDevice` + `File`/`Memory`/`Offset`/`Stream`/`Ciso`/`Cci` devices (GOD/SVOD is mapped through `StfsSharp.GodVolume` by an internal adapter) |
 | [`RemapFilesystem`](api-utilities.md) | Ordered `host→image` remapping, `xdvdfs.toml`, `GenerateSpecText`, `DryRunRemap` |
 | Records/enums | `VolumeInfo`, `EntryInfo`, `AuditResult`, `ValidationResult`, `XexInfo`, `XexTitleInfo`, `XbeInfo`, `XbeImage`, `TitleInfo`/`TitleKind`, `RemapRule`, `XisoLayoutSpec`, `XisoLayoutEntry`, `ProgressInfo`, `ExtractMode`, … |
-| Exceptions | `XisoFormatException`, `XisoEmptyException`, `XisoFileTooLargeException`, `ExtractErrorException` |
+| Exceptions | `XisoFormatException`, `XisoPathNotFoundException` (`IOException`, `InternalPath`; new adapters), `XisoPathErrors.IsPathNotFound` (classifies legacy `InvalidDataException` metadata and the typed exception), `XisoEmptyException`, `XisoFileTooLargeException`, `ExtractErrorException` |
 
 ## Container input
 
@@ -169,16 +171,59 @@ AuditResult audit = image.Validate();
 | `SplitIso` | `<base>.1.iso` | `SplitIsoStream` concatenates consecutive parts |
 | `Ciso` / `SplitCiso` | `.cso`/`.1.cso`, magic sniff fallback | `CisoBlockDevice` |
 | `Cci` / `SplitCci` | `.cci`/`.1.cci`, magic sniff fallback | `CciBlockDevice` |
-| `Zar` | `.zar` | Not a sector image; use `XisoZarchive.ExtractZar`/`ConvertZarToIso` |
-| `Stfs` | XContent/STFS header content (even when misnamed `.iso`) | Not a sector image; use `StfsSharp.StfsPackage`, `XisoConverter` (`convert`) for ISO/CISO/CCI/ZAR, or `XisoReader.Rewrite` for an optimized ISO |
+| `Zar` | `.zar` | Virtual XISO sector view through `ZarBlockDevice`; `XisoImage.Open`/`XisoImageFactory.Open` and `XisoExplorer` work on the virtual image, or use `XisoZarchive` for direct name-tree listing/extraction |
+| `Stfs` | XContent/STFS header content (even when misnamed `.iso`) | `XisoImage.Open`/`OpenRead`/`OpenBlockDevice` still refuse it as a sector image; `XisoImageFactory.Open`/`XisoImage.OpenAny` return `StfsImage` (`IXisoImage`), or use `StfsSharp.StfsPackage`, `XisoConverter` (`convert`) for ISO/CISO/CCI/ZAR, or `XisoReader.Rewrite` for an optimized ISO |
 
 `OpenRead`/`OpenBlockDevice` throw `FileNotFoundException`, `InvalidDataException`
-or `NotSupportedException` (ZAR/STFS) rather than returning a partially valid view.
+or `NotSupportedException` (STFS) rather than returning a partially valid view.
+
+### Unified image abstraction
+
+`IXisoImage` (extends `IXisoExplorer`) is the stable read-only contract shared by
+sector images/containers, ZAR virtual images and STFS packages:
+
+```csharp
+using XISOSharp.Interfaces;
+
+using IXisoImage image = XisoImageFactory.Open(path); // ISO/split/CISO/CCI/GOD/ZAR/STFS
+Console.WriteLine($"{image.Format} {image.Length} volume={(image.Volume is not null)}");
+foreach (ExplorerNode node in image.ListFlat())
+    Console.WriteLine(node.FullPath);
+byte[] bytes = image.ReadFile("/readme.txt");
+string? sha256 = image.ComputeHashHex("/readme.txt", HashAlgorithmName.SHA256);
+TitleInfo? title = image.GetTitleInfo();
+AuditResult? audit = image.Validate();
+XisoImageHashResult? imageHash = image.ComputeImageHash(); // null for STFS
+
+if (!XisoImageFactory.TryOpen(path, out IXisoImage? opened))
+    Console.WriteLine("unsupported or invalid image");
+```
+
+`IXisoExplorer` members: `SourcePath`, `Format`, `Volume` (`null` for STFS),
+`Length`, `List`, `ListChildren`, `ListFlat`, `GetNode`, `TryGetNode`,
+`OpenReadStream`, `TryOpenReadStream`, `ReadFile` (byte[] and span/range),
+`CopyOut`, `ComputeHashHex`, `GetXbeInfo`, `GetXexInfo`. `IXisoImage` adds
+`IsOptimized`, `GetTitleInfo`, `Extract`, `ComputeImageHash`, `Validate`.
+`XisoImage` and `XisoExplorer` implement the interfaces directly; `StfsImage`
+adapts STFS packages (large entry streams spool through a delete-on-close temp
+file so reads stay seekable/bounded). `XisoImage.Open` keeps its documented
+`NotSupportedException` refusal for STFS; `XisoImage.OpenAny` routes through the
+factory.
+
+Path misses remain backward compatible while becoming machine-classifiable:
+legacy APIs still throw `InvalidDataException` with the historical message and
+attach the missing path in `Exception.Data`; `StfsImage` throws
+`XisoPathNotFoundException` (`IOException`, `InternalPath`). Use
+`XisoPathErrors.IsPathNotFound(exception, out string? path)` instead of matching
+message text.
 
 ## XBLA/XBLIG STFS packages
 
 A single-file XBLA or XBLIG package is an STFS file system, not an XISO sector
-image, so it has its own reader instead of `XisoImageSource`. Use the
+image, so it has its own reader instead of `XisoImageSource`. `StfsImage`
+(exposed through `XisoImageFactory.Open`/`XisoImage.OpenAny`) adapts it to
+`IXisoImage` for listing, bounded reads, copy-out, title metadata, per-file
+hashing, extraction and validation. For direct package access use the
 `StfsSharp` package directly (XISOSharp references it and re-exports no facade):
 
 ```csharp

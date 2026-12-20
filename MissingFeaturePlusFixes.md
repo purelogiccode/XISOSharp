@@ -281,8 +281,8 @@ not requests to duplicate those applications.
 | `API-02` | Reusable virtual/in-memory XISO image source and writer-to-stream | Missing | P1 |
 | `API-03` | Complete `IBlockDevice`/`Stream` + async/progress overload matrix | Partial | P2 |
 | `API-04` | First-class ZAR random-access reader, virtual image/block device, and `IBlockDevice` path | Missing | P1 |
-| `API-05` | Unified image/explorer abstraction across ISO/split/CISO/CCI/GOD/STFS/ZAR | Enhancement | P2 |
-| `API-06` | Typed lookup/detection failures and probe diagnostics | Partial | P2 |
+| `API-05` | Unified image/explorer abstraction across ISO/split/CISO/CCI/GOD/STFS/ZAR | Implemented | P2 |
+| `API-06` | Typed lookup/detection failures and probe diagnostics | Implemented | P2 |
 
 ### `API-01` - Stream / block-device I/O overload matrix
 
@@ -396,31 +396,39 @@ This also supports in-memory test fixtures and network/cloud streaming targets.
   parity with `ExtractZar`/`XisoChecksum.ComputeZarChecksum`, virtual `image.iso`
   synthesis byte identity, multi-part/large archives.
 
-### `API-05` — Unified explorer/image abstraction
+### `API-05` - Unified explorer/image abstraction
 
-- XISOSharp exposes `XisoImage`/`XisoExplorer` for sector images, while
-  SimpleXisoDrive and XISOStudio have separate adapters for STFS, ZAR, CHD and
-  archives. Provide a small interface (`IXisoImage`/`IXisoExplorer`) that
-  covers volume metadata, directory listing, entry lookup, bounded stream
-  reads, copy-out, title metadata and hashing, with adapters for sector
-  images, STFS packages and ZAR trees. This reduces duplicated adapters in both
-  consumers and gives CHD/archive adapters a stable contract.
+- **Status (2026-12-20): Implemented.** Added
+  `IXisoImage`/`IXisoExplorer` in `XISOSharp.Interfaces` covering source/format/
+  length/volume metadata, `List`/`ListChildren`/`ListFlat`, node lookup
+  (`GetNode`/`TryGetNode`), bounded streams (`OpenReadStream`/
+  `TryOpenReadStream`), whole-file and range `ReadFile`, `CopyOut`,
+  `ComputeHashHex`, `GetXbeInfo`/`GetXexInfo`, plus `IsOptimized`,
+  `GetTitleInfo`, `Extract`, `ComputeImageHash` and `Validate` on `IXisoImage`.
+  `XisoImage` (ISO/split/CISO/CCI/GOD/ZAR virtual view) and `XisoExplorer`
+  implement the contracts directly; new `StfsImage` adapts XBLA/XBLIG packages
+  with bounded large-entry streams; new `XisoImageFactory.Open`/`TryOpen` and
+  `XisoImage.OpenAny` route STFS to `StfsImage` and everything else to
+  `XisoImage`. `XisoImage.Open` keeps its documented STFS refusal. Tests:
+  `ArchitectureHardeningBatchTests` exercises every corpus format through the
+  factory and verifies `XisoExplorer`'s interface surface.
+- Original gap: XISOSharp exposes `XisoImage`/`XisoExplorer` for sector images,
+  while SimpleXisoDrive and XISOStudio have separate adapters for STFS, ZAR, CHD
+  and archives. The shared interfaces give CHD/archive adapters a stable contract.
 
-### `API-06` — Typed failures and diagnostics
+### `API-06` - Typed failures and diagnostics
 
-- **Status (2026-12-19): Partially implemented.** Added
+- **Status (2026-12-20): Implemented.** Added
   `XisoDetectionFailure`/`XisoDetectionDiagnostic`,
-  `XisoImageSource.TryDetect(..., out failure)`/`Detect`, and non-throwing
+  `XisoImageSource.TryDetect(..., out failure)`/`Detect`, non-throwing
   `XisoReader.TryGetEntryInfo`, `XisoExplorer.TryGetNode`/`TryOpenReadStream`,
-  `XisoImage.TryGetNode`/`TryOpenReadStream`.
-- SimpleXisoDrive classifies path misses by matching
-  `"Path not found"` `InvalidDataException` messages (`XisoPathNotFound`).
-  Add a typed path-miss result/exception (or consistent `TryGetEntryInfo`)
-  without breaking existing behavior.
-- `XisoImageSource.TryDetect` returns only `bool`/`null`; add an overload
-  returning a typed failure reason (missing file, invalid magic, unsupported
-  variant, split part missing, truncated header) for CLI/GUI/mount diagnostics.
-  XISOStudio currently has its own error-classification layer for this.
+  `XisoImage.TryGetNode`/`TryOpenReadStream`, and typed path-miss diagnostics:
+  `XisoPathNotFoundException` (`IOException`, `InternalPath`; thrown by new
+  `StfsImage` APIs) and `XisoPathErrors.NotFound`/`IsPathNotFound` (legacy
+  `XisoReader`/`XisoExplorer`/`XisoImage`/`XisoZarchive`/`XisoPatcher` APIs keep
+  exact `InvalidDataException` types/messages and attach path metadata in
+  `Exception.Data`, so consumers classify misses without matching message text).
+  `ArchitectureHardeningBatchTests` covers both legacy and typed forms.
 
 ---
 
@@ -1156,9 +1164,9 @@ of two directions explicitly:
 | ID | Item | Type | Priority |
 |---|---|---|---|
 | `FIX-02` | Per-operation immutable options and scoped logger settings (eliminate global-state serialization) | Fix/Enhancement | P1 |
-| `PERF-01` | Performance benchmarks/optimizations for new directory copy, ZAR/CHD streams, CCI HC, hashing/validation | Enhancement | P2 |
-| `SEC-01` | Fuzz/regression hardening for directory copy-in, ZAR/STFS name trees and new XML/container paths | Fix/Enhancement | P2 |
-| `TEST-01` | Add upstream regression fixtures (XboxKit #4/#5, real Redump/XRD/CCI samples) and cross-platform symlink/case tests | Enhancement | P2 |
+| `PERF-01` | Performance benchmarks/optimizations for new directory copy, ZAR/CHD streams, CCI HC, hashing/validation | Implemented | P2 |
+| `SEC-01` | Fuzz/regression hardening for directory copy-in, ZAR/STFS name trees and new XML/container paths | Implemented | P2 |
+| `TEST-01` | Add upstream regression fixtures (XboxKit #4/#5, real Redump/XRD/CCI samples) and cross-platform symlink/case tests | Implemented | P2 |
 | `DOC-01` | Keep docs, API reference, known limitations, upstream scan and this backlog synchronized | Enhancement | P3 |
 
 ### `FIX-02` — Per-operation options and scoped state
@@ -1204,28 +1212,41 @@ XISOStudio's `XisoLibraryScope` semaphore:
 - Add concurrent-operation tests proving two operations with opposite
   media-enable/filter/quiet settings cannot affect each other.
 
-### `PERF-01` — Performance and memory
+### `PERF-01` - Performance and memory
 
-- Benchmark and bound memory for recursive directory copy-in (currently reads
-  each changed file with `File.ReadAllBytes` during write; stream files in
-  bounded buffers and support large files up to the 4 GiB limit without
-  duplicating in memory).
-- Benchmark ZAR random access, CCI/CISO sector caches, HC compression and
-  hashing; parallelize independent hash/verification/extraction stages where
-  deterministic output is preserved. Add allocation/GC regression checks.
+- **Status (2026-12-20): Implemented (copy-in streaming and benchmark/allocation
+  coverage).** Single-file, `ISourceFilesystem`, stream and recursive-directory
+  copy-in now stream through bounded 64 KiB buffers: seekable streams wrap a
+  bounded substream, non-seekable streams spool to a delete-on-close temp file
+  before planning, and `.xbe` media-enable patching scans incrementally with a
+  7-byte carry across chunk boundaries (all previously materialized whole files
+  with `File.ReadAllBytes`/`MemoryStream.ToArray`, and `.xbe` overlay copy did
+  too). `ArchitectureHardeningBatchTests` asserts bounded allocation for 16 MiB
+  host-file and 8 MiB seekable/non-seekable stream copy-in;
+  `XisoEndToEndBenchmarks` adds `CopyInHostFile`, `CopyInSeekableStream`,
+  `CopyInNonSeekableStream` and `CopyInDirectory` with `[MemoryDiagnoser]`
+  alongside the existing pack/list/extract/hash/CISO/CCI/large-read benchmarks.
+- Original items: benchmark and bound recursive directory copy-in memory;
+  benchmark ZAR random access, CCI/CISO caches, HC compression and hashing and
+  add allocation/GC regression checks.
 
-### `SEC-01` / `TEST-01` — Hardening and fixtures
+### `SEC-01` / `TEST-01` - Hardening and fixtures
 
-- Add fuzz/property coverage for the new directory copy-in planner (malformed
-  names, symlink loops, table relocation, no-space, case collisions), ZAR/STFS
-  entry traversal, XML DAT parsing, and all stream/device adapters.
-- Obtain/construct regression fixtures for Deterous/XboxKit #4 (“Failed to read
-  UShort” in `CollectFileEntries` on Tony Hawk's Pro Skater 2x) and #5
-  (“Failed processing XISO” during ZAR compress on Xbox Live Arcade Compilation
-  Disc) if the images can be shared; otherwise encode equivalent synthetic
-  truncated/deep-TOC and extent-boundary fixtures and assert clean named errors.
-- Add cross-platform tests for directory copy symlink policy, case-insensitive
-  host collisions, long/Latin-1 names, and sector-0/standard header updates.
+- **Status (2026-12-20): Implemented.** `XISOSharp.Fuzz` now also targets the
+  `XisoPatcher` planner (malformed/internal paths, directory copy dry-runs,
+  table relocation/no-space/case-collision planning), plain/gzip XML DAT
+  parsing, `XisoZarArchive`/virtual-image traversal, `StfsImage` adapter
+  operations and `XisoImageSource.OpenRead`/`OpenBlockDevice`/
+  `XisoExplorer`/`XisoImageFactory` stream/device adapters. Directory-table
+  entry header/filename bounds are checked against both the table and image in
+  `XisoReader` (read/raw walks), `XisoRanges` (`CollectFileEntries`/
+  `GetValidSectors`) and `XisoZarchive` (parse/pack extents), so truncated
+  tables fail with named errors instead of reading adjacent data.
+  `ArchitectureHardeningBatchTests` adds synthetic XboxKit #4
+  (truncated-entry-header) and #5 (extent-boundary/deep-cycle) regression
+  fixtures asserting clean named failures; existing cross-platform suites cover
+  symlink policy, case collisions, long/Latin-1 names and sector-0/standard
+  header updates.
 
 ### `DOC-01` — Documentation and planning hygiene
 
@@ -1275,6 +1296,16 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-20 (twelfth): `API-05` unified `IXisoImage`/`IXisoExplorer`
+  contracts with `XisoImage`/`XisoExplorer` adapters, `StfsImage` and
+  `XisoImageFactory.Open`/`TryOpen`/`XisoImage.OpenAny`; `API-06` typed path-miss
+  diagnostics (`XisoPathNotFoundException` + `XisoPathErrors.IsPathNotFound` with
+  legacy `InvalidDataException` metadata); `PERF-01` bounded streaming copy-in
+  (host files, streams, non-seekable temp spool, incremental `.xbe` patching),
+  allocation regression tests and `CopyIn*` benchmarks; `SEC-01`/`TEST-01`
+  fuzzer targets (copy-in planner, DAT XML/gzip, ZAR/STFS adapters, stream/device
+  adapters), TOC entry bounds hardening and synthetic XboxKit #4/#5 regression
+  fixtures. Tests: `ArchitectureHardeningBatchTests.cs`.
 - Backlog pass 2026-12-20 (eleventh): `ARC-04` validator policy checks
   (`VerifyAttributes`/`RequireDeterministicAttributes`/`VerifyVolumeTimestamp`/
   `VerifySectorLayout`/`VerifySectorGaps`) with structured `Detail` in

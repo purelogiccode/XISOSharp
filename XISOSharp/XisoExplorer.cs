@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using XISOSharp.BlockDevice;
+using XISOSharp.Interfaces;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -18,7 +19,7 @@ namespace XISOSharp;
 /// split) are supported — every operation routes through
 /// <see cref="XisoReader.OpenImageStream(string)"/> and the stream reader overloads.
 /// </summary>
-public sealed class XisoExplorer : IDisposable
+public sealed class XisoExplorer : IXisoExplorer
 {
     private readonly object _sync = new();
     private readonly Stream? _heldStream;
@@ -58,6 +59,10 @@ public sealed class XisoExplorer : IDisposable
 
         IsoPath = isoPath;
         Options = options;
+        Format = XisoImageSource.TryDetect(isoPath, options.Share, out XisoImageSourceInfo? detected) &&
+                 detected is not null
+            ? detected.Format
+            : XisoImageFormat.Iso;
         try
         {
             if (options.KeepOpen)
@@ -97,6 +102,15 @@ public sealed class XisoExplorer : IDisposable
 
     /// <summary>Gets the explored image path, as passed to the constructor.</summary>
     public string IsoPath { get; }
+
+    /// <inheritdoc />
+    public string SourcePath => IsoPath;
+
+    /// <summary>Gets the detected source format.</summary>
+    public XisoImageFormat Format { get; }
+
+    /// <summary>Gets the logical image length in bytes.</summary>
+    public long Length => Volume.FileLength;
 
     /// <summary>Gets the options the explorer was created with.</summary>
     public XisoExplorerOptions Options { get; }
@@ -140,7 +154,7 @@ public sealed class XisoExplorer : IDisposable
                 ThrowIfDisposed();
                 EntryInfo? entry = XisoReader.GetEntryInfo(_heldStream!, IsoPath, path);
                 if (entry is null)
-                    throw new InvalidDataException($"Path not found: {internalPath}");
+                    throw XisoPathErrors.NotFound(internalPath);
                 if (entry.IsDirectory)
                     throw new InvalidDataException($"Cannot read a directory: {internalPath}");
                 return OpenReadStreamCore(_heldStream!, entry, ownsParent: false);
@@ -152,7 +166,7 @@ public sealed class XisoExplorer : IDisposable
         {
             EntryInfo? entry = XisoReader.GetEntryInfo(stream, IsoPath, path);
             if (entry is null)
-                throw new InvalidDataException($"Path not found: {internalPath}");
+                throw XisoPathErrors.NotFound(internalPath);
             if (entry.IsDirectory)
                 throw new InvalidDataException($"Cannot read a directory: {internalPath}");
 
@@ -201,6 +215,41 @@ public sealed class XisoExplorer : IDisposable
             stream.Dispose();
             throw;
         }
+    }
+
+    /// <summary>Lists the direct children of a directory (alias for <see cref="ListChildren"/>).</summary>
+    public IReadOnlyList<ExplorerNode> List(string internalPath = "/") => ListChildren(internalPath);
+
+    /// <summary>
+    /// Lists every descendant of a directory recursively, sorted by
+    /// case-insensitive path for deterministic output.
+    /// </summary>
+    public IReadOnlyList<ExplorerNode> ListFlat(string internalPath = "/")
+    {
+        List<ExplorerNode> result = [];
+        Stack<(string Directory, int Depth)> pending = new();
+        pending.Push((Normalize(internalPath), 0));
+        while (pending.Count > 0)
+        {
+            (string directory, int depth) = pending.Pop();
+            if (depth > Constants.MaxTocDepth)
+            {
+                throw new XisoFormatException(
+                    $"invalid TOC entry at '{directory}': maximum directory depth {Constants.MaxTocDepth} exceeded (possible directory cycle).");
+            }
+
+            foreach (ExplorerNode child in ListChildren(directory))
+            {
+                result.Add(child);
+                if (child.IsDirectory)
+                {
+                    pending.Push((child.FullPath, depth + 1));
+                }
+            }
+        }
+
+        result.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.FullPath, b.FullPath));
+        return result;
     }
 
     /// <summary>
@@ -269,6 +318,48 @@ public sealed class XisoExplorer : IDisposable
             return false;
         stream = OpenReadStream(node);
         return true;
+    }
+
+    /// <summary>Reads an entire file into memory.</summary>
+    public byte[] ReadFile(string internalPath)
+    {
+        ExplorerNode node = GetNode(internalPath)
+                            ?? throw XisoPathErrors.NotFound(internalPath);
+        if (node.IsDirectory)
+            throw new InvalidDataException($"Cannot read a directory: {internalPath}");
+        if (node.Size > int.MaxValue)
+            throw new IOException($"File '{internalPath}' is too large to read into a byte array ({node.Size} bytes).");
+
+        byte[] data = new byte[node.Size];
+        using Stream stream = OpenReadStream(node);
+        stream.ReadExactly(data);
+        return data;
+    }
+
+    /// <summary>Reads a bounded range of a file into a caller buffer.</summary>
+    public int ReadFile(string internalPath, Span<byte> buffer, long fileOffset)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(fileOffset);
+        ExplorerNode node = GetNode(internalPath)
+                            ?? throw XisoPathErrors.NotFound(internalPath);
+        if (node.IsDirectory)
+            throw new InvalidDataException($"Cannot read a directory: {internalPath}");
+        if (buffer.IsEmpty || fileOffset >= node.Size)
+            return 0;
+
+        using Stream stream = OpenReadStream(node);
+        stream.Seek(fileOffset, SeekOrigin.Begin);
+        int toRead = (int)Math.Min(buffer.Length, node.Size - fileOffset);
+        int total = 0;
+        while (total < toRead)
+        {
+            int read = stream.Read(buffer[total..toRead]);
+            if (read <= 0)
+                break;
+            total += read;
+        }
+
+        return total;
     }
 
     /// <summary>

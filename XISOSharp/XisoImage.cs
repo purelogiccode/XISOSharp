@@ -1,3 +1,4 @@
+using XISOSharp.Interfaces;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -30,7 +31,7 @@ public sealed record XisoImageOptions
 /// (<see cref="BlockDevice.ZarBlockDevice"/>); use <see cref="XisoZarchive"/> for
 /// direct name-tree listing/extraction.
 /// </remarks>
-public sealed class XisoImage : IDisposable, IAsyncDisposable
+public sealed class XisoImage : IAsyncDisposable, IXisoImage
 {
     private readonly XisoExplorer _explorer;
     private readonly XisoImageSourceInfo _source;
@@ -45,6 +46,12 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
 
     /// <summary>Gets the image path as supplied to <see cref="Open"/>.</summary>
     public string Path { get; }
+
+    /// <inheritdoc />
+    public string SourcePath => Path;
+
+    /// <inheritdoc />
+    public XisoImageFormat Format => Source.Format;
 
     /// <summary>Gets the detected source metadata (format, length and parts).</summary>
     public XisoImageSourceInfo Source
@@ -132,6 +139,13 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
         return Task.Run(() => Open(path, options), cancellationToken);
     }
 
+    /// <summary>
+    /// Opens any supported image through the unified <see cref="IXisoImage"/>
+    /// abstraction, including STFS packages through <see cref="StfsImage"/>.
+    /// </summary>
+    public static IXisoImage OpenAny(string path, XisoImageOptions? options = null) =>
+        XisoImageFactory.Open(path, options);
+
     /// <summary>Lists the direct children of a directory (on-disc order).</summary>
     /// <param name="internalPath">Image-internal directory path (<c>/</c> for root).</param>
     /// <returns>Child nodes.</returns>
@@ -140,6 +154,9 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
         ThrowIfDisposed();
         return _explorer.ListChildren(internalPath);
     }
+
+    /// <inheritdoc />
+    public IReadOnlyList<ExplorerNode> ListChildren(string internalPath) => List(internalPath);
 
     /// <summary>
     /// Lists every descendant of a directory recursively, sorted by
@@ -222,7 +239,7 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
     {
         ThrowIfDisposed();
         ExplorerNode node = _explorer.GetNode(internalPath)
-                            ?? throw new InvalidDataException($"Path not found: {internalPath}");
+                            ?? throw XisoPathErrors.NotFound(internalPath);
         if (node.IsDirectory)
         {
             throw new InvalidDataException($"Cannot read a directory: {internalPath}");
@@ -249,7 +266,7 @@ public sealed class XisoImage : IDisposable, IAsyncDisposable
         ThrowIfDisposed();
         ArgumentOutOfRangeException.ThrowIfNegative(fileOffset);
         ExplorerNode node = _explorer.GetNode(internalPath)
-                            ?? throw new InvalidDataException($"Path not found: {internalPath}");
+                            ?? throw XisoPathErrors.NotFound(internalPath);
         if (node.IsDirectory)
         {
             throw new InvalidDataException($"Cannot read a directory: {internalPath}");

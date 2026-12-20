@@ -1,4 +1,5 @@
 using BenchmarkDotNet.Attributes;
+using XISOSharp.Models;
 
 namespace XISOSharp.Benchmarks;
 
@@ -20,7 +21,11 @@ public class XisoEndToEndBenchmarks
     private string _cso = string.Empty;
     private string _cci = string.Empty;
     private string _largeIso = string.Empty;
+    private string _copyInBaseIso = string.Empty;
+    private string _copyInHostFile = string.Empty;
+    private string _copyInHostDir = string.Empty;
     private int _extractCounter;
+    private int _copyInCounter;
 
     /// <summary>Creates a synthetic source tree and the derived images once.</summary>
     [GlobalSetup]
@@ -78,6 +83,38 @@ public class XisoEndToEndBenchmarks
         {
             throw new InvalidOperationException("Could not create the large benchmark ISO.");
         }
+
+        // Copy-in fixtures: a small base image that is cloned per iteration and
+        // a 16 MiB host file (single-file, stream and recursive-directory paths).
+        _copyInBaseIso = Path.Combine(_root, "copyin-base.iso");
+        rc = XisoWriter.PackFromDirectory(_source, _copyInBaseIso);
+        if (rc != 0)
+        {
+            throw new InvalidOperationException("Could not create the copy-in benchmark ISO.");
+        }
+
+        _copyInHostFile = Path.Combine(_root, "copyin-large.bin");
+        using (FileStream host = new(_copyInHostFile, FileMode.Create, FileAccess.Write, FileShare.None,
+                   65536, FileOptions.SequentialScan))
+        {
+            byte[] chunk = new byte[65536];
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                chunk[i] = (byte)((i * 13) + 5);
+            }
+
+            for (int written = 0; written < 16 * 1024 * 1024; written += chunk.Length)
+            {
+                chunk[0] = (byte)(written / chunk.Length);
+                host.Write(chunk, 0, chunk.Length);
+            }
+        }
+
+        _copyInHostDir = Path.Combine(_root, "copyin-dir");
+        Directory.CreateDirectory(Path.Combine(_copyInHostDir, "nested"));
+        File.Copy(_copyInHostFile, Path.Combine(_copyInHostDir, "large.bin"));
+        File.WriteAllText(Path.Combine(_copyInHostDir, "readme.txt"), "copy-in directory fixture\n");
+        File.WriteAllText(Path.Combine(_copyInHostDir, "nested", "child.txt"), "nested\n");
     }
 
     /// <summary>Removes the temporary fixture.</summary>
@@ -224,5 +261,152 @@ public class XisoEndToEndBenchmarks
         }
 
         return total;
+    }
+
+    /// <summary>Streams a 16 MiB host file into a cloned ISO (single-file copy-in).</summary>
+    [Benchmark]
+    public void CopyInHostFile()
+    {
+        string output = NextCopyInOutput();
+        try
+        {
+            File.Copy(_copyInBaseIso, output, overwrite: true);
+            XisoPatcher.CopyIntoImage(output, _copyInHostFile, "/large.bin", new XisoPatchOptions
+            {
+                CreateBackup = false,
+                AllowGrow = true,
+            });
+        }
+        finally
+        {
+            TryDelete(output);
+        }
+    }
+
+    /// <summary>Streams a 16 MiB seekable source stream into a cloned ISO.</summary>
+    [Benchmark]
+    public void CopyInSeekableStream()
+    {
+        string output = NextCopyInOutput();
+        try
+        {
+            File.Copy(_copyInBaseIso, output, overwrite: true);
+            using FileStream target = new(output, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            using FileStream source = new(_copyInHostFile, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.SequentialScan);
+            XisoPatcher.CopyIntoImage(target, source, "/large.bin", new XisoPatchOptions
+            {
+                AllowGrow = true,
+            });
+        }
+        finally
+        {
+            TryDelete(output);
+        }
+    }
+
+    /// <summary>Streams a 16 MiB non-seekable stream (temp-file spool) into a cloned ISO.</summary>
+    [Benchmark]
+    public void CopyInNonSeekableStream()
+    {
+        string output = NextCopyInOutput();
+        try
+        {
+            File.Copy(_copyInBaseIso, output, overwrite: true);
+            using FileStream target = new(output, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            using FileStream source = new(_copyInHostFile, FileMode.Open, FileAccess.Read, FileShare.Read,
+                65536, FileOptions.SequentialScan);
+            using NonSeekableReadStream nonSeekable = new(source);
+            XisoPatcher.CopyIntoImage(target, nonSeekable, "/large.bin", new XisoPatchOptions
+            {
+                AllowGrow = true,
+            });
+        }
+        finally
+        {
+            TryDelete(output);
+        }
+    }
+
+    /// <summary>Recursively copies a directory containing a 16 MiB file into a cloned ISO.</summary>
+    [Benchmark]
+    public void CopyInDirectory()
+    {
+        string output = NextCopyInOutput();
+        try
+        {
+            File.Copy(_copyInBaseIso, output, overwrite: true);
+            XisoPatcher.CopyIntoImage(output, _copyInHostDir, "/", new XisoPatchOptions
+            {
+                CreateBackup = false,
+                AllowGrow = true,
+            });
+        }
+        finally
+        {
+            TryDelete(output);
+        }
+    }
+
+    private string NextCopyInOutput() =>
+        Path.Combine(_root, $"copyin-{Interlocked.Increment(ref _copyInCounter)}.iso");
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Best effort.
+        }
+    }
+
+    /// <summary>Forward-only wrapper proving the temp-spool stream path.</summary>
+    private sealed class NonSeekableReadStream(Stream inner) : Stream
+    {
+        private readonly Stream _inner = inner;
+
+        public override bool CanRead => _inner.CanRead;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+
+        public override int Read(Span<byte> buffer) => _inner.Read(buffer);
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _inner.Dispose();
+            }
+
+            base.Dispose(disposing);
+        }
     }
 }

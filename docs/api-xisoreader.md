@@ -451,7 +451,11 @@ public static void CopyIn(string isoPath, string hostFile, string internalPath,
 Every write batch runs inside an undo journal: host I/O failures and
 cancellation restore changed byte ranges and truncate any growth, even when
 `createBackup` is false. Progress reports per-chunk `FileProgress`, per-file
-`FileAdded` and final `FinishedPacking`.
+`FileAdded` and final `FinishedPacking`. Source files (host paths,
+`ISourceFilesystem` entries and caller streams) are copied in bounded 64 KiB
+buffers: seekable streams wrap a bounded substream, non-seekable streams spool
+to a delete-on-close temp file for length planning, and `.xbe` media-enable
+patching scans incrementally with a 7-byte carry across chunk boundaries.
 
 Copies one host file or directory **into** the image, modifying it in place -
 the reverse of `CopyOut` (xdvdfs #165, TODO #5). A host file replaces
@@ -483,7 +487,8 @@ through one shared allocator, then written together; grown directory tables may
 relocate and cascade through their ancestors, updating the volume-header root
 fields when the root table moves. `InvalidDataException` covers malformed paths,
 missing parents, type conflicts, invalid names/collisions, and out-of-space
-(`need N sectors but only M free`); corrupt images fail with
+(`need N sectors but only M free`); path misses carry `XisoPathErrors` metadata
+for classification without message matching. Corrupt images fail with
 `XisoFormatException` before anything is written. CLI: `--copy-in <iso> <host>
 <path>` (`--no-backup` skips the backup).
 

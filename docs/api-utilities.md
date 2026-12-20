@@ -198,7 +198,7 @@ writes the current Windows FILETIME (8 bytes, little-endian) into the header are
 
 ## XisoExplorer & XisoAttributes
 
-`public sealed class XisoExplorer` — UI-agnostic explorer over one image (`.iso`,
+`public sealed class XisoExplorer : IDisposable, IXisoExplorer` - UI-agnostic explorer over one image (`.iso`,
 single `.cso`/`.cci`, or split `.1.cso`/`.1.cci`/`.1.iso`). Stateless by default;
 `XisoExplorerOptions` switches it to keep-open for VFS/mount consumers.
 
@@ -206,13 +206,22 @@ single `.cso`/`.cci`, or split `.1.cso`/`.1.cci`/`.1.iso`). Stateless by default
 |---|---|
 | `XisoExplorer(string isoPath)` | Opens and probes eagerly; throws `XisoFormatException` on a bad image |
 | `XisoExplorer(string, XisoExplorerOptions)` | Same, with `KeepOpen`/`Share` control |
+| `SourcePath` / `Format` / `Length` | `IXisoExplorer` metadata (source path, detected format, logical length) |
 | `Volume` | Probed `VolumeInfo` (see records below) |
-| `ListChildren(string)` | Direct children, on-disc order |
-| `GetNode(string)` | Exact-path node or `null`; `"/"` is the synthetic root |
-| `OpenReadStream(string)` / `OpenReadStream(ExplorerNode)` | Bounded seekable `Stream` over a file's extent; directories throw `InvalidDataException` |
+| `List` / `ListChildren` | Direct children, on-disc order (`List` is an alias for `ListChildren`) |
+| `ListFlat` | Recursive descendants sorted case-insensitively by path |
+| `GetNode` / `TryGetNode` | Exact-path node or `null`/`false`; `"/"` is the synthetic root |
+| `OpenReadStream` / `TryOpenReadStream` | Bounded seekable `Stream` over a file's extent; directories throw `InvalidDataException` (Try variant returns `false`) |
+| `ReadFile(string)` / `ReadFile(string, Span<byte>, long)` | Whole-file or bounded range read without extracting |
 | `CopyOut`, `ComputeHashHex`, `GetXexInfo`, `GetXbeInfo` | Per-node extraction/hashing/XEX/XBE parsing |
 | `Normalize` / `Combine` | Static image-internal path helpers |
 | `Dispose()` | Releases the held stream (keep-open); a no-op in stateless mode |
+
+`XisoImage` implements `IXisoImage` and `StfsImage` adapts STFS packages to the
+same contract; open any format through `XisoImageFactory.Open`/`TryOpen`.
+`XisoPathErrors.IsPathNotFound(exception, out string? path)` classifies path
+misses without message matching (legacy APIs keep throwing `InvalidDataException`
+with path metadata; `StfsImage` throws `XisoPathNotFoundException`).
 
 `XisoExplorerOptions`: `KeepOpen` (hold one stream for the explorer's lifetime) and
 `Share` (image `FileShare`, default `FileShare.Read`; use `FileShare.ReadWrite`
@@ -500,6 +509,8 @@ Paths are destination-root-relative, forward-slash separated, case-insensitive
 | Exception | Base | Notes |
 |---|---|---|
 | `XisoFormatException` | `IOException` | Invalid or corrupt image |
+| `XisoPathNotFoundException` | `IOException` | Missing image-internal path thrown by new adapters (`StfsImage`); exposes `InternalPath` |
+| `XisoPathErrors` | static helper | `IsPathNotFound(exception, out path)` classifies legacy `InvalidDataException` path-miss metadata and `XisoPathNotFoundException` without message matching; `NotFound(...)` builds the legacy exception |
 | `XisoEmptyException` | `ExtractErrorException` | Image has no files |
 | `XisoFileTooLargeException` | `IOException` | File > ~4 GB; exposes `FileName`, `FileSize` |
 | `ExtractErrorException` | `Exception` | Non-fatal errors; exposes `ErrorCode` (`ExtractError`) |

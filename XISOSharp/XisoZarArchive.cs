@@ -33,7 +33,7 @@ public sealed class XisoZarArchive : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(internalPath);
         if (!XisoZarchive.TryResolveZarFile(_reader, internalPath, out uint node, out _, out bool isDirectory))
-            throw new InvalidDataException($"Path not found: {internalPath}");
+            throw XisoPathErrors.NotFound(internalPath);
         if (isDirectory)
             throw new InvalidDataException($"Cannot open a directory as a file: {internalPath}");
         return _reader.OpenRead(node);
@@ -50,7 +50,7 @@ public sealed class XisoZarArchive : IDisposable
         ArgumentNullException.ThrowIfNull(internalPath);
         ArgumentOutOfRangeException.ThrowIfNegative(fileOffset);
         if (!XisoZarchive.TryResolveZarFile(_reader, internalPath, out uint node, out ulong size, out bool isDirectory))
-            throw new InvalidDataException($"Path not found: {internalPath}");
+            throw XisoPathErrors.NotFound(internalPath);
         if (isDirectory)
             throw new InvalidDataException($"Cannot read a directory as a file: {internalPath}");
         if (buffer.IsEmpty || (ulong)fileOffset >= size)

@@ -598,7 +598,7 @@ public static class XisoZarchive
         try
         {
             if (!TryResolveZarFile(reader, internalPath, out uint node, out _, out bool isDirectory))
-                throw new InvalidDataException($"Path not found: {internalPath}");
+                throw XisoPathErrors.NotFound(internalPath);
             if (isDirectory)
                 throw new InvalidDataException($"Cannot open a directory as a file: {internalPath}");
             return new OwnedZarStream(reader.OpenRead(node), reader);
@@ -1721,6 +1721,14 @@ public static class XisoZarchive
             return;
         }
 
+        long tableStart = isoOffset + dirOffset;
+        if (tableStart < 0 || tableStart >= isoFs.Length ||
+            dirSize > (ulong)(isoFs.Length - tableStart))
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry: directory table at offset {tableStart} (size {dirSize}) points outside the image (length {isoFs.Length}).");
+        }
+
         if (childOffset >= dirSize) return;
 
         visited ??= [];
@@ -1753,6 +1761,12 @@ public static class XisoZarchive
                     }
 
                     long pos = isoOffset + dirOffset + offset;
+                    if (pos < 0 || pos > isoFs.Length - Constants.FilenameOffset)
+                    {
+                        throw new XisoFormatException(
+                            $"invalid TOC entry: entry header at offset {offset} (seek {pos}) points outside the image (length {isoFs.Length}).");
+                    }
+
                     isoFs.Seek(pos, SeekOrigin.Begin);
                     ushort left = ReadUShort(isoFs);
                     if (offset == 0 && IsEmptyTable(isoFs, left)) return;
@@ -1765,6 +1779,12 @@ public static class XisoZarchive
                     {
                         throw new XisoFormatException(
                             $"invalid TOC entry: name at offset {offset} exceeds directory table size {dirSize}.");
+                    }
+
+                    if (pos > isoFs.Length - Constants.FilenameOffset - nameLen)
+                    {
+                        throw new XisoFormatException(
+                            $"invalid TOC entry: name at offset {offset} (length {nameLen}) points outside the image (length {isoFs.Length}).");
                     }
 
                     byte[] nameBytes = new byte[nameLen];
@@ -1877,17 +1897,38 @@ public static class XisoZarchive
         PathNode node = new() { IsFile = !entry.IsDirectory, NameIndex = nameIdx };
         if (entry.IsDirectory)
         {
+            if (entry.EntrySize > 0)
+            {
+                ValidateParseExtent(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, "directory table");
+            }
+
             ParseNode(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, 0, node, names, lookup, null,
                 depth + 1, removeUpdate: removeUpdate);
             node.Subnodes.Sort((a, b) => CompareNodeName(names[a.NameIndex], names[b.NameIndex]));
         }
         else
         {
+            if (entry.EntrySize > 0)
+            {
+                ValidateParseExtent(isoFs, isoOffset, entry.EntryOffset, entry.EntrySize, "file extent");
+            }
+
             node.SourceOffset = entry.EntryOffset;
             node.FileSize = entry.EntrySize;
         }
 
         parent.Subnodes.Add(node);
+    }
+
+    private static void ValidateParseExtent(Stream isoFs, long isoOffset, long entryOffset, uint entrySize,
+        string what)
+    {
+        long absStart = isoOffset + entryOffset;
+        if (absStart < 0 || absStart >= isoFs.Length || entrySize > (ulong)(isoFs.Length - absStart))
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry: {what} at offset {absStart} (size {entrySize}) points outside the image (length {isoFs.Length}).");
+        }
     }
 
     /// <summary>One parsed table entry awaiting in-order ZAR tree construction.</summary>
