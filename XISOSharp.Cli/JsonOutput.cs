@@ -667,6 +667,76 @@ internal sealed record JsonBatchReport(
     int Deleted,
     List<JsonReportItem> Items);
 
+/// <summary>One structured in-place repair change.</summary>
+internal sealed record JsonRepairFix(
+    string Kind,
+    string Path,
+    string Message,
+    long? Offset = null);
+
+/// <summary><c>repair</c> command payload: batch report fields plus detailed fixes/remaining issues.</summary>
+internal sealed record JsonRepairReport(
+    int SchemaVersion,
+    string Command,
+    bool Success,
+    bool Cancelled,
+    string? Error,
+    int Total,
+    int Converted,
+    int Skipped,
+    int Failed,
+    int FailedValidation,
+    int Deleted,
+    List<JsonReportItem> Items,
+    string Source,
+    bool DryRun,
+    string? BackupPath,
+    List<JsonRepairFix> Fixed,
+    List<string> Remaining);
+
+/// <summary>One skipped/corrupt entry in a salvage manifest.</summary>
+internal sealed record JsonSalvageManifestEntry(
+    string Path,
+    string Kind,
+    string Reason,
+    long? Sector = null,
+    long? Size = null,
+    byte? Attributes = null,
+    long? AvailableBytes = null,
+    long? Offset = null);
+
+/// <summary><c>salvage</c> command payload: batch report fields plus carried entries and manifest.</summary>
+internal sealed record JsonSalvageReport(
+    int SchemaVersion,
+    string Command,
+    bool Success,
+    bool Cancelled,
+    string? Error,
+    int Total,
+    int Converted,
+    int Skipped,
+    int Failed,
+    int FailedValidation,
+    int Deleted,
+    List<JsonReportItem> Items,
+    string Source,
+    string Output,
+    List<string> Copied,
+    List<JsonSalvageManifestEntry> Manifest,
+    List<string> OutputIssues,
+    string? ManifestPath = null);
+
+/// <summary>Standalone <c>--salvage-manifest</c> file payload.</summary>
+internal sealed record JsonSalvageManifest(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    string Output,
+    List<string> Copied,
+    List<string> Skipped,
+    List<JsonSalvageManifestEntry> Manifest,
+    List<string> OutputIssues);
+
 /// <summary>One NDJSON progress record emitted by <c>--progress-json</c>.</summary>
 internal sealed record JsonProgressEvent(
     int SchemaVersion,
@@ -736,6 +806,11 @@ internal sealed record JsonHashVerificationBatch(
 [JsonSerializable(typeof(JsonXrd))]
 [JsonSerializable(typeof(JsonDatVerification))]
 [JsonSerializable(typeof(JsonBatchReport))]
+[JsonSerializable(typeof(JsonRepairReport))]
+[JsonSerializable(typeof(JsonRepairFix))]
+[JsonSerializable(typeof(JsonSalvageReport))]
+[JsonSerializable(typeof(JsonSalvageManifest))]
+[JsonSerializable(typeof(JsonSalvageManifestEntry))]
 [JsonSerializable(typeof(JsonReportItem))]
 [JsonSerializable(typeof(JsonProgressEvent))]
 [JsonSerializable(typeof(JsonFileHashesBatch))]

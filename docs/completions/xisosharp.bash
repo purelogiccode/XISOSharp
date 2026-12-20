@@ -26,7 +26,7 @@ _xisosharp_flags=(
     --xex-info --xbe-info --xbe-image --md5 --sha256
     -V --validate --validate-strict --validate-checksums --validate-report
     --validate-attrs --validate-deterministic-attrs --validate-layout --validate-timestamp
-    --repair --salvage --repair-out --dry-run --dryrun
+    --repair --salvage --repair-out --salvage-manifest --manifest --dry-run --dryrun
     --copy-out --copy-in --no-backup --allow-grow --grow
     -r -q -Q -s -D -m -y --yes -n --no
     -d -o -O -X -f

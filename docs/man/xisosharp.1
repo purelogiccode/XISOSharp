@@ -143,11 +143,22 @@ Rewrite each ISO as an optimized ISO. The output is byte-identical to
 .BR "extract-xiso \-r" .
 .TP
 .B \-\-repair \fIfile\fR
-Fix safely patchable audit issues in place (reserved attribute bits, a
-missing optimized tag, separators in names).
+Fix safely patchable audit issues in place (reserved/empty attribute bits, a
+missing optimized tag, separators in names, malformed directory-table padding
+and zero-length empty directories). Writes a
+.I .old
+backup unless
+.B \-\-no\-backup
+is given; structural and duplicate-name issues are reported, never patched.
 .TP
 .B \-\-salvage \fIfile\fR
-Rebuild a readable image from a corrupt one, dropping unreadable entries.
+Rebuild a readable image from a corrupt one, preserving masked attributes and
+dropping unreadable entries into a structured manifest. Use
+.B \-\-json
+or
+.B \-\-salvage\-manifest
+.RI path
+to emit the manifest.
 .TP
 .B validate \fIsource\fR \fIoutput\fR
 Compare the file trees of two sources. Both sides accept ISO, CISO, CCI, split
@@ -595,6 +606,11 @@ exports, preview without writing.
 .TP
 .B \-\-repair-out \fIpath\fR
 With \fB\-\-salvage\fR, choose the rebuilt image path.
+.TP
+.B \-\-salvage-manifest \fIpath\fR
+With \fB\-\-salvage\fR, write a standalone JSON manifest of carried and
+skipped/corrupt entries (\fB\-\-manifest\fR is an alias; \fI\-\fR writes to
+stdout).
 .SH EXIT STATUS
 .TP
 .B 0

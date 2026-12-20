@@ -4,7 +4,7 @@ using XISOSharp.Models;
 namespace XISOSharp;
 
 /// <summary>
-/// Salvage rebuild for class-T/S corruption (TODO #26, Phase 2).
+/// Salvage rebuild for class-T/S corruption (TODO #26, Phase 2; ARC-05).
 /// A bounded walk reusing the <c>-V</c> auditor's hardening limits
 /// (<see cref="Constants.MaxTocDepth"/>, per-table entry cap, cycle tracking)
 /// copies every entry reachable without tripping a truncation or structural
@@ -15,11 +15,13 @@ namespace XISOSharp;
 /// decompressed view).
 /// Class-C quirks do not block salvage: reserved attribute bits are masked
 /// (readers already mask) and path separators in names are sanitized to
-/// <c>_</c>, mirroring the in-place repair. Anything that cannot be carried
-/// is reported in <see cref="SalvageResult.Skipped"/>: unreadable entries,
-/// orphaned right-link tails, and separator-collision (or otherwise
-/// host-unusable) names. The rebuilt image is re-audited; a salvage that
-/// still fails is reported, not hidden.
+/// <c>_</c>, mirroring the in-place repair. Masked source attributes
+/// (RO/HID/SYS/NOR) are carried onto the rebuilt entries. Anything that cannot
+/// be carried is reported in <see cref="SalvageResult.Skipped"/> and in the
+/// structured <see cref="SalvageResult.Manifest"/> with the readable partial
+/// metadata (source path, sector, size, attributes, available bytes). The
+/// rebuilt image is re-audited; a salvage that still fails is reported, not
+/// hidden.
 /// </summary>
 public static class XisoSalvager
 {
@@ -58,26 +60,29 @@ public static class XisoSalvager
     /// (<c>null</c> = <see cref="DefaultOutputPath"/>). A not-yet-existing
     /// parent directory is created.
     /// </param>
-    /// <returns>Carried paths, dropped lines, output path, and re-audit issues.</returns>
+    /// <param name="progress">Optional structured progress channel (entry staging progress plus the repack completion event).</param>
+    /// <param name="cancellationToken">Cancels walking, staging, repacking and re-auditing.</param>
+    /// <returns>Carried paths, dropped lines, output path, re-audit issues and structured manifest.</returns>
     /// <exception cref="ArgumentException">A path is null or empty.</exception>
     /// <exception cref="FileNotFoundException">The source file does not exist.</exception>
     /// <exception cref="XisoFormatException">
     /// Not a valid XISO image, or the tree root itself is unreachable
     /// (class R: nothing to salvage with).
     /// </exception>
+    /// <exception cref="OperationCanceledException">The operation was cancelled.</exception>
     /// <exception cref="IOException">Thrown on read/write errors.</exception>
-    public static SalvageResult Salvage(string sourcePath, string? outputPath = null)
+    public static SalvageResult Salvage(string sourcePath, string? outputPath = null,
+        IProgress<ProgressInfo>? progress = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrEmpty(sourcePath);
         if (outputPath != null)
             ArgumentException.ThrowIfNullOrEmpty(outputPath);
         if (!File.Exists(sourcePath))
             throw new FileNotFoundException($"Input file not found: {sourcePath}");
+        cancellationToken.ThrowIfCancellationRequested();
 
         outputPath ??= DefaultOutputPath(sourcePath);
         string? outputDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-        if (!string.IsNullOrEmpty(outputDir))
-            Directory.CreateDirectory(outputDir);
 
         using Stream image = XisoReader.OpenImageStream(sourcePath);
         VolumeInfo volInfo = XisoReader.GetVolumeInfo(image, sourcePath);
@@ -105,16 +110,31 @@ public static class XisoSalvager
                 }
 
                 SalvageWalk(image, rootDirStart, rootDirStart, volInfo.RootDirSize, "/", staging, fileLength,
-                    volInfo.DiscLseek, new HashSet<long>(), state);
+                    volInfo.DiscLseek, new HashSet<long>(), state, progress, cancellationToken);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!string.IsNullOrEmpty(outputDir))
+                Directory.CreateDirectory(outputDir);
             string isoName = Path.GetFileName(outputPath);
-            int rc = XisoWriter.CreateXiso(staging, outputDir, null, null, out _, isoName, null);
+            int rc = XisoWriter.CreateXiso(staging, outputDir, null, null, out _, isoName, null,
+                cancellationToken, progress: new RepackProgress(progress));
             if (rc != 0)
                 throw new IOException($"Repacking salvaged files into '{outputPath}' failed.");
 
-            AuditResult reaudit = XisoReader.AuditXiso(outputPath);
-            return new SalvageResult(state.Copied, state.Skipped, outputPath, reaudit.Issues);
+            if (state.CopiedAttributes.Count > 0)
+            {
+                PatchRebuiltAttributes(outputPath, state.CopiedAttributes, cancellationToken);
+            }
+
+            AuditResult reaudit = XisoReader.AuditXiso(outputPath, new XisoAuditOptions
+            {
+                CancellationToken = cancellationToken,
+            });
+            return new SalvageResult(state.Copied, state.Skipped, outputPath, reaudit.Issues)
+            {
+                Manifest = state.Manifest,
+            };
         }
         finally
         {
@@ -132,7 +152,8 @@ public static class XisoSalvager
 
     /// <summary>
     /// Mutable bookkeeping threaded through one salvage walk: the entries staged
-    /// for the rebuilt image and the reasons other entries were dropped.
+    /// for the rebuilt image, their preserved attributes and the reasons other
+    /// entries were dropped.
     /// </summary>
     private sealed class SalvageState
     {
@@ -142,22 +163,36 @@ public static class XisoSalvager
         /// <summary>Human-readable reasons entries were skipped during the walk.</summary>
         internal List<string> Skipped { get; } = [];
 
+        /// <summary>Structured manifest entries mirroring <see cref="Skipped"/>.</summary>
+        internal List<SalvageManifestEntry> Manifest { get; } = [];
+
+        /// <summary>Masked source attributes keyed by staged image path (directories suffixed with <c>/</c>).</summary>
+        internal Dictionary<string, byte> CopiedAttributes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
         /// <summary>Staged sanitized names per directory (sets compare case-insensitively).</summary>
         internal Dictionary<string, HashSet<string>> StagedNames { get; } = new(StringComparer.Ordinal);
 
         /// <summary>Original pre-sanitization names per directory, kept to classify separator collisions.</summary>
         internal Dictionary<string, HashSet<string>> StagedRawNames { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Records one dropped entry in both the human list and structured manifest.</summary>
+        internal void RecordSkipped(string line, string path, SalvageIssueKind kind, long? sector = null,
+            long? size = null, byte? attributes = null, long? availableBytes = null, long? offset = null)
+        {
+            Skipped.Add(line);
+            Manifest.Add(new SalvageManifestEntry(path, kind, line, sector, size, attributes, availableBytes, offset));
+        }
     }
 
     /// <summary>
     /// Walks the directory tables exactly like the auditor (same sentinels and
     /// hardening bounds), staging file bytes instead of recording issues. Any
     /// gate the auditor would trip ends that branch with a
-    /// <see cref="SalvageState.Skipped"/> line — the closing re-audit of the
-    /// rebuilt image is the authority on the output. Unlike the in-place
-    /// repairer, pointers from records with reserved attribute bits ARE
-    /// followed: reading through them speculatively cannot harm the
-    /// read-only source, and every byte copied is bounds-checked first.
+    /// <see cref="SalvageState.Skipped"/> line and a structured manifest item —
+    /// the closing re-audit of the rebuilt image is the authority on the output.
+    /// Unlike the in-place repairer, pointers from records with reserved
+    /// attribute bits ARE followed: reading through them speculatively cannot
+    /// harm the read-only source, and every byte copied is bounds-checked first.
     /// </summary>
     private static void SalvageWalk(
         Stream image,
@@ -170,18 +205,22 @@ public static class XisoSalvager
         long discLseek,
         HashSet<long> visited,
         SalvageState state,
+        IProgress<ProgressInfo>? progress,
+        CancellationToken cancellationToken,
         // Recursion-depth bound (#16 hardening); kept explicit by design.
         // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
         int depth = 0)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // Subdirectory nesting stays recursive and bounded; intra-table AVL
         // depth is walked with the explicit in-order stack below, so a
         // pathological left-skewed table is salvaged instead of being dropped
         // at MaxTocDepth (Phase 4 follow-up).
         if (depth > Constants.MaxTocDepth)
         {
-            state.Skipped.Add(
-                $"'{path}': maximum directory depth {Constants.MaxTocDepth} exceeded (subtree dropped).");
+            state.RecordSkipped(
+                $"'{path}': maximum directory depth {Constants.MaxTocDepth} exceeded (subtree dropped).",
+                path, SalvageIssueKind.DepthLimit);
             return;
         }
 
@@ -196,27 +235,31 @@ public static class XisoSalvager
 
         while (true)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (next is { } offset)
             {
                 next = null;
                 if (++entriesInTable > Constants.MaxTocEntriesPerTable)
                 {
-                    state.Skipped.Add(
-                        $"'{path}': too many entries in one directory table (rest of table dropped).");
+                    state.RecordSkipped(
+                        $"'{path}': too many entries in one directory table (rest of table dropped).",
+                        path, SalvageIssueKind.EntryLimit, offset: offset);
                     return;
                 }
 
                 if (offset < 0 || offset >= fileLength || offset >= tableStart + tableSize)
                 {
-                    state.Skipped.Add(
-                        $"Directory offset {offset} ({path}) exceeds the directory table (table at {tableStart}, size {tableSize}) (dropped).");
+                    state.RecordSkipped(
+                        $"Directory offset {offset} ({path}) exceeds the directory table (table at {tableStart}, size {tableSize}) (dropped).",
+                        path, SalvageIssueKind.OutOfBounds, offset: offset);
                     return;
                 }
 
                 if (!visited.Add(offset))
                 {
-                    state.Skipped.Add(
-                        $"Cycle detected: directory entry at offset {offset} ({path}) was already visited (branch dropped).");
+                    state.RecordSkipped(
+                        $"Cycle detected: directory entry at offset {offset} ({path}) was already visited (branch dropped).",
+                        path, SalvageIssueKind.Cycle, offset: offset);
                     return;
                 }
 
@@ -229,7 +272,8 @@ public static class XisoSalvager
                 }
                 catch (IOException)
                 {
-                    state.Skipped.Add($"'{path}': truncated entry header at offset {offset} (dropped).");
+                    state.RecordSkipped($"'{path}': truncated entry header at offset {offset} (dropped).",
+                        path, SalvageIssueKind.Truncated, offset: offset);
                     return;
                 }
 
@@ -270,8 +314,9 @@ public static class XisoSalvager
                     leftSeek = tableStart + ((long)lOffset * Constants.DwordSize);
                     if (leftSeek < 0 || leftSeek >= fileLength || leftSeek >= tableStart + tableSize)
                     {
-                        state.Skipped.Add(
-                            $"Left child offset {lOffset} (seek {leftSeek}) exceeds the directory table in {path} (subtree dropped).");
+                        state.RecordSkipped(
+                            $"Left child offset {lOffset} (seek {leftSeek}) exceeds the directory table in {path} (subtree dropped).",
+                            path, SalvageIssueKind.OutOfBounds, offset: leftSeek);
                     }
                     else
                     {
@@ -308,7 +353,8 @@ public static class XisoSalvager
                 }
                 catch (IOException)
                 {
-                    state.Skipped.Add($"'{path}': truncated entry header at offset {offset} (dropped).");
+                    state.RecordSkipped($"'{path}': truncated entry header at offset {offset} (dropped).",
+                        path, SalvageIssueKind.Truncated, offset: offset);
                     return;
                 }
 
@@ -322,8 +368,9 @@ public static class XisoSalvager
                     pending.Add(entry);
                     if (pending.Count > Constants.MaxTocStackFrames)
                     {
-                        state.Skipped.Add(
-                            $"'{path}': intra-table traversal stack exceeded {Constants.MaxTocStackFrames} frames (rest of table dropped).");
+                        state.RecordSkipped(
+                            $"'{path}': intra-table traversal stack exceeded {Constants.MaxTocStackFrames} frames (rest of table dropped).",
+                            path, SalvageIssueKind.Structural, offset: offset);
                         return;
                     }
 
@@ -331,15 +378,17 @@ public static class XisoSalvager
                     continue;
                 }
 
-                SalvageParsedEntry(image, entry, path, stagingDir, fileLength, discLseek, state, depth);
+                SalvageParsedEntry(image, entry, path, stagingDir, fileLength, discLseek, state, progress,
+                    cancellationToken, depth);
 
                 if (rOffset != 0 && rOffset != Constants.PadShort)
                 {
                     long rightSeek = tableStart + ((long)rOffset * Constants.DwordSize);
                     if (rightSeek < 0 || rightSeek >= fileLength || rightSeek >= tableStart + tableSize)
                     {
-                        state.Skipped.Add(
-                            $"Right child offset {rOffset} (seek {rightSeek}) exceeds the directory table in {path} (rest of table dropped).");
+                        state.RecordSkipped(
+                            $"Right child offset {rOffset} (seek {rightSeek}) exceeds the directory table in {path} (rest of table dropped).",
+                            path, SalvageIssueKind.OutOfBounds, offset: rightSeek);
                         return;
                     }
 
@@ -353,14 +402,16 @@ public static class XisoSalvager
             {
                 SalvageEntry entry = pending[^1];
                 pending.RemoveAt(pending.Count - 1);
-                SalvageParsedEntry(image, entry, path, stagingDir, fileLength, discLseek, state, depth);
+                SalvageParsedEntry(image, entry, path, stagingDir, fileLength, discLseek, state, progress,
+                    cancellationToken, depth);
                 if (entry.Right != 0 && entry.Right != Constants.PadShort)
                 {
                     long rightSeek = tableStart + ((long)entry.Right * Constants.DwordSize);
                     if (rightSeek < 0 || rightSeek >= fileLength || rightSeek >= tableStart + tableSize)
                     {
-                        state.Skipped.Add(
-                            $"Right child offset {entry.Right} (seek {rightSeek}) exceeds the directory table in {path} (rest of table dropped).");
+                        state.RecordSkipped(
+                            $"Right child offset {entry.Right} (seek {rightSeek}) exceeds the directory table in {path} (rest of table dropped).",
+                            path, SalvageIssueKind.OutOfBounds, offset: rightSeek);
                         return;
                     }
 
@@ -386,6 +437,8 @@ public static class XisoSalvager
         long fileLength,
         long discLseek,
         SalvageState state,
+        IProgress<ProgressInfo>? progress,
+        CancellationToken cancellationToken,
         int depth)
     {
         // Structural "." / ".." records are skipped (children still traversed).
@@ -393,7 +446,7 @@ public static class XisoSalvager
             return;
 
         StageEntry(image, entry.Filename, entry.RawAttributes, entry.StartSector, entry.FileSize, path, stagingDir,
-            fileLength, discLseek, state, depth);
+            fileLength, discLseek, state, progress, cancellationToken, depth);
     }
 
     /// <summary>One parsed table entry awaiting in-order salvage.</summary>
@@ -416,16 +469,21 @@ public static class XisoSalvager
         long fileLength,
         long discLseek,
         SalvageState state,
+        IProgress<ProgressInfo>? progress,
+        CancellationToken cancellationToken,
         int depth)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+        byte attributes = Constants.MaskAttributes(rawAttributes);
         string stagedName = XisoEntryNames.SanitizeEntryName(filename);
         if (stagedName.Length == 0 || stagedName is "." or "..")
         {
-            state.Skipped.Add($"'{path}{filename}': name is not usable on the host filesystem (dropped).");
+            state.RecordSkipped(
+                $"'{path}{filename}': name is not usable on the host filesystem (dropped).",
+                $"{path}{filename}", SalvageIssueKind.InvalidName, startSector, fileSize, attributes);
             return;
         }
 
-        byte attributes = Constants.MaskAttributes(rawAttributes);
         bool isDir = (attributes & Constants.AttributeDir) != 0;
 
         if (isDir && depth + 1 > Constants.MaxTocDepth)
@@ -434,8 +492,9 @@ public static class XisoSalvager
             // gate in the rebuilt image, so the entry is dropped rather than
             // carried as a doomed subtree (files need no descent and are
             // unaffected).
-            state.Skipped.Add(
-                $"'{path}{stagedName}/': maximum directory depth {Constants.MaxTocDepth} exceeded (subtree dropped).");
+            state.RecordSkipped(
+                $"'{path}{stagedName}/': maximum directory depth {Constants.MaxTocDepth} exceeded (subtree dropped).",
+                $"{path}{stagedName}/", SalvageIssueKind.DepthLimit, startSector, fileSize, attributes);
             return;
         }
 
@@ -453,17 +512,25 @@ public static class XisoSalvager
 
         if (!siblings.Add(stagedName))
         {
-            // Either side of the collision may carry the separators (walk
-            // order decides who stages first), so a sanitized rival counts as
-            // a separator collision too — only byte-identical rivals are
+            // Either side of the collision may carry host-unsafe characters
+            // (walk order decides who stages first), so a sanitized rival counts
+            // as a separator collision; case-only or byte-identical rivals are
             // plain duplicates.
             bool sibSanitized = rawSiblings.Any(r =>
-                !string.Equals(r, filename, StringComparison.Ordinal) &&
-                XisoEntryNames.SanitizeEntryName(r).Equals(stagedName, StringComparison.OrdinalIgnoreCase));
-            string why = filename.Contains('/') || filename.Contains('\\') || sibSanitized
-                ? "separator-collision"
-                : "duplicate";
-            state.Skipped.Add($"'{path}{filename}': {why} name '{stagedName}' already staged (dropped).");
+            {
+                if (string.Equals(r, filename, StringComparison.Ordinal))
+                    return false;
+                string sanitizedRival = XisoEntryNames.SanitizeEntryName(r);
+                return !string.Equals(sanitizedRival, r, StringComparison.Ordinal) &&
+                       string.Equals(sanitizedRival, stagedName, StringComparison.OrdinalIgnoreCase);
+            });
+            bool separatorCollision = filename.Contains('/') || filename.Contains('\\') || sibSanitized;
+            string why = separatorCollision ? "separator-collision" : "duplicate";
+            state.RecordSkipped(
+                $"'{path}{filename}': {why} name '{stagedName}' already staged (dropped).",
+                $"{path}{filename}",
+                separatorCollision ? SalvageIssueKind.SeparatorCollision : SalvageIssueKind.DuplicateName,
+                startSector, fileSize, attributes);
             return;
         }
 
@@ -480,24 +547,31 @@ public static class XisoSalvager
             {
                 siblings.Remove(stagedName);
                 rawSiblings.Remove(filename);
-                state.Skipped.Add($"'{path}{filename}': cannot stage directory ({ex.Message}) (dropped).");
+                state.RecordSkipped(
+                    $"'{path}{filename}': cannot stage directory ({ex.Message}) (dropped).",
+                    $"{path}{stagedName}/", SalvageIssueKind.IoError, startSector, fileSize, attributes);
                 Logger.LogDebug($"Salvage: cannot stage directory '{path}{filename}': {ex.Message}");
                 return;
             }
 
-            state.Copied.Add($"{path}{stagedName}/");
+            string internalDir = $"{path}{stagedName}/";
+            state.Copied.Add(internalDir);
+            state.CopiedAttributes[internalDir] = attributes;
+            progress?.Report(new ProgressInfo(ProgressInfoType.DirAdded,
+                Path: ToProgressPath(internalDir), Sector: startSector));
             long sectorOffset = ((long)startSector * Constants.SectorSize) + discLseek;
             if (fileSize > 0)
             {
                 if (sectorOffset < 0 || sectorOffset >= fileLength)
                 {
-                    state.Skipped.Add(
-                        $"Sector {startSector} (offset {sectorOffset}) for '{path}{filename}' exceeds file length {fileLength} (contents dropped).");
+                    state.RecordSkipped(
+                        $"Sector {startSector} (offset {sectorOffset}) for '{path}{filename}' exceeds file length {fileLength} (contents dropped).",
+                        internalDir, SalvageIssueKind.OutOfBounds, startSector, fileSize, attributes, 0);
                     return;
                 }
 
-                SalvageWalk(image, sectorOffset, sectorOffset, fileSize, $"{path}{stagedName}/", stagedPath,
-                    fileLength, discLseek, new HashSet<long>(), state, depth + 1);
+                SalvageWalk(image, sectorOffset, sectorOffset, fileSize, internalDir, stagedPath,
+                    fileLength, discLseek, new HashSet<long>(), state, progress, cancellationToken, depth + 1);
             }
 
             return;
@@ -510,8 +584,9 @@ public static class XisoSalvager
             {
                 siblings.Remove(stagedName);
                 rawSiblings.Remove(filename);
-                state.Skipped.Add(
-                    $"Sector {startSector} (offset {dataOffset}) for '{path}{filename}' exceeds file length {fileLength} (dropped).");
+                state.RecordSkipped(
+                    $"Sector {startSector} (offset {dataOffset}) for '{path}{filename}' exceeds file length {fileLength} (dropped).",
+                    $"{path}{filename}", SalvageIssueKind.OutOfBounds, startSector, fileSize, attributes, 0);
                 return;
             }
 
@@ -520,12 +595,15 @@ public static class XisoSalvager
             {
                 siblings.Remove(stagedName);
                 rawSiblings.Remove(filename);
-                state.Skipped.Add(
-                    $"'{path}{filename}' size {fileSize} (ends at {endOffset}) exceeds file length {fileLength} (dropped).");
+                state.RecordSkipped(
+                    $"'{path}{filename}' size {fileSize} (ends at {endOffset}) exceeds file length {fileLength} (dropped).",
+                    $"{path}{filename}", SalvageIssueKind.Truncated, startSector, fileSize, attributes,
+                    fileLength - dataOffset);
                 return;
             }
         }
 
+        string internalFile = $"{path}{stagedName}";
         try
         {
             if (fileSize > 0)
@@ -536,14 +614,21 @@ public static class XisoSalvager
             using FileStream outFile = new(stagedPath, FileMode.Create, FileAccess.Write, FileShare.None,
                 CopyBufferSize);
             long remaining = fileSize;
+            long copied = 0;
             byte[] buffer = new byte[CopyBufferSize];
             while (remaining > 0)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 int want = (int)Math.Min(buffer.Length, remaining);
                 ReadExact(image, buffer.AsSpan(0, want));
                 outFile.Write(buffer, 0, want);
                 remaining -= want;
+                copied += want;
+                progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                    Count: fileSize, Path: ToProgressPath(internalFile), Sector: startSector, Size: copied));
             }
+
+            cancellationToken.ThrowIfCancellationRequested();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -559,12 +644,160 @@ public static class XisoSalvager
                 // Best effort: the staging dir is removed wholesale afterwards.
             }
 
-            state.Skipped.Add($"'{path}{filename}': cannot stage file data ({ex.Message}) (dropped).");
+            state.RecordSkipped(
+                $"'{path}{filename}': cannot stage file data ({ex.Message}) (dropped).",
+                $"{path}{filename}", SalvageIssueKind.IoError, startSector, fileSize, attributes);
             Logger.LogDebug($"Salvage: cannot stage file data '{path}{filename}': {ex.Message}");
             return;
         }
 
-        state.Copied.Add($"{path}{stagedName}");
+        state.Copied.Add(internalFile);
+        state.CopiedAttributes[internalFile] =
+            attributes == 0 ? Constants.AttributeArc : attributes;
+        progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+            Path: ToProgressPath(internalFile), Sector: startSector, Size: fileSize));
+    }
+
+    private static string ToProgressPath(string internalPath)
+    {
+        string normalized = internalPath.Replace('\\', '/');
+        if (normalized.Length > 1)
+            normalized = normalized.TrimEnd('/');
+        return normalized.Length == 0 ? "/" : normalized;
+    }
+
+    /// <summary>
+    /// Re-applies the salvaged entries' masked source attributes onto the
+    /// freshly packed output image (byte patches only, no layout changes).
+    /// </summary>
+    private static void PatchRebuiltAttributes(string outputPath, Dictionary<string, byte> attributes,
+        CancellationToken cancellationToken)
+    {
+        VolumeInfo vol = XisoReader.GetVolumeInfo(outputPath);
+        if (!vol.IsValid || vol is { RootDirSector: 0, RootDirSize: 0 })
+            return;
+
+        long rootStart = ((long)vol.RootDirSector * Constants.SectorSize) + vol.DiscLseek;
+        using FileStream fs = new(outputPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 65536);
+        if (rootStart < 0 || rootStart >= fs.Length)
+            return;
+
+        PatchAttributesWalk(fs, rootStart, vol.RootDirSize, "/", vol.DiscLseek, attributes, cancellationToken, 0);
+    }
+
+    private static void PatchAttributesWalk(FileStream fs, long dirStart, long tableSize, string path,
+        long discLseek, Dictionary<string, byte> attributes, CancellationToken cancellationToken, int depth)
+    {
+        if (depth > Constants.MaxTocDepth)
+            return;
+
+        Stack<long> pending = new();
+        pending.Push(0);
+        HashSet<long> visited = new();
+        Span<byte> shortBuf = stackalloc byte[2];
+        Span<byte> headerRest = stackalloc byte[12];
+        Span<byte> intBuf = stackalloc byte[4];
+        Span<byte> byteBuf = stackalloc byte[1];
+
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            long relativeOffset = pending.Pop();
+            if (relativeOffset < 0 || relativeOffset >= tableSize || !visited.Add(relativeOffset))
+                continue;
+            long entryPos = dirStart + relativeOffset;
+            if (entryPos < dirStart || entryPos >= fs.Length)
+                continue;
+
+            fs.Seek(entryPos, SeekOrigin.Begin);
+            ReadExact(fs, shortBuf);
+            ushort lOffset = BinaryPrimitives.ReadUInt16LittleEndian(shortBuf);
+            if (lOffset == Constants.PadShort && relativeOffset == 0)
+                continue;
+
+            if (lOffset == Constants.EmptyDirectorySentinel && relativeOffset == 0)
+            {
+                long peekPos = fs.Position;
+                bool isAllZeros;
+                try
+                {
+                    ReadExact(fs, headerRest);
+                    isAllZeros = true;
+                    foreach (byte b in headerRest)
+                    {
+                        if (b != 0)
+                        {
+                            isAllZeros = false;
+                            break;
+                        }
+                    }
+                }
+                catch (IOException)
+                {
+                    isAllZeros = false;
+                }
+
+                fs.Seek(peekPos, SeekOrigin.Begin);
+                if (isAllZeros)
+                    continue;
+            }
+
+            fs.Seek(entryPos + 2, SeekOrigin.Begin);
+            ReadExact(fs, shortBuf);
+            ushort rOffset = BinaryPrimitives.ReadUInt16LittleEndian(shortBuf);
+            ReadExact(fs, intBuf);
+            uint startSector = BinaryPrimitives.ReadUInt32LittleEndian(intBuf);
+            ReadExact(fs, intBuf);
+            uint fileSize = BinaryPrimitives.ReadUInt32LittleEndian(intBuf);
+            ReadExact(fs, byteBuf);
+            byte rawAttributes = byteBuf[0];
+            ReadExact(fs, byteBuf);
+            byte filenameLength = byteBuf[0];
+            byte[] nameBuf = new byte[filenameLength];
+            ReadExact(fs, nameBuf);
+            string filename = Latin1Encoding.Instance.GetString(nameBuf);
+
+            if (lOffset != 0 && lOffset != Constants.PadShort)
+                pending.Push((long)lOffset * Constants.DwordSize);
+            if (rOffset != 0 && rOffset != Constants.PadShort)
+                pending.Push((long)rOffset * Constants.DwordSize);
+
+            if (filename is "." or "..")
+                continue;
+
+            byte masked = Constants.MaskAttributes(rawAttributes);
+            bool isDir = (masked & Constants.AttributeDir) != 0;
+            string internalPath = path + filename;
+            string key = isDir ? internalPath + "/" : internalPath;
+            if (attributes.TryGetValue(key, out byte desired) && desired != rawAttributes)
+            {
+                fs.Seek(entryPos + 12, SeekOrigin.Begin);
+                fs.WriteByte(desired);
+            }
+
+            if (isDir && fileSize > 0)
+            {
+                long sectorOffset = ((long)startSector * Constants.SectorSize) + discLseek;
+                if (sectorOffset >= 0 && sectorOffset < fs.Length)
+                {
+                    PatchAttributesWalk(fs, sectorOffset, fileSize, internalPath + "/", discLseek, attributes,
+                        cancellationToken, depth + 1);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Forwards only the repack completion event so staging progress events are
+    /// not duplicated by XisoWriter's DirAdded/FileAdded sequence.
+    /// </summary>
+    private sealed class RepackProgress(IProgress<ProgressInfo>? inner) : IProgress<ProgressInfo>
+    {
+        public void Report(ProgressInfo value)
+        {
+            if (value.Type == ProgressInfoType.FinishedPacking)
+                inner?.Report(value);
+        }
     }
 
     private static void ReadExact(Stream stream, Span<byte> buffer)

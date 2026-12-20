@@ -61,7 +61,7 @@ internal static class CliOutputGuard
         "--sectors", "--checksum", "--filetime", "--get-filetime", "--file-time",
         "--set-filetime", "--sector-layout", "--ranges", "--is-optimized",
         "--silent", "--dry-run", "--jobs", "--policy",
-        "--repair", "--salvage", "--repair-out",
+        "--repair", "--salvage", "--repair-out", "--salvage-manifest", "--manifest",
         "--json", "--deterministic", "--strict-names", "--symlink-mode",
         "--name-policy", "--preserve-attrs", "--zar-level", "--output-name",
         "--progress-json", "--report-json",

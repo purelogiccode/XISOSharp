@@ -18,7 +18,7 @@ function __xisosharp_complete
         --xbe-image --md5 --sha256 --validate --validate-strict \
         --validate-checksums --validate-report --validate-attrs --validate-deterministic-attrs \
         --validate-layout --validate-timestamp --repair --salvage \
-        --repair-out --dry-run --dryrun --copy-out --copy-in --no-backup --allow-grow --grow \
+        --repair-out --salvage-manifest --manifest --dry-run --dryrun --copy-out --copy-in --no-backup --allow-grow --grow \
         --yes --no --skip-sectors --prepend-sectors --preserve-attrs \
         --file-time --filetime --get-filetime --set-filetime --layout \
         --sector-layout --ranges --is-optimized --checksum --silent --json \

@@ -27,4 +27,13 @@ public record SalvageResult(
 {
     /// <summary>True when the rebuilt image passes the audit.</summary>
     public bool Success => OutputIssues.Count == 0;
+
+    /// <summary>
+    /// Structured manifest of skipped or corrupt entries, preserving the
+    /// readable source path, sector, size and attribute metadata.
+    /// </summary>
+    public IReadOnlyList<SalvageManifestEntry> Manifest { get; init; } = [];
+
+    /// <summary>Alias for <see cref="Manifest"/>.</summary>
+    public IReadOnlyList<SalvageManifestEntry> SkippedEntries => Manifest;
 }

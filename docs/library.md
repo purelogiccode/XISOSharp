@@ -250,7 +250,10 @@ repack) without modifying it. `ExtractTo` has an
 `ExtractNamePolicy` overload for hostile entry names (reject/sanitize/skip), and
 `Validate` verifies the SHA-1 hash tree (per-block hashes, level tables, top
 hash and header hash) and returns a `StfsValidationReport`; package signatures
-are not verified.
+are not verified. `StfsImage.Extract` maps `StfsProgress` synchronously to
+`IProgress<ProgressInfo>` and honors cancellation; upstream `ExtractTo` is
+whole-call/fail-fast, so `ContinueOnError` is rejected with
+`NotSupportedException` and `MaxDegreeOfParallelism > 1` runs sequentially.
 
 ## Design notes
 

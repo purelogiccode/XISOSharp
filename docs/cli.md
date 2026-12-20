@@ -98,10 +98,11 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `--md5 <file> [path]` | Compute **MD5** hashes of files **inside** the image. No `path` → hash every file in the image; directory → recursive; file → single hash. Output: lowercase hex + two spaces + path. |
 | `--sha256 <file> [path]` | Compute **SHA-256** hashes of files inside the image (same semantics as `--md5`). |
 | `-V <file1.xiso> ... [--deep\|--verify-data]` | **Audit** - deep integrity check of one or more images: header, tree walk, sector bounds, cycle detection, reserved attribute bits `0x48` masked, `0x0000` sentinel. The optimized tag is reported (`Optimized: yes/no`) but is **not required**, so raw/unconverted dumps pass; run `--is-optimized` for a strict tag-only check. `--deep`/`--verify-data` reads every file extent end-to-end, reports short/unreadable data and sector-extent overlaps, and prints per-file SHA-256 hashes (`XisoAuditOptions.VerifyData`). An XBLA/XBLIG STFS package is audited through its SHA-1 hash tree instead (every data block, the level-0/1/2 tables, the top hash and the header hash; package signatures are not checked). Prints `Files checked` / `Dirs checked` / `Optimized` / `Result: PASS|FAIL (N issue(s))` for images, or `Files checked` / `Blocks checked` / `Hash tables` / `Result` for packages. |
-| `--repair <file>` | **Repair** — fix the audit's safely-patchable issues in place: reserved attribute bits, missing optimized tag, separators in filenames. Writes `<file>.old` backup first unless `--no-backup`. Prints `Fixed:` / `Result: PASS|FAIL`. Truncation/structural issues are reported, never patched. See [Repair](api-xisoreader.md#repair). |
+| `--repair <file>` | **Repair** — fix the audit's safely-patchable issues in place: reserved/empty attribute bits, missing optimized tag, separators in filenames, malformed directory-table padding, and zero-length empty directories pointing at an empty-table sentinel. Writes `<file>.old` backup first unless `--no-backup`. Prints `Fixed:` / `Result: PASS|FAIL`. Truncation, structural, duplicate/case-collision issues are reported, never patched. `--json` adds structured `fixed`/`remaining` details. See [Repair](api-xisoreader.md#repair). |
 | `--dry-run` | With `--repair`, preview the fixes without changing anything (exit mirrors the audit: `1` when fixes would apply). With `--copy-in`, validate paths, conflicts, table rebuilds and allocation without writing or creating a backup. Rejected without `--repair` or `--copy-in`. |
-| `--salvage <file>` | **Salvage** — rebuild a readable image from a corrupt one: carry every entry reachable without tripping a truncation/structural gate into `<file>` named after the game plus `.salvaged.iso` (`game.2.cci` → `game.salvaged.iso`; CISO/CCI input allowed; source never modified). Prints `Carried:` / `Dropped:` / `Result: PASS|FAIL`. See [Salvage](api-xisoreader.md#salvage). |
+| `--salvage <file>` | **Salvage** — rebuild a readable image from a corrupt one: carry every entry reachable without tripping a truncation/structural gate into `<file>` named after the game plus `.salvaged.iso` (`game.2.cci` → `game.salvaged.iso`; CISO/CCI input allowed; source never modified), preserving masked source attributes. Prints `Carried:` / `Dropped:` / `Result: PASS|FAIL`; `--json` includes the structured `manifest` of skipped/corrupt entries. See [Salvage](api-xisoreader.md#salvage). |
 | `--repair-out <path>` | With `--salvage`, write the rebuilt image to `<path>` instead of the default (existing files follow the `-y`/`-n` convention). Rejected without `--salvage`. |
+| `--salvage-manifest <path>` (`--manifest`) | With `--salvage`, write a standalone versioned JSON manifest of carried, skipped/corrupt entries and output issues (`-` = stdout). Rejected without `--salvage`. |
 | `--batch <dir>` | Process every supported image in `<dir>` instead of explicit filenames. Mixed-container discovery scans `.iso`, `.xiso`, `.img`, `.cso`, `.cci`, `.zar`, and `.stfs` (case-insensitively) for extract, `--unpack`, list, tree, rewrite (`-r`), audit (`-V`), checksum, hash, file-hashes, verify-hashes and verify-dat; split `.1.iso`/`.1.cso`/`.1.cci` sets enter through part 1 and later numbered parts are skipped (`.N.zar` stays an ordinary archive name). Container verbs scan their own inputs (`compress`: `.iso`/`.xiso`; `decompress`: `.cso`/`.cci`; `convert --format zar`: unsplit `.iso`/`.xiso`; `convert --format iso`: `.zar`; `split`: unsplit `.iso`/`.xiso`). GOD `.data` directories are not found by extension scan - pass them explicitly (verify-dat legacy directory expansion still treats a GOD data directory as one image). Sorted for deterministic order. |
 | `--batch-recursive` | With `--batch`, search subdirectories recursively. Rejected without `--batch`. |
 | `--output-name <template>` | Name multi-image outputs/folders from `{name}`/`{stem}` (source stem with a `.1` split marker and the container extension stripped), `{index}` (1-based input index), `{ext}` (source extension), and `{format}` (output format: the container extension for conversion outputs, `hash` for file-hashes/verify-hashes sidecars, `tree` for extract/unpack folders). Example: `--output-name "{name}.xiso.{format}"` or `"{index}-{name}"` for extraction. Relative templates resolve against the source's directory for batch container/sidecar outputs, and against `-d`/the `--unpack` destination (or the current directory when omitted) for extract/unpack; a template without an extension gets the format's extension when writing outputs. Extract/unpack with multiple images and a shared destination default to one per-image folder and reject duplicate/nested destinations before writing. |
@@ -183,6 +184,7 @@ a "decompress/convert/join/extract first" error (use `decompress`, `convert`
 | `--json` | Versioned (`schemaVersion: 1`) machine-readable output for read-only modes and mutating/batch verbs (extract, `--unpack`, rewrite, create, copy-in/out, repair/salvage, `compress`/`decompress`/`convert`/`split`, `checksum`/`hash`, `file-hashes`/`verify-hashes`/`verify-dat`, `validate`, audit, `-v`/`--version`, and the metadata verbs). JSON is written to stdout; human logs move to stderr. See [JSON output](#json-output). |
 | `--progress-json` | Emit newline-delimited JSON progress events (`schemaVersion: 1`, `command`, `event`: `item`/`summary`, `index`, `total`, optional `source`/`output`/`status`/`exitCode`/`error`) on stdout for batch/mutating/validate/checksum workflows; human logs move to stderr. |
 | `--report-json <file>` | Write the same versioned JSON document that `--json` would emit to `<file>` (`-` writes to stdout), keeping stdout free for `--progress-json` or scripting; human logs move to stderr. |
+| `--salvage-manifest <file>` | With `--salvage`, write the standalone manifest JSON (`schemaVersion`, `command: "salvage-manifest"`, `source`, `output`, `copied[]`, `skipped[]`, `manifest[]`, `outputIssues[]`); `--manifest` is an alias. |
 | `-s` | Skip `$SystemUpdate` entries. On create this is equivalent to `-X "**/$SystemUpdate/**"`; on extract/rewrite it filters `$SystemUpdate` paths while reading. |
 | `-X <glob_pattern>` | **Create mode only.** Exclude files/directories matching the glob pattern. Repeatable. See [Exclude patterns](#exclude-patterns). `WaxGlob` engine also supports `{0}`/`{n}` captures for `build-image`. |
 | `-y`, `--yes` | Always overwrite output files without prompting (`rebuild`, rewrite `-o`, `compress`, `decompress`, redump batch outputs, sidecar exports and SS transforms). Existing exported reference sidecars keep a `.old` backup unless `--no-backup`. |
@@ -284,7 +286,8 @@ serialized as well, which keeps non-thread-safe stores (for example
 between files, while per-file `FileAdded` events stay ordered. A failure still
 surfaces as the named `ExtractFileException` (or the `--continue-on-error`
 summary). `--jobs` is accepted for ZAR extraction (parallel file copies) and
-STFS unpacking (accepted, sequential because upstream `ExtractTo` is whole-call);
+STFS unpacking (accepted, sequential because upstream `ExtractTo` is whole-call;
+`StfsProgress` events are mapped to per-file CLI progress and totals);
 it is rejected outside extract/`--unpack`/`--copy-out` and the collection/convert
 verbs. Without `--continue-on-error`, the first failure is thrown
 after the queued copies finish, so a parallel run may leave files extracted
@@ -327,6 +330,12 @@ Notes:
   traversal hardening: under `--continue-on-error` the bad subtree is skipped and
   recorded like any other failure; without it, the named TOC error aborts.
 - Failed files are excluded from the file/byte totals and `FileAdded` progress.
+- XBLA/XBLIG STFS extraction maps `StfsSharp` `StfsProgress` events to CLI per-file
+  logs/totals and honors cancellation, but upstream `ExtractTo` is whole-call:
+  `--continue-on-error` is rejected and `--jobs` runs sequentially (per-entry
+  recovery/parallel extraction requires upstream StfsSharp support). GOD/SVOD
+  extraction goes through the sector-image Extractor and supports the full
+  resume/name-policy/jobs/continue-on-error/progress/cancellation option set.
 - `--continue-on-error` is rejected outside extract / `--unpack` / `--copy-out`
   (exit 1), and pairs with `--skip-existing` and `--batch`.
 
@@ -452,6 +461,7 @@ Enforced at parse time; violations print an error and exit 1:
 | `--dry-run` without `--repair` or `--copy-in` | Error |
 | `--allow-grow`/`--grow` without `--copy-in` | Error |
 | `--repair-out` without `--salvage` | Error |
+| `--salvage-manifest` / `--manifest` without `--salvage` | Error |
 | `--silent` without `--checksum` (flag form) | Error |
 | `--filetime`/`--set-filetime` with redump or `--batch` | Error |
 | `-c` with extra positional arguments | Usage error |
@@ -506,7 +516,9 @@ clean stdout stream. Both flags route human logs to stderr just like `--json`.
 | `verify-dat` | `{ schemaVersion, command, dat, passed, verified, missing, ambiguous, notInDat, images, results[{ image, status, size, md5, sha1, crc, matches[] }], missingRoms[], errors?[] }`; DAT entries are `{ game, name, size, md5, sha1, crc }`. |
 | `validate` | `{ schemaVersion, command, source, output, checksums, passed, sourceSummary, outputSummary, issues[], policy? }`; each issue has `{ type, path, sourceSize, outputSize, sourceHash?, outputHash?, detail? }`, and `policy` reports `{ attributes, deterministicAttributes, sectorLayout, volumeTimestamp }`. |
 | `hash` | `{ schemaVersion, command, hashes[{ source, totalBytes, crc32, md5, sha1, sha256, sha3256 }], errors?[] }` |
-| Mutating/batch verbs (`extract`, `unpack`, `rewrite`, `create`, `copy-out`, `copy-in`, `--remove`/`--move`/`--mkdir`/`--set-attrs`, `repair`, `salvage`, `compress`, `decompress`, `convert`, `split`, `audit`) | `{ schemaVersion, command, success, cancelled, error?, total, converted, skipped, failed, failedValidation, deleted, items[{ source, output, status, exitCode, error? }] }`; item statuses are `ok`, `skipped`, `failed`, `validation_failed`, `cancelled`, or `not_run`. Batch conversion failures return exit `1` (or `2` when every failure is a validation mismatch); cancellations set `cancelled: true`. |
+| Mutating/batch verbs (`extract`, `unpack`, `rewrite`, `create`, `copy-out`, `copy-in`, `--remove`/`--move`/`--mkdir`/`--set-attrs`, `compress`, `decompress`, `convert`, `split`, `audit`) | `{ schemaVersion, command, success, cancelled, error?, total, converted, skipped, failed, failedValidation, deleted, items[{ source, output, status, exitCode, error? }] }`; item statuses are `ok`, `skipped`, `failed`, `validation_failed`, `cancelled`, or `not_run`. Batch conversion failures return exit `1` (or `2` when every failure is a validation mismatch); cancellations set `cancelled: true`. |
+| `repair` | Same batch-report fields plus `source`, `dryRun`, `backupPath?`, `fixed[{ kind, path, message, offset? }]` and `remaining[]`. |
+| `salvage` | Same batch-report fields plus `source`, `output`, `copied[]`, `manifest[{ path, kind, reason, sector?, size?, attributes?, availableBytes?, offset? }]`, `outputIssues[]` and `manifestPath?` when `--salvage-manifest` was written. |
 | `-v` / `--version` | `{ schemaVersion, command, xisoSharp, cciSharp, zArchiveSharp, runtime, os, architecture, commit }` |
 
 - Property names are camelCase; nulls are omitted.

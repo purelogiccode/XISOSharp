@@ -469,8 +469,8 @@ Paths are destination-root-relative, forward-slash separated, case-insensitive
 | `VolumeInfo` | `IsValid`, `RootDirSector`, `RootDirSize`, `DiscLseek`, `DiscFormat` (friendly layout name), `FileLength`, `TotalSectors`, `CreationTime` (`DateTimeOffset?` from the descriptor FILETIME), `FileTimeRaw`, `DescriptorSector` (partition-relative: `32` for standard layouts, `0` for rebuilt sector-0 images — the partition shift is `DiscLseek`; −1 when invalid) |
 | `EntryInfo` | `Name`, `IsDirectory`, `StartSector`, `FileSize`, `Attributes` (masked `0xB7`), `LeftChildOffset`, `RightChildOffset` |
 | `AuditResult` | `IsValid`, `FilesChecked`, `DirsChecked`, `Issues` (incl. `Reserved attribute bits set: 0x…`), `IsOptimized` (optimized tag present) |
-| `RepairResult` | `Fixed`, `Remaining`, `BackupPath`, `DryRun`, `Success` — outcome of `XisoReader.Repair` (see [Repair](api-xisoreader.md#repair)) |
-| `SalvageResult` | `Copied`, `Skipped`, `OutputPath`, `OutputIssues`, `Success` — outcome of `XisoReader.Salvage` (see [Salvage](api-xisoreader.md#salvage)) |
+| `RepairResult` / `RepairFix` / `RepairFixKind` | `Fixed`, `Fixes` (`Kind`, `Path`, `Message`, `Offset`), `Remaining`, `BackupPath`, `DryRun`, `Success` - outcome of `XisoReader.Repair` (see [Repair](api-xisoreader.md#repair)) |
+| `SalvageResult` / `SalvageManifestEntry` / `SalvageIssueKind` | `Copied`, `Skipped`, `Manifest`/`SkippedEntries` (`Path`, `Kind`/`Category`, `Reason`, `Sector`, `Size`, `Attributes`, `AvailableBytes`, `Offset`), `OutputPath`, `OutputIssues`, `Success` - outcome of `XisoReader.Salvage` (see [Salvage](api-xisoreader.md#salvage)) |
 | `ValidationIssue` | `Type`, `Path`, `SourceSize`, `OutputSize`, `SourceHash`, `OutputHash` |
 | `ValidationResult` | `Passed`, `SourceFileCount`, `OutputFileCount`, `SourceDirCount`, `OutputDirCount`, `SourceTotalBytes`, `OutputTotalBytes`, `Issues` |
 | `ProgressInfo` | `Type` (`ProgressInfoType`), `Count`, `Path`, `Sector`, `Size` — structured progress event for writes and extraction (see [XisoWriter API](api-xisowriter.md#structured-progress-iprogresprogressinfo)) |
@@ -493,7 +493,7 @@ Paths are destination-root-relative, forward-slash separated, case-insensitive
 | `AvlResult` | `NoErr`, `AvlError`, `AvlBalanced` |
 | `AvlTraversalMethod` | `Prefix`, `Infix`, `Postfix` |
 | `ValidationIssueType` | `MissingInOutput`, `ExtraInOutput`, `SizeMismatch`, `ChecksumMismatch` |
-| `ProgressInfoType` | `FileCount`, `DirCount`, `DirAdded`, `FileAdded`, `FileProgress`, `FinishedPacking` — progress event kinds (`FileAdded` also fires per written file in extract mode; `FileProgress` fires per chunk while extracting) |
+| `ProgressInfoType` | `FileCount`, `DirCount`, `DirAdded`, `FileAdded`, `FileProgress`, `FinishedPacking` - progress event kinds (`FileAdded` also fires per written file in extract/repair/salvage mode; `FileProgress` fires per chunk while extracting/salvaging) |
 | `SymlinkMode` | `Follow` (default), `Skip`, `Reject` — create-time host-link policy |
 | `DatMatchStatus` | `Verified`, `Ambiguous`, `NotInDat` |
 

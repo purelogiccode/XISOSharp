@@ -19,6 +19,8 @@ using StfsEntry = StfsSharp.Models.StfsEntry;
 using StfsPackage = StfsSharp.StfsPackage;
 using StfsPackageInfo = StfsSharp.Models.StfsPackageInfo;
 using StfsPackageKind = StfsSharp.Models.StfsPackageKind;
+using StfsProgress = StfsSharp.Models.StfsProgress;
+using StfsProgressKind = StfsSharp.Models.StfsProgressKind;
 using StfsSharpExtractNamePolicy = StfsSharp.Models.ExtractNamePolicy;
 using StfsTitleInfo = StfsSharp.Models.StfsTitleInfo;
 using StfsValidationIssue = StfsSharp.Models.StfsValidationIssue;
@@ -204,7 +206,9 @@ internal static class Program
         bool jsonRequested = Array.Exists(args, static a =>
             string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(a, "--progress-json", StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(a, "--report-json", StringComparison.OrdinalIgnoreCase));
+            string.Equals(a, "--report-json", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "--salvage-manifest", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "--manifest", StringComparison.OrdinalIgnoreCase));
         bool priorRouteInfoToError = Logger.RouteInfoToError;
         if (jsonRequested) Logger.RouteInfoToError = true;
         // Launch ping for usage stats (fire-and-forget, opt out with
@@ -353,6 +357,7 @@ internal static class Program
         bool repairDryRun = false;
         bool salvageMode = false;
         string? repairOut = null;
+        string? salvageManifestPath = null;
         bool unpackMode = false;
         bool hashMode = false;
         bool copyOut = false;
@@ -928,6 +933,19 @@ internal static class Program
                         if (i + 1 < args.Length)
                         {
                             repairOut = args[++i];
+                        }
+                        else
+                        {
+                            PrintUsage();
+                            return 1;
+                        }
+
+                        break;
+                    case "--salvage-manifest":
+                    case "--manifest":
+                        if (i + 1 < args.Length)
+                        {
+                            salvageManifestPath = args[++i];
                         }
                         else
                         {
@@ -1723,6 +1741,12 @@ internal static class Program
         if (repairOut != null && !salvageMode)
         {
             Logger.LogErr("Error: --repair-out requires --salvage\n");
+            return 1;
+        }
+
+        if (salvageManifestPath != null && !salvageMode)
+        {
+            Logger.LogErr("Error: --salvage-manifest requires --salvage\n");
             return 1;
         }
 
@@ -2794,7 +2818,8 @@ internal static class Program
             bool hadBackup = File.Exists(backupPath);
             try
             {
-                RepairResult result = XisoReader.Repair(xisoPath, createBackup: !copyInNoBackup, dryRun: repairDryRun);
+                RepairResult result = XisoReader.Repair(xisoPath, createBackup: !copyInNoBackup,
+                    dryRun: repairDryRun, cancellationToken: CollectionToken);
                 Logger.Log($"Repairing {xisoPath}:\n\n");
                 if (result.BackupPath != null)
                 {
@@ -2824,18 +2849,18 @@ internal static class Program
                         Logger.LogErr($"    - {issue}\n");
                     }
 
-                    BatchConversion.WriteSingleReport(ReportOptions(), "repair", xisoPath, xisoPath, 1,
+                    WriteRepairReport(ReportOptions(), xisoPath, result, 1,
                         $"remaining issues: {result.Remaining.Count}");
                     return 1;
                 }
 
                 Logger.Log("\n");
-                BatchConversion.WriteSingleReport(ReportOptions(), "repair", xisoPath, xisoPath, 0);
+                WriteRepairReport(ReportOptions(), xisoPath, result, 0);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "repairing the image", xisoPath)}\n");
-                BatchConversion.WriteSingleReport(ReportOptions(), "repair", xisoPath, xisoPath, 1, ex.Message);
+                WriteRepairReport(ReportOptions(), xisoPath, null, 1, ex.Message);
                 return 1;
             }
 
@@ -2861,7 +2886,8 @@ internal static class Program
 
             try
             {
-                SalvageResult result = XisoReader.Salvage(xisoPath, salvageOutput);
+                SalvageResult result = XisoReader.Salvage(xisoPath, salvageOutput,
+                    cancellationToken: CollectionToken);
                 Logger.Log($"Salvaging {xisoPath} -> {result.OutputPath}:\n\n");
                 if (result.Copied.Count > 0)
                 {
@@ -2881,6 +2907,11 @@ internal static class Program
                     }
                 }
 
+                if (salvageManifestPath != null)
+                {
+                    WriteSalvageManifestFile(salvageManifestPath, xisoPath, result);
+                }
+
                 if (result.OutputIssues.Count == 0)
                 {
                     Logger.Log("  Result:         PASS\n");
@@ -2894,18 +2925,20 @@ internal static class Program
                         Logger.LogErr($"    - {issue}\n");
                     }
 
-                    BatchConversion.WriteSingleReport(ReportOptions(), "salvage", xisoPath, salvageOutput, 1,
-                        $"output issues: {result.OutputIssues.Count}");
+                    WriteSalvageReport(ReportOptions(), xisoPath, salvageOutput, result, 1,
+                        $"output issues: {result.OutputIssues.Count}", salvageManifestPath);
                     return 1;
                 }
 
                 Logger.Log("\n");
-                BatchConversion.WriteSingleReport(ReportOptions(), "salvage", xisoPath, salvageOutput, 0);
+                WriteSalvageReport(ReportOptions(), xisoPath, salvageOutput, result, 0,
+                    manifestPath: salvageManifestPath);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "salvaging the image", xisoPath)}\n");
-                BatchConversion.WriteSingleReport(ReportOptions(), "salvage", xisoPath, salvageOutput, 1, ex.Message);
+                WriteSalvageReport(ReportOptions(), xisoPath, salvageOutput, null, 1, ex.Message,
+                    salvageManifestPath);
                 return 1;
             }
 
@@ -3677,15 +3710,10 @@ internal static class Program
                     else if (extract)
                     {
                         string destination = extractDestination ?? path ?? DeriveStfsExtractDirectory(xisoPath);
-                        Logger.Log($"extracting {Path.GetFileName(xisoPath)}:\n\n");
-                        package.ExtractTo(destination, MapStfsNamePolicy(namePolicy),
-                            skipExisting: unpackOptions?.SkipExisting ?? false,
-                            warning: message => Logger.LogErr(message),
-                            ct: CollectionToken);
-                        Logger.TotalFiles = package.Info.FileCount;
-                        Logger.TotalBytes = package.Info.TotalFileSize;
+                        ExtractStfsPackage(package, xisoPath, destination, namePolicy,
+                            unpackOptions?.SkipExisting ?? false);
                         Logger.Log(
-                            $"\n{package.Info.FileCount} files in {xisoPath} total {package.Info.TotalFileSize} bytes\n");
+                            $"\n{Logger.TotalFiles} files in {xisoPath} total {Logger.TotalBytes} bytes\n");
                     }
                     else if (localListings != null)
                     {
@@ -4010,6 +4038,127 @@ internal static class Program
     /// <summary>Writes one NDJSON progress event for batch-capable commands.</summary>
     internal static void WriteProgressEvent(JsonProgressEvent progressEvent) =>
         WriteJson(progressEvent);
+
+    /// <summary>Emits the single-item NDJSON item/summary events used by repair/salvage reports.</summary>
+    private static void EmitSingleItemProgress(BatchOptions options, string verb, JsonReportItem item)
+    {
+        if (!options.ProgressJson)
+            return;
+
+        WriteProgressEvent(new JsonProgressEvent(1, verb, "item", 1, 1,
+            item.Source, item.Output, item.Status, item.ExitCode, item.Error));
+        WriteProgressEvent(new JsonProgressEvent(1, verb, "summary", 1, 1,
+            Status: string.Equals(item.Status, "ok", StringComparison.Ordinal) ? "ok" : "failed",
+            ExitCode: item.ExitCode,
+            Error: item.Error));
+    }
+
+    private static string RepairFixKindName(RepairFixKind kind) => kind switch
+    {
+        RepairFixKind.OptimizedTag => "optimized-tag",
+        RepairFixKind.DirectorySize => "directory-size",
+        _ => kind.ToString().ToLowerInvariant(),
+    };
+
+    private static List<JsonRepairFix> ToJsonRepairFixes(RepairResult? result)
+    {
+        if (result is null)
+            return [];
+        if (result.Fixes.Count > 0)
+        {
+            return result.Fixes
+                .Select(static fix => new JsonRepairFix(
+                    RepairFixKindName(fix.Kind), fix.Path, fix.Message, fix.Offset))
+                .ToList();
+        }
+
+        return result.Fixed.Select(static message => new JsonRepairFix("unknown", "/", message)).ToList();
+    }
+
+    private static List<JsonSalvageManifestEntry> ToJsonSalvageManifest(SalvageResult? result) =>
+        result is null
+            ? []
+            : result.Manifest.Select(static entry => new JsonSalvageManifestEntry(
+                entry.Path,
+                entry.Category,
+                entry.Reason,
+                entry.Sector,
+                entry.Size,
+                entry.Attributes,
+                entry.AvailableBytes,
+                entry.Offset)).ToList();
+
+    private static void WriteRepairReport(BatchOptions options, string source, RepairResult? result,
+        int exitCode, string? error = null)
+    {
+        bool success = exitCode == 0 && (result?.Success ?? true);
+        string? reportError = success ? null : error ?? "repair failed";
+        JsonReportItem item = new(source, source, success ? "ok" : "failed", exitCode, reportError);
+        JsonRepairReport report = new(
+            1,
+            "repair",
+            success,
+            false,
+            reportError,
+            1,
+            success ? 1 : 0,
+            0,
+            success ? 0 : 1,
+            0,
+            0,
+            [item],
+            source,
+            result?.DryRun ?? false,
+            result?.BackupPath,
+            ToJsonRepairFixes(result),
+            result?.Remaining.ToList() ?? []);
+        EmitSingleItemProgress(options, "repair", item);
+        WriteJsonReport(report, options.Json, options.ReportJson);
+    }
+
+    private static void WriteSalvageReport(BatchOptions options, string source, string output,
+        SalvageResult? result, int exitCode, string? error = null, string? manifestPath = null)
+    {
+        bool success = exitCode == 0 && (result?.Success ?? false);
+        string? reportError = success ? null : error ?? "salvage failed";
+        JsonReportItem item = new(source, result?.OutputPath ?? output,
+            success ? "ok" : "failed", exitCode, reportError);
+        JsonSalvageReport report = new(
+            1,
+            "salvage",
+            success,
+            false,
+            reportError,
+            1,
+            success ? 1 : 0,
+            result?.Skipped.Count ?? 0,
+            success ? 0 : 1,
+            0,
+            0,
+            [item],
+            source,
+            result?.OutputPath ?? output,
+            result?.Copied.ToList() ?? [],
+            ToJsonSalvageManifest(result),
+            result?.OutputIssues.ToList() ?? [],
+            manifestPath);
+        EmitSingleItemProgress(options, "salvage", item);
+        WriteJsonReport(report, options.Json, options.ReportJson);
+    }
+
+    private static void WriteSalvageManifestFile(string manifestPath, string source, SalvageResult result)
+    {
+        JsonSalvageManifest payload = new(
+            1,
+            "salvage-manifest",
+            source,
+            result.OutputPath,
+            result.Copied.ToList(),
+            result.Skipped.ToList(),
+            ToJsonSalvageManifest(result),
+            result.OutputIssues.ToList());
+        WriteJsonReport(payload, false, manifestPath);
+    }
 
     /// <summary>Reads the MinVer informational version (build metadata trimmed).</summary>
     private static string GetVersion(Type type)
@@ -4550,9 +4699,8 @@ internal static class Program
                     }
 
                     using StfsPackage package = StfsPackage.Open(xisoPath);
-                    package.ExtractTo(destPath ?? DeriveStfsExtractDirectory(xisoPath),
-                        MapStfsNamePolicy(namePolicy), skipExisting,
-                        warning: message => Logger.LogErr(message), ct: CollectionToken);
+                    ExtractStfsPackage(package, xisoPath,
+                        destPath ?? DeriveStfsExtractDirectory(xisoPath), namePolicy, skipExisting);
                     return (0, null);
                 }
 
@@ -4574,6 +4722,10 @@ internal static class Program
             catch (ExtractErrorException ex) when (ex.ErrorCode == ExtractError.ErrIsoNoFiles)
             {
                 return (0, null);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (UnauthorizedAccessException ex)
             {
@@ -6435,6 +6587,69 @@ internal static class Program
         }
 
         return Path.Combine(directory, name);
+    }
+
+    /// <summary>
+    /// Runs one STFS extraction through the shared CLI progress bridge so
+    /// StfsProgress events update per-file logs and totals and cancellation is
+    /// observed through CollectionToken. StfsSharp's ExtractTo is whole-call,
+    /// so --continue-on-error is rejected by callers and --jobs runs
+    /// sequentially.
+    /// </summary>
+    private static void ExtractStfsPackage(StfsPackage package, string packagePath, string destination,
+        ExtractNamePolicy namePolicy, bool skipExisting)
+    {
+        CollectionToken.ThrowIfCancellationRequested();
+        Logger.Log($"extracting {Path.GetFileName(packagePath)}:\n\n");
+        IProgress<ProgressInfo> logging = new StfsCliProgressReporter();
+        IProgress<StfsProgress> progress = new StfsCliProgressBridge(logging);
+        package.ExtractTo(destination, MapStfsNamePolicy(namePolicy), skipExisting,
+            progress, warning: message => Logger.LogErr(message), ct: CollectionToken);
+        CollectionToken.ThrowIfCancellationRequested();
+    }
+
+    /// <summary>Synchronous StfsProgress-to-ProgressInfo bridge for CLI extraction.</summary>
+    private sealed class StfsCliProgressBridge(IProgress<ProgressInfo> inner) : IProgress<StfsProgress>
+    {
+        public void Report(StfsProgress value) =>
+            inner.Report(new ProgressInfo(
+                value.Type == StfsProgressKind.DirectoryAdded
+                    ? ProgressInfoType.DirAdded
+                    : ProgressInfoType.FileAdded,
+                Path: value.Path,
+                Sector: value.Sector,
+                Size: value.Size));
+    }
+
+    /// <summary>
+    /// CLI sink for STFS progress events: logs per-entry lines and updates the
+    /// scoped Logger totals used by multi-image summaries.
+    /// </summary>
+    private sealed class StfsCliProgressReporter : IProgress<ProgressInfo>
+    {
+        public void Report(ProgressInfo value)
+        {
+            if (value.Type == ProgressInfoType.DirAdded)
+            {
+                if (!string.IsNullOrEmpty(value.Path))
+                {
+                    string display = value.Path.Replace('/', Constants.PathChar).TrimStart(Constants.PathChar);
+                    Logger.Log($"creating {display}{(display.EndsWith(Constants.PathChar) ? "" : Constants.PathChar.ToString())} (0 bytes)\n");
+                    Logger.Flush();
+                }
+
+                return;
+            }
+
+            if (value.Type == ProgressInfoType.FileAdded)
+            {
+                string display = (value.Path ?? string.Empty).Replace('/', Constants.PathChar)
+                    .TrimStart(Constants.PathChar);
+                Logger.Log($"extracting {display} ({value.Size} bytes) [100%]\n");
+                Logger.Flush();
+                Logger.RecordIsoFileWritten(value.Size);
+            }
+        }
     }
 
     private static void PrintStfsEntries(StfsPackage package, string packagePath, bool tree)
@@ -12500,10 +12715,12 @@ internal static class Program
                                                                            hash tree instead. Add --deep/--verify-data
                                                                            to read every file extent, check overlaps and
                                                                            print per-file SHA-256 hashes.
-                                                     --repair <file>     Repair fixable issues in place (reserved
-                                                                           attribute bits, missing optimized tag,
-                                                                           separators in names); writes <file>.old
-                                                                           backup unless --no-backup.
+                                                     --repair <file>     Repair fixable issues in place (reserved/
+                                                                           empty attribute bits, missing optimized
+                                                                           tag, separators in names, malformed
+                                                                           table padding, zero-length empty
+                                                                           directories); writes <file>.old backup
+                                                                           unless --no-backup.
                                                       --dry-run           With --repair, --copy-in or mutation verbs
                                                                             (--remove/--move/--mkdir/--set-attrs),
                                                                             validate/preview without changing anything.
@@ -12517,9 +12734,13 @@ internal static class Program
                                                                             one: carry every reachable entry into
                                                                             <file> named after the game plus
                                                                             '.salvaged.iso' (source never modified;
-                                                                            CISO/CCI input allowed). --repair-out
-                                                                            overrides the output path (existing
-                                                                            files follow the -y/-n convention).
+                                                                            CISO/CCI input allowed), preserving
+                                                                            masked attributes and emitting a
+                                                                            skipped/corrupt manifest. --repair-out
+                                                                            overrides the output path.
+                                                                            --salvage-manifest <path> writes the
+                                                                            manifest JSON (existing files follow
+                                                                            -y/-n).
                                                       --filetime <image>   Show FILETIME header field (ISO-8601 + raw u64, xdvdfs compatible; 0 = 1601-01-01).
                                                       --set-filetime <image> <value>  Set FILETIME field: value may be ISO-8601 (2023-08-26T15:00:00Z), decimal raw, 0x hex, 'now', or '0'.
                                                       --batch <dir>        Process supported images in <dir> instead of
@@ -12548,7 +12769,9 @@ internal static class Program
                                                                            --jobs 1..64 copies independent files
                                                                            in parallel (output is byte-identical; ZAR
                                                                            runs parallel jobs; STFS accepts the flag
-                                                                           and extracts sequentially).
+                                                                           and extracts sequentially with per-file
+                                                                           progress and cancellation; upstream
+                                                                           ExtractTo rejects --continue-on-error).
                                                                            -l/-t/-x/--unpack/checksum accept .zar
                                                                            archives directly (ZArchive name tree) and
                                                                            XBLA/XBLIG STFS packages (STFS file table).

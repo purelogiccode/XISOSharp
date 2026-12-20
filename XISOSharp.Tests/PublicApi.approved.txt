@@ -57,7 +57,9 @@ C:XISOSharp.Models.HashVerificationResult(System.Int32,System.Int32,System.Int32
 C:XISOSharp.Models.ProcessRunResult()
 C:XISOSharp.Models.ProgressInfo(XISOSharp.Models.ProgressInfoType,System.Int64,System.String,System.Int64,System.Int64)
 C:XISOSharp.Models.RemapRule()
+C:XISOSharp.Models.RepairFix(XISOSharp.Models.RepairFixKind,System.String,System.String,System.Nullable<System.Int64>)
 C:XISOSharp.Models.RepairResult(System.Collections.Generic.IReadOnlyList<System.String>,System.Collections.Generic.IReadOnlyList<System.String>,System.String,System.Boolean)
+C:XISOSharp.Models.SalvageManifestEntry(System.String,XISOSharp.Models.SalvageIssueKind,System.String,System.Nullable<System.Int64>,System.Nullable<System.Int64>,System.Nullable<System.Byte>,System.Nullable<System.Int64>,System.Nullable<System.Int64>)
 C:XISOSharp.Models.SalvageResult(System.Collections.Generic.IReadOnlyList<System.String>,System.Collections.Generic.IReadOnlyList<System.String>,System.String,System.Collections.Generic.IReadOnlyList<System.String>)
 C:XISOSharp.Models.SectorLayout(XISOSharp.Models.VolumeInfo,System.Collections.Generic.IReadOnlyList<XISOSharp.Models.FileSectorExtent>,System.Collections.Generic.IReadOnlyList<XISOSharp.Models.SectorRange>,System.Collections.Generic.IReadOnlyList<XISOSharp.Models.SectorRange>,System.Int64)
 C:XISOSharp.Models.SectorRange(System.UInt32,System.UInt32)
@@ -271,6 +273,23 @@ F:XISOSharp.Models.ProgressInfoType.FileCount:XISOSharp.Models.ProgressInfoType
 F:XISOSharp.Models.ProgressInfoType.FileProgress:XISOSharp.Models.ProgressInfoType
 F:XISOSharp.Models.ProgressInfoType.FinishedPacking:XISOSharp.Models.ProgressInfoType
 F:XISOSharp.Models.ProgressInfoType.value__:System.Int32
+F:XISOSharp.Models.RepairFixKind.Attributes:XISOSharp.Models.RepairFixKind
+F:XISOSharp.Models.RepairFixKind.DirectorySize:XISOSharp.Models.RepairFixKind
+F:XISOSharp.Models.RepairFixKind.Name:XISOSharp.Models.RepairFixKind
+F:XISOSharp.Models.RepairFixKind.OptimizedTag:XISOSharp.Models.RepairFixKind
+F:XISOSharp.Models.RepairFixKind.Padding:XISOSharp.Models.RepairFixKind
+F:XISOSharp.Models.RepairFixKind.value__:System.Int32
+F:XISOSharp.Models.SalvageIssueKind.Cycle:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.DepthLimit:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.DuplicateName:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.EntryLimit:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.InvalidName:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.IoError:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.OutOfBounds:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.SeparatorCollision:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.Structural:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.Truncated:XISOSharp.Models.SalvageIssueKind
+F:XISOSharp.Models.SalvageIssueKind.value__:System.Int32
 F:XISOSharp.Models.SymlinkMode.Follow:XISOSharp.Models.SymlinkMode
 F:XISOSharp.Models.SymlinkMode.Reject:XISOSharp.Models.SymlinkMode
 F:XISOSharp.Models.SymlinkMode.Skip:XISOSharp.Models.SymlinkMode
@@ -591,12 +610,24 @@ M:XISOSharp.Models.ProgressInfo.Equals(XISOSharp.Models.ProgressInfo)->System.Bo
 M:XISOSharp.Models.ProgressInfo.GetHashCode()->System.Int32
 M:XISOSharp.Models.ProgressInfo.ToString()->System.String
 M:XISOSharp.Models.RemapRule.TryParse(System.String,out XISOSharp.Models.RemapRule,out System.String)->System.Boolean
+M:XISOSharp.Models.RepairFix.<Clone>$()->XISOSharp.Models.RepairFix
+M:XISOSharp.Models.RepairFix.Deconstruct(out XISOSharp.Models.RepairFixKind,out System.String,out System.String,out System.Nullable<System.Int64>)->System.Void
+M:XISOSharp.Models.RepairFix.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.RepairFix.Equals(XISOSharp.Models.RepairFix)->System.Boolean
+M:XISOSharp.Models.RepairFix.GetHashCode()->System.Int32
+M:XISOSharp.Models.RepairFix.ToString()->System.String
 M:XISOSharp.Models.RepairResult.<Clone>$()->XISOSharp.Models.RepairResult
 M:XISOSharp.Models.RepairResult.Deconstruct(out System.Collections.Generic.IReadOnlyList<System.String>,out System.Collections.Generic.IReadOnlyList<System.String>,out System.String,out System.Boolean)->System.Void
 M:XISOSharp.Models.RepairResult.Equals(System.Object)->System.Boolean
 M:XISOSharp.Models.RepairResult.Equals(XISOSharp.Models.RepairResult)->System.Boolean
 M:XISOSharp.Models.RepairResult.GetHashCode()->System.Int32
 M:XISOSharp.Models.RepairResult.ToString()->System.String
+M:XISOSharp.Models.SalvageManifestEntry.<Clone>$()->XISOSharp.Models.SalvageManifestEntry
+M:XISOSharp.Models.SalvageManifestEntry.Deconstruct(out System.String,out XISOSharp.Models.SalvageIssueKind,out System.String,out System.Nullable<System.Int64>,out System.Nullable<System.Int64>,out System.Nullable<System.Byte>,out System.Nullable<System.Int64>,out System.Nullable<System.Int64>)->System.Void
+M:XISOSharp.Models.SalvageManifestEntry.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.SalvageManifestEntry.Equals(XISOSharp.Models.SalvageManifestEntry)->System.Boolean
+M:XISOSharp.Models.SalvageManifestEntry.GetHashCode()->System.Int32
+M:XISOSharp.Models.SalvageManifestEntry.ToString()->System.String
 M:XISOSharp.Models.SalvageResult.<Clone>$()->XISOSharp.Models.SalvageResult
 M:XISOSharp.Models.SalvageResult.Deconstruct(out System.Collections.Generic.IReadOnlyList<System.String>,out System.Collections.Generic.IReadOnlyList<System.String>,out System.String,out System.Collections.Generic.IReadOnlyList<System.String>)->System.Void
 M:XISOSharp.Models.SalvageResult.Equals(System.Object)->System.Boolean
@@ -1155,12 +1186,12 @@ M:XISOSharp.XisoReader.OpenImageStream(System.String)->System.IO.Stream
 M:XISOSharp.XisoReader.OpenImageStream(System.String,System.IO.FileShare)->System.IO.Stream
 M:XISOSharp.XisoReader.ReadFileBytes(System.IO.Stream,System.String,System.String,System.Span<System.Byte>,System.Int64)->System.Int32
 M:XISOSharp.XisoReader.ReadFileBytes(System.String,System.String,System.Span<System.Byte>,System.Int64)->System.Int32
-M:XISOSharp.XisoReader.Repair(System.String,System.Boolean,System.Boolean,XISOSharp.Logging.XisoLogOptions)->XISOSharp.Models.RepairResult
+M:XISOSharp.XisoReader.Repair(System.String,System.Boolean,System.Boolean,XISOSharp.Logging.XisoLogOptions,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->XISOSharp.Models.RepairResult
 M:XISOSharp.XisoReader.Rewrite(System.IO.Stream,System.String,System.IO.Stream,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Nullable<System.Int32>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Boolean,System.Nullable<System.UInt64>,System.String,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoReader.Rewrite(System.String,System.IO.Stream,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Nullable<System.Int32>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Boolean,System.Nullable<System.UInt64>,System.String,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoReader.Rewrite(System.String,System.String,out System.String,System.Threading.CancellationToken,System.String,System.Nullable<System.Int32>,System.Nullable<System.Int32>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Boolean,System.UInt64,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoReader.Rewrite(System.String,System.String,out System.String,System.Threading.CancellationToken,System.String,System.Nullable<System.Int32>,System.Nullable<System.Int32>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Boolean,XISOSharp.Logging.XisoLogOptions)->System.Int32
-M:XISOSharp.XisoReader.Salvage(System.String,System.String,XISOSharp.Logging.XisoLogOptions)->XISOSharp.Models.SalvageResult
+M:XISOSharp.XisoReader.Salvage(System.String,System.String,XISOSharp.Logging.XisoLogOptions,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->XISOSharp.Models.SalvageResult
 M:XISOSharp.XisoReader.SetFileTime(System.String,System.DateTimeOffset,System.Nullable<System.Int32>)->System.Void
 M:XISOSharp.XisoReader.SetFileTime(System.String,System.UInt64,System.Nullable<System.Int32>)->System.Void
 M:XISOSharp.XisoReader.SplitXiso(System.String,System.String,System.Int64,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,XISOSharp.Logging.XisoLogOptions)->System.Collections.Generic.IReadOnlyList<System.String>
@@ -1194,9 +1225,9 @@ M:XISOSharp.XisoRedump.TryExtractVideo(System.String,System.String,out System.St
 M:XISOSharp.XisoRedump.TryExtractVideo(XISOSharp.Interfaces.IBlockDevice,System.IO.Stream,System.Boolean,System.Threading.CancellationToken,XISOSharp.Logging.XisoLogOptions)->System.Boolean
 M:XISOSharp.XisoRedump.TryExtractVideoAsync(System.String,System.String,System.Boolean,System.Threading.CancellationToken,XISOSharp.Logging.XisoLogOptions)->System.Threading.Tasks.Task<System.ValueTuple<System.Boolean,System.String>>
 M:XISOSharp.XisoRedump.TryRebuildFromArgs(System.String[],System.String,System.String,System.Boolean,XISOSharp.Logging.XisoLogOptions)->System.Boolean
-M:XISOSharp.XisoRepairer.RepairInPlace(System.String,System.Boolean,System.Boolean)->XISOSharp.Models.RepairResult
+M:XISOSharp.XisoRepairer.RepairInPlace(System.String,System.Boolean,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->XISOSharp.Models.RepairResult
 M:XISOSharp.XisoSalvager.DefaultOutputPath(System.String)->System.String
-M:XISOSharp.XisoSalvager.Salvage(System.String,System.String)->XISOSharp.Models.SalvageResult
+M:XISOSharp.XisoSalvager.Salvage(System.String,System.String,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->XISOSharp.Models.SalvageResult
 M:XISOSharp.XisoSecuritySector.Clean(System.ReadOnlySpan<System.Byte>,System.Boolean,System.Boolean,XISOSharp.Logging.XisoLogOptions)->System.Byte[]
 M:XISOSharp.XisoSecuritySector.Parse(System.ReadOnlySpan<System.Byte>)->XISOSharp.Models.SecuritySectorInfo
 M:XISOSharp.XisoSecuritySector.ParseFile(System.String)->XISOSharp.Models.SecuritySectorInfo
@@ -1502,15 +1533,32 @@ P:XISOSharp.Models.ProgressInfo.Type:XISOSharp.Models.ProgressInfoType:get;set;
 P:XISOSharp.Models.RemapRule.HostGlob:System.String:get;set;
 P:XISOSharp.Models.RemapRule.ImagePath:System.String:get;set;
 P:XISOSharp.Models.RemapRule.IsExclusion:System.Boolean:get;set;
+P:XISOSharp.Models.RepairFix.Kind:XISOSharp.Models.RepairFixKind:get;set;
+P:XISOSharp.Models.RepairFix.Message:System.String:get;set;
+P:XISOSharp.Models.RepairFix.Offset:System.Nullable<System.Int64>:get;set;
+P:XISOSharp.Models.RepairFix.Path:System.String:get;set;
 P:XISOSharp.Models.RepairResult.BackupPath:System.String:get;set;
 P:XISOSharp.Models.RepairResult.DryRun:System.Boolean:get;set;
 P:XISOSharp.Models.RepairResult.Fixed:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
+P:XISOSharp.Models.RepairResult.Fixes:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.RepairFix>:get;set;
 P:XISOSharp.Models.RepairResult.Remaining:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
 P:XISOSharp.Models.RepairResult.Success:System.Boolean:get;
+P:XISOSharp.Models.SalvageManifestEntry.Attributes:System.Nullable<System.Byte>:get;set;
+P:XISOSharp.Models.SalvageManifestEntry.AvailableBytes:System.Nullable<System.Int64>:get;set;
+P:XISOSharp.Models.SalvageManifestEntry.Category:System.String:get;
+P:XISOSharp.Models.SalvageManifestEntry.Kind:XISOSharp.Models.SalvageIssueKind:get;set;
+P:XISOSharp.Models.SalvageManifestEntry.Message:System.String:get;
+P:XISOSharp.Models.SalvageManifestEntry.Offset:System.Nullable<System.Int64>:get;set;
+P:XISOSharp.Models.SalvageManifestEntry.Path:System.String:get;set;
+P:XISOSharp.Models.SalvageManifestEntry.Reason:System.String:get;set;
+P:XISOSharp.Models.SalvageManifestEntry.Sector:System.Nullable<System.Int64>:get;set;
+P:XISOSharp.Models.SalvageManifestEntry.Size:System.Nullable<System.Int64>:get;set;
 P:XISOSharp.Models.SalvageResult.Copied:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
+P:XISOSharp.Models.SalvageResult.Manifest:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.SalvageManifestEntry>:get;set;
 P:XISOSharp.Models.SalvageResult.OutputIssues:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
 P:XISOSharp.Models.SalvageResult.OutputPath:System.String:get;set;
 P:XISOSharp.Models.SalvageResult.Skipped:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
+P:XISOSharp.Models.SalvageResult.SkippedEntries:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.SalvageManifestEntry>:get;
 P:XISOSharp.Models.SalvageResult.Success:System.Boolean:get;
 P:XISOSharp.Models.SectorLayout.Entries:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.FileSectorExtent>:get;set;
 P:XISOSharp.Models.SectorLayout.FreeRanges:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.SectorRange>:get;set;
@@ -2022,7 +2070,11 @@ T:XISOSharp.Models.ProcessRunResult
 T:XISOSharp.Models.ProgressInfo
 T:XISOSharp.Models.ProgressInfoType
 T:XISOSharp.Models.RemapRule
+T:XISOSharp.Models.RepairFix
+T:XISOSharp.Models.RepairFixKind
 T:XISOSharp.Models.RepairResult
+T:XISOSharp.Models.SalvageIssueKind
+T:XISOSharp.Models.SalvageManifestEntry
 T:XISOSharp.Models.SalvageResult
 T:XISOSharp.Models.SectorLayout
 T:XISOSharp.Models.SectorRange

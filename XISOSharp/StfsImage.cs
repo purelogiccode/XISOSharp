@@ -401,11 +401,39 @@ public sealed class StfsImage : IXisoImage
     }
 
     /// <inheritdoc />
+    /// <remarks>
+    /// <para>
+    /// Extraction maps StfsSharp's <see cref="StfsProgress"/> events
+    /// synchronously onto <paramref name="progress"/>: <c>DirectoryAdded</c>
+    /// becomes <see cref="ProgressInfoType.DirAdded"/> and <c>FileAdded</c>
+    /// becomes <see cref="ProgressInfoType.FileAdded"/>, preserving the
+    /// package-relative path, start block and size. StfsSharp emits no
+    /// byte-level progress, so no <see cref="ProgressInfoType.FileProgress"/>
+    /// events are produced.
+    /// </para>
+    /// <para>
+    /// <see cref="UnpackOptions.SkipExisting"/> and
+    /// <see cref="UnpackOptions.NamePolicy"/> are honored. StfsSharp's
+    /// <c>ExtractTo</c> is whole-call and fail-fast, so
+    /// <see cref="UnpackOptions.ContinueOnError"/> is rejected with
+    /// <see cref="NotSupportedException"/> and
+    /// <see cref="UnpackOptions.MaxDegreeOfParallelism"/> above 1 runs
+    /// sequentially (no upstream parallel extraction API exists).
+    /// </para>
+    /// </remarks>
     public int Extract(string outputDirectory, UnpackOptions? options = null,
         IProgress<ProgressInfo>? progress = null, CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrEmpty(outputDirectory);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (options?.ContinueOnError == true)
+        {
+            throw new NotSupportedException(
+                "STFS extraction is all-or-nothing in the upstream StfsSharp ExtractTo API; " +
+                "ContinueOnError/per-entry recovery is not supported for STFS packages.");
+        }
+
         StfsExtractNamePolicy policy = options?.NamePolicy switch
         {
             ExtractNamePolicy.Sanitize => StfsExtractNamePolicy.Sanitize,
@@ -414,17 +442,29 @@ public sealed class StfsImage : IXisoImage
         };
         IProgress<StfsProgress>? stfsProgress = progress is null
             ? null
-            : new Progress<StfsProgress>(item => progress.Report(
-                new ProgressInfo(
-                    item.Type == StfsSharp.Models.StfsProgressKind.DirectoryAdded
-                        ? ProgressInfoType.DirAdded
-                        : ProgressInfoType.FileAdded,
-                    Path: item.Path,
-                    Sector: item.Sector,
-                    Size: item.Size)));
+            : new StfsProgressAdapter(progress);
         _package.ExtractTo(outputDirectory, policy, options?.SkipExisting ?? false, stfsProgress,
-            warning: null, cancellationToken);
+            warning: static message => Logger.LogErr(message), cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         return 0;
+    }
+
+    /// <summary>
+    /// Synchronous bridge from StfsSharp progress events to XISOSharp's
+    /// <see cref="ProgressInfo"/> shape. Reporting inline (unlike
+    /// <see cref="Progress{T}"/>) keeps event order deterministic and lets
+    /// callback exceptions/cancellation propagate through <c>ExtractTo</c>.
+    /// </summary>
+    private sealed class StfsProgressAdapter(IProgress<ProgressInfo> inner) : IProgress<StfsProgress>
+    {
+        public void Report(StfsProgress value) =>
+            inner.Report(new ProgressInfo(
+                value.Type == StfsSharp.Models.StfsProgressKind.DirectoryAdded
+                    ? ProgressInfoType.DirAdded
+                    : ProgressInfoType.FileAdded,
+                Path: value.Path,
+                Sector: value.Sector,
+                Size: value.Size));
     }
 
     /// <inheritdoc />

@@ -180,8 +180,8 @@ printed and the tool exits 1.
 | `--mkdir <iso> <path>` | Create an empty directory (`0xFF` sector table) in an image |
 | `--set-attrs <iso> <path> <attrs> [--recursive]` | Set attributes (`ro,hid,sys,arc,nor,directory` or hex byte); reserved bits are masked and the directory bit is enforced |
 | `-V <file1.xiso> ...` | Deep integrity audit: header, tree, sector bounds, cycles, attributes; prints `Optimized: yes/no` (the tag is reported, not required) |
-| `--repair <file>` | Fix audit issues in place (`.old` backup; `--dry-run` previews; `--no-backup` skips) |
-| `--salvage <file>` | Rebuild reachable entries from a corrupt image (`--repair-out` overrides output) |
+| `--repair <file>` | Fix audit issues in place (reserved/empty attributes, tag, separator names, malformed table padding, zero-length empty-directory size; `.old` backup; `--dry-run` previews; `--no-backup` skips; `--json` adds structured `fixed`/`remaining`) |
+| `--salvage <file>` | Rebuild reachable entries from a corrupt image, preserving masked attributes and emitting a structured skipped/corrupt manifest (`--repair-out` overrides output; `--salvage-manifest <file>` writes the manifest JSON; `--json` includes it) |
 | `-r` | Rewrite as optimized ISO (byte-identical to `extract-xiso -r`) |
 | `validate <src> <out>` | Validate conversion between two trees (+ `--validate*` flags; mismatch exits 2). Both sides accept ISO, CISO/CCI (single or split), split ISO sets, GOD, STFS packages, `.zar` and host directories |
 | `checksum [images...]` / `--checksum` | SHA3-256 deterministic image checksum (`--silent` → hex only); ISO/ZAR/STFS tree hashes compare equal |
@@ -235,7 +235,7 @@ printed and the tool exits 1.
 | `--deterministic` | Alias for `--file-time 0`; accepted for create, `--pack`, rewrite, directory `compress`, `decompress`, every `convert` target (ZAR is inherently deterministic) and `build-image` |
 | `--strict-names` | Fail before writing when a component exceeds the Xbox 42-character limit or is outside Latin-1 (default warns). Conflicts with create `--name-policy sanitize\|auto-rename` |
 | `--skip-existing` | Extract/unpack/copy-out: skip files already on disk with matching sizes (resume). Batch conversions/file-hashes: skip sources whose complete output/sidecar exists; verify-hashes batch skips missing sidecars |
-| `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure; file-hashes/verify-hashes/verify-dat report per-item errors |
+| `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure; file-hashes/verify-hashes/verify-dat report per-item errors. STFS extraction is whole-call upstream and rejects this flag |
 | `--name-policy <p>` | Extract/unpack: `reject` (default), `sanitize` (collision-safe `~N`), `skip` (omit unsafe entry/subtree). Create/pack/copy-in: `warn` (default), `sanitize` (replace unsupported chars with `_`, truncate to 42 preserving extension), `auto-rename` (sanitize + collision-safe `~N`). |
 | `--delete-source` | Batch verbs only: delete each source after a successful conversion (requires `-y`; refused with `-n`; split sets delete every part) |
 | `--output-name <template>` | Name multi-image outputs/folders from `{name}`/`{stem}`, `{index}`, `{ext}` and `{format}` (`tree` for extract/unpack, `hash` for sidecars, output extension for conversions; e.g. `"{name}.xiso.{format}"`). Extract/unpack multi-image runs with a shared destination create one per-image folder and reject colliding destinations before writing |
@@ -244,6 +244,7 @@ printed and the tool exits 1.
 | `--allow-grow` / `--grow` | With `--copy-in` or mutation verbs, append sectors when data/tables do not fit free ranges and update volume descriptors |
 | `--recursive` | With `--remove`, delete a non-empty directory subtree; with `--set-attrs`, apply to all descendants |
 | `--repair-out <path>` | Salvage output override (salvage only) |
+| `--salvage-manifest <path>` (`--manifest`) | Write the standalone salvage manifest JSON (salvage only) |
 | `--validate` / `--validate-checksums` / `--validate-strict` / `--validate-attrs` / `--validate-deterministic-attrs` / `--validate-layout` / `--validate-timestamp` / `--validate-report <file>` | Inline conversion validation (works with `validate`, `-r`, `-c`/`--pack`, `convert`, `build-image`, `compress`, `decompress`, `rebuild`, and `--wipe`/`--trim`/`--zar`); policy checks are opt-in and issues carry structured details; mismatch exits 2 |
 | `--ciso-level 0..9` / `--ciso-version 1\|2\|auto` / `--ciso-split <bytes>` | CISO codec options (compress only) |
 | `--format cso\|cci` / `--cci-level 0..12` / `--cci-split <bytes>` | CCI output and codec options (compress only): `0` stores raw, `1..9` use fast LZ4, `10..12` use managed LZ4-HC. |
@@ -254,6 +255,7 @@ printed and the tool exits 1.
 | `-f <toml>` / `-m "host:image"` (`--map`) / `-O <out>` (`--output`) | `build-image`/`image-spec` inputs |
 | `--json` | Versioned (`schemaVersion: 1`) machine-readable output for read-only verbs, validation, checksums/hashes, container conversions, batch operations, and mutating main verbs (extract/unpack, rewrite, create, copy-in/out, repair/salvage, audit). JSON on stdout, human logs on stderr |
 | `--progress-json` | NDJSON progress events (`schemaVersion: 1`, `command`, `event` `item`/`summary`, `index`, `total`, `source`/`output`/`status`/`exitCode`/`error`) on stdout; human logs on stderr |
+| `--salvage-manifest <file>` | Write the standalone salvage manifest JSON (carried, skipped/corrupt manifest entries, output issues); `--manifest` alias |
 | `--report-json <file>` | Write the final versioned JSON report to `<file>` (`-` = stdout), keeping stdout free for `--progress-json`; human logs on stderr |
 | `--deep` / `--verify-data` | With `-V` audit: read every file extent, detect sector overlaps/truncation and print per-file SHA-256 hashes |
 | `--petrify-hash <sha1\|sha256\|md5>` | Sidecar hash algorithm for `--petrify` (alias `--petrify-algorithm`; default `sha1`) |

@@ -836,7 +836,7 @@ implementation is needed**.
 | ID | Item | Type | Priority |
 |---|---|---|---|
 | `STF-01` | Expose `StfsPackageInfo`/`GodVolumeInfo` layout and `Validate` reports in CLI/JSON | Enhancement | P2 |
-| `STF-02` | STFS/GOD progress/cancellation and extraction option parity | Enhancement | P2 |
+| `STF-02` | STFS/GOD progress/cancellation and extraction option parity | Implemented | P2 |
 | `STF-03` | Direct STFS/GOD streaming pipelines to ISO/CISO/CCI/ZAR (`INP-05`: implemented) | Implemented | P2 |
 | `STF-04` | Detection/factory/adapter reuse and public GOD adapter docs | Enhancement | P3 |
 | `STF-05` | Sibling integration-doc drift and XISOSharp contract docs | Enhancement | P3 |
@@ -857,8 +857,9 @@ implementation is needed**.
   `GodVolumeInfo` (`HeaderPath`, `DataDirectory`, `DataFileCount`,
   `StartingBlock`, `DataBlockCount`, `EnhancedGdf`, `Length`, `Parts`), plus
   structured `StfsValidationReport` and title info.
-- **`STF-02`:** CLI STFS extraction currently passes `progress: null` to
-  `ExtractTo` and rejects `--continue-on-error`; wire `StfsProgress` into
+- **`STF-02`:** **Status (2026-12-20): Implemented.** `StfsImage.Extract` now bridges `StfsProgress` synchronously into `IProgress<ProgressInfo>` (`DirectoryAdded` -> `DirAdded`, `FileAdded` -> `FileAdded`, path/sector/size preserved), checks cancellation before and after `ExtractTo`, and rejects `UnpackOptions.ContinueOnError` with `NotSupportedException` (whole-call upstream limit). CLI `-x`/`--unpack` STFS extraction shares the progress bridge, logs per-file progress and updates scoped `Logger` totals; `--skip-existing`/`--name-policy` parity is retained, `--jobs` runs sequentially, and GOD extraction continues through the sector-image extractor with full progress/cancellation option parity. Cancellation is verified for STFS and GOD extraction; per-entry recovery or parallel STFS extraction still requires upstream `StfsSharp.StfsPackage.ExtractTo` support (not faked in XISOSharp).
+- **`STF-02` detail (historical):** CLI STFS extraction passed `progress: null` to
+  `ExtractTo` and rejected `--continue-on-error`; wire `StfsProgress` into
   `IProgress<ProgressInfo>`, verify cancellation throughout `ExtractTo` and
   document or close `--continue-on-error`/`--jobs` gaps (`CLI-03`: `--jobs` is
   now accepted by CLI extract/unpack and runs sequentially; `--continue-on-error`
@@ -904,7 +905,7 @@ implementation is needed**.
 | `ARC-02` | `sectors.txt` export/generation and security-range tooling | Implemented | P2 |
 | `ARC-03` | DAT parser/verifier breadth (schemas, streams, compressed DATs, batch) | Enhancement | P2 |
 | `ARC-04` | Deep data/layout audit and richer conversion validation | Implemented | P2 |
-| `ARC-05` | Broader safe repair/salvage and recovery reporting | Enhancement | P2 |
+| `ARC-05` | Broader safe repair/salvage and recovery reporting | Implemented | P2 |
 | `ARC-06` | Skeleton/hash sidecar algorithms and streaming | Enhancement | P2 |
 
 ### `ARC-01` — Lossy/trimmed rebuild
@@ -978,9 +979,10 @@ schema examples. This helps archival users repair missing/malformed sidecars.
   container-aware tree views) and return structured issue details for GUI/JSON
   consumers.
 
-### `ARC-05` — Repair/salvage coverage
+### `ARC-05` - Repair/salvage coverage
 
-- Expand `XisoRepairer` beyond class-C fixes where safe (e.g., name/path
+- **Status (2026-12-20): Implemented.** `XisoRepairer` now additionally normalizes malformed directory-table padding gaps/tails to `0xFF`, normalizes empty `0x00` file attributes to `Arc` without clobbering valid RO/HID/SYS/NOR bits, and normalizes zero-length empty-directory entries whose sector holds the standard empty-table sentinel to one sector; duplicate/case-colliding names and malformed zero-length pointers are reported as unfixable audit issues rather than invented. `AuditXiso` reports duplicate case-insensitive names, empty attribute bytes and malformed table padding. `RepairResult.Fixes` and `SalvageResult.Manifest`/`SkippedEntries` add structured detail; `RepairInPlace`/`Salvage` accept progress and cancellation; salvage preserves masked source attributes on carried entries, records skipped/corrupt entries with path/category/reason/sector/size/attributes/available-bytes, and cancellation cleans staging/partial output. CLI `--repair`/`--salvage` emit detailed JSON reports (`fixed`/`remaining`, `copied`/`manifest`/`outputIssues`) and `--salvage-manifest <file>` (`--manifest` alias) writes a standalone manifest. Unrecoverable/truncated classes remain explicitly reported, never silently invented.
+- Original scope: Expand `XisoRepairer` beyond class-C fixes where safe (e.g., name/path
   separator normalization already covered; evaluate duplicate/case collisions,
   malformed padding/zero-length directory edge cases, and non-destructive
   attribute normalization).

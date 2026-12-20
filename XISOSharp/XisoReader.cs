@@ -3892,7 +3892,17 @@ public static class XisoReader
         Span<byte> headerRest = stackalloc byte[12];
 
         List<AuditEntry> pending = [];
+        HashSet<string> seenNames = new(StringComparer.OrdinalIgnoreCase);
+        List<(long Start, long End)> spans = [];
         long? next = dirStart;
+
+        void FinishTable()
+        {
+            // Empty-table sentinels (0xFF/0x00 at the table start) are valid
+            // regardless of leftover bytes after the sentinel header.
+            if (spans.Count > 0)
+                AuditTablePadding(fs, tableStart, tableSize, fileLength, path, spans, issues);
+        }
 
         while (true)
         {
@@ -3920,6 +3930,7 @@ public static class XisoReader
                     return;
                 }
 
+                options.CancellationToken.ThrowIfCancellationRequested();
                 fs.Seek(offset, SeekOrigin.Begin);
 
                 ReadExact(fs, shortBuf);
@@ -3930,6 +3941,7 @@ public static class XisoReader
                 // use them as "no left child" markers and must still be processed.
                 if (lOffset == Constants.PadShort && offset == tableStart)
                 {
+                    FinishTable();
                     return;
                 }
 
@@ -3954,6 +3966,7 @@ public static class XisoReader
 
                     if (isAllZeros)
                     {
+                        FinishTable();
                         return;
                     }
                 }
@@ -3990,6 +4003,7 @@ public static class XisoReader
                 byte[] nameBuf = new byte[filenameLength];
                 ReadExact(fs, nameBuf);
                 string filename = Latin1Encoding.Instance.GetString(nameBuf);
+                spans.Add((offset, offset + Constants.FilenameOffset + filenameLength));
 
                 AuditEntry entry = new(rOffset, startSector, fileSize, rawAttributes, filename,
                     filename is "." or "..");
@@ -4011,7 +4025,7 @@ public static class XisoReader
                 }
 
                 AuditParsedEntry(fs, entry, path, fileLength, discLseek, issues, ref filesChecked, ref dirsChecked,
-                    depth, options, fileExtents, occupied);
+                    depth, options, fileExtents, occupied, seenNames);
 
                 if (rOffset != 0 && rOffset != Constants.PadShort)
                 {
@@ -4036,7 +4050,7 @@ public static class XisoReader
                 AuditEntry entry = pending[^1];
                 pending.RemoveAt(pending.Count - 1);
                 AuditParsedEntry(fs, entry, path, fileLength, discLseek, issues, ref filesChecked, ref dirsChecked,
-                    depth, options, fileExtents, occupied);
+                    depth, options, fileExtents, occupied, seenNames);
                 if (entry.Right != 0 && entry.Right != Constants.PadShort)
                 {
                     long rightSeek = tableStart + ((long)entry.Right * Constants.DwordSize);
@@ -4053,7 +4067,80 @@ public static class XisoReader
                 }
             }
 
-            if (!resumed) return;
+            if (!resumed)
+            {
+                FinishTable();
+                return;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Reports unreachable directory-table gap/tail bytes that are neither
+    /// <c>0x00</c> nor <c>0xFF</c> (the two padding values xdvdfs readers
+    /// understand). Only called for tables whose walk completed normally.
+    /// </summary>
+    private static void AuditTablePadding(Stream fs, long tableStart, long tableSize, long fileLength,
+        string path, List<(long Start, long End)> spans, List<string> issues)
+    {
+        long available = Math.Min(tableSize, fileLength - tableStart);
+        if (available <= 0)
+            return;
+
+        long tableEnd = tableStart + available;
+        List<(long Start, long End)> ordered = spans
+            .Select(s => (Start: Math.Max(s.Start, tableStart), End: Math.Min(s.End, tableEnd)))
+            .Where(static s => s.End > s.Start)
+            .OrderBy(static s => s.Start)
+            .ToList();
+        long position = tableStart;
+        long firstBad = -1;
+        long badCount = 0;
+        byte[] buffer = new byte[65536];
+
+        void CheckGap(long start, long end)
+        {
+            if (start >= end)
+                return;
+
+            fs.Seek(start, SeekOrigin.Begin);
+            long cursor = start;
+            while (cursor < end)
+            {
+                int want = (int)Math.Min(buffer.Length, end - cursor);
+                int read = fs.Read(buffer, 0, want);
+                if (read <= 0)
+                    break;
+                for (int i = 0; i < read; i++)
+                {
+                    if (buffer[i] is not (0x00 or Constants.PadByte))
+                    {
+                        if (firstBad < 0)
+                            firstBad = cursor + i;
+                        badCount++;
+                    }
+                }
+
+                cursor += read;
+            }
+        }
+
+        foreach ((long start, long end) in ordered)
+        {
+            if (start > position)
+                CheckGap(position, start);
+            if (end > position)
+                position = end;
+        }
+
+        if (position < tableEnd)
+            CheckGap(position, tableEnd);
+
+        if (badCount > 0)
+        {
+            issues.Add(
+                $"Directory table at '{path}' has malformed padding: {badCount} byte(s) are not 0x00/0xFF " +
+                $"(first at offset {firstBad}).");
         }
     }
 
@@ -4074,7 +4161,8 @@ public static class XisoReader
         int depth,
         XisoAuditOptions options,
         List<AuditFileExtent> fileExtents,
-        List<AuditExtent> occupied)
+        List<AuditExtent> occupied,
+        HashSet<string> seenNames)
     {
         // Structural "." / ".." records are skipped by every walker (their
         // children are still traversed); real entries with host-unsafe
@@ -4082,6 +4170,11 @@ public static class XisoReader
         if (entry.Structural)
         {
             return;
+        }
+
+        if (!seenNames.Add(entry.Filename))
+        {
+            issues.Add($"Duplicate filename '{entry.Filename}' in {path} (names are case-insensitive).");
         }
 
         if (entry.Filename.Contains('/') || entry.Filename.Contains('\\'))
@@ -4107,6 +4200,11 @@ public static class XisoReader
         }
 
         byte attributes = Constants.MaskAttributes(entry.RawAttributes);
+        if (attributes == 0 && (entry.RawAttributes & Constants.AttributeReservedMask) == 0)
+        {
+            issues.Add($"Entry '{path}{entry.Filename}' has no valid attribute bits set (0x00).");
+        }
+
         bool isDir = (attributes & Constants.AttributeDir) != 0;
 
         if (isDir)
@@ -4976,11 +5074,14 @@ public static class XisoReader
     /// </exception>
     /// <exception cref="IOException">Thrown on read/write errors.</exception>
     /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    /// <param name="progress">Optional structured progress channel for applied/previewed fixes.</param>
+    /// <param name="cancellationToken">Cancels collection, patching and re-auditing.</param>
     public static RepairResult Repair(string isoPath, bool createBackup = true, bool dryRun = false,
-        XisoLogOptions? log = null)
+        XisoLogOptions? log = null, IProgress<ProgressInfo>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         using IDisposable logScope = XisoLogScope.Begin(log);
-        return XisoRepairer.RepairInPlace(isoPath, createBackup, dryRun);
+        return XisoRepairer.RepairInPlace(isoPath, createBackup, dryRun, progress, cancellationToken);
     }
 
     /// <summary>
@@ -5004,11 +5105,14 @@ public static class XisoReader
     /// </exception>
     /// <exception cref="IOException">Thrown on read/write errors.</exception>
     /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    /// <param name="progress">Optional structured progress channel for salvage and repack operations.</param>
+    /// <param name="cancellationToken">Cancels walking, staging, repacking and re-auditing.</param>
     public static SalvageResult Salvage(string sourcePath, string? outputPath = null,
-        XisoLogOptions? log = null)
+        XisoLogOptions? log = null, IProgress<ProgressInfo>? progress = null,
+        CancellationToken cancellationToken = default)
     {
         using IDisposable logScope = XisoLogScope.Begin(log);
-        return XisoSalvager.Salvage(sourcePath, outputPath);
+        return XisoSalvager.Salvage(sourcePath, outputPath, progress, cancellationToken);
     }
 
     /// <summary>

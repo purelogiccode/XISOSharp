@@ -25,4 +25,10 @@ public record RepairResult(
 {
     /// <summary>True when the image passes the audit after the repair pass.</summary>
     public bool Success => Remaining.Count == 0;
+
+    /// <summary>
+    /// Structured detail for <see cref="Fixed"/>, in application order.
+    /// Empty when no fixes were found.
+    /// </summary>
+    public IReadOnlyList<RepairFix> Fixes { get; init; } = [];
 }

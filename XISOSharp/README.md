@@ -360,7 +360,12 @@ store such as `MemoryFilesystem` remains correct.
 named error), `Sanitize` (replace unsafe characters with `_`, add `~N` on
 collisions) or `Skip` (omit the entry and a skipped directory's subtree).
 `StfsSharp.StfsPackage.ExtractTo` and `XisoZarchive.ExtractZar` expose the same policy on
-their `ExtractNamePolicy` overloads.
+their `ExtractNamePolicy` overloads. `StfsImage.Extract` bridges
+`StfsProgress` synchronously to `IProgress<ProgressInfo>` (`DirectoryAdded`/`FileAdded`
+with path, start block and size), honors cancellation before/after `ExtractTo`,
+and rejects `UnpackOptions.ContinueOnError` with `NotSupportedException`
+(upstream `ExtractTo` is whole-call/fail-fast; `MaxDegreeOfParallelism` above 1
+runs sequentially because StfsSharp has no parallel extraction API).
 
 Built-in implementations:
 
@@ -822,13 +827,15 @@ public static AuditResult AuditXiso(IBlockDevice dev, string isoName, XisoAuditO
 
 #### `Repair`
 
-Repairs the audit's safely-patchable (class-C) issues in place: reserved attribute bits (rewritten with `MaskAttributes`), a missing optimized tag (exact `CreateXiso` tag bytes at offset 31337), and path separators in filenames (length-preserving `_` substitution; left alone on collision). Every patch is length-preserving — image size never changes. Pointers from corrupt records are not trusted (converges over bounded passes); truncation, structural, and refused classes are reported, never patched. A `.old` backup is written first unless `createBackup` is false.
+Repairs the audit's safely-patchable (class-C/ARC-05) issues in place: reserved or empty attribute bits (rewritten with `MaskAttributes`; an empty `0x00` file byte becomes `AttributeArc` while valid RO/HID/SYS/NOR bits are preserved), a missing optimized tag (exact `CreateXiso` tag bytes at offset 31337), path separators in filenames (length-preserving `_` substitution; left alone on collision), malformed directory-table padding (unreachable gap/tail bytes normalized to `0xFF`), and zero-length empty directories whose sector holds the empty-table sentinel (normalized to one sector). Every patch is length-preserving - image size never changes. Pointers from corrupt records are not trusted (converges over bounded passes); truncation, structural, duplicate/case-collision and refused classes are reported, never patched. A `.old` backup is written first unless `createBackup` is false. Progress and cancellation are supported.
 
 ```csharp
-public static RepairResult Repair(string isoPath, bool createBackup = true, bool dryRun = false)
+public static RepairResult Repair(string isoPath, bool createBackup = true, bool dryRun = false,
+    XisoLogOptions? log = null, IProgress<ProgressInfo>? progress = null,
+    CancellationToken cancellationToken = default)
 ```
 
-**Returns**: A `RepairResult` record with `Fixed`, `Remaining`, `BackupPath`, `DryRun`, and `Success` (true when the image now passes the audit).
+**Returns**: A `RepairResult` record with `Fixed`, `Fixes` (structured `RepairFix` entries: `Kind`, `Path`, `Message`, `Offset`), `Remaining`, `BackupPath`, `DryRun`, and `Success` (true when the image now passes the audit).
 
 **Exceptions**:
 - `FileNotFoundException` — input file does not exist
@@ -838,15 +845,17 @@ public static RepairResult Repair(string isoPath, bool createBackup = true, bool
 
 #### `Salvage`
 
-Rebuilds a readable image from a corrupt one: a bounded walk reusing the auditor's hardening limits carries every entry reachable without tripping a truncation or structural gate into a staging directory, then repacks it via `CreateXiso` into a fresh plain `.iso`. The source is only read, never modified (CISO input allowed); the rebuilt image is re-audited.
+Rebuilds a readable image from a corrupt one: a bounded walk reusing the auditor's hardening limits carries every entry reachable without tripping a truncation or structural gate into a staging directory, preserves the masked source attributes (RO/HID/SYS/NOR) on the rebuilt entries, then repacks it via `CreateXiso` into a fresh plain `.iso`. The source is only read, never modified (CISO input allowed); the rebuilt image is re-audited. Progress (entry staging events plus `FinishedPacking`) and cancellation are supported; cancelled runs clean staging and leave no partial output.
 
 ```csharp
-public static SalvageResult Salvage(string sourcePath, string? outputPath = null)
+public static SalvageResult Salvage(string sourcePath, string? outputPath = null,
+    XisoLogOptions? log = null, IProgress<ProgressInfo>? progress = null,
+    CancellationToken cancellationToken = default)
 ```
 
 `outputPath` defaults to the source's directory plus the source stem with a `.salvaged.iso` suffix; an existing file is overwritten and a missing parent directory is created.
 
-**Returns**: A `SalvageResult` record with `Copied`, `Skipped`, `OutputPath`, and `OutputIssues` (`Success` when the rebuilt image passes the audit).
+**Returns**: A `SalvageResult` record with `Copied`, `Skipped`, `Manifest` (`SkippedEntries` alias: structured `SalvageManifestEntry` items with `Path`, `Kind`/`Category`, `Reason`, `Sector`, `Size`, `Attributes`, `AvailableBytes`, `Offset`), `OutputPath`, and `OutputIssues` (`Success` when the rebuilt image passes the audit).
 
 **Exceptions**:
 - `FileNotFoundException` — source file does not exist
@@ -1441,6 +1450,7 @@ Outcome of an in-place repair pass (`Repair`).
 | Property | Type | Description |
 |----------|------|-------------|
 | `Fixed` | `IReadOnlyList<string>` | Applied (or dry-run would-be) fixes. |
+| `Fixes` | `IReadOnlyList<RepairFix>` | Structured detail (`Kind`, `Path`, `Message`, `Offset`) matching `Fixed`. |
 | `Remaining` | `IReadOnlyList<string>` | Post-repair audit issues; empty when the image passes. |
 | `BackupPath` | `string?` | Path of the `.old` pre-repair backup, or `null` when none was written. |
 | `DryRun` | `bool` | Whether this was a preview pass that changed nothing. |
@@ -1454,6 +1464,7 @@ Outcome of a salvage rebuild (`Salvage`).
 |----------|------|-------------|
 | `Copied` | `IReadOnlyList<string>` | Carried image-internal paths (directories carry a trailing `/`). |
 | `Skipped` | `IReadOnlyList<string>` | Dropped entries with reasons. |
+| `Manifest` / `SkippedEntries` | `IReadOnlyList<SalvageManifestEntry>` | Structured skipped/corrupt entries with `Path`, `Kind`/`Category`, `Reason`, `Sector`, `Size`, `Attributes`, `AvailableBytes`, `Offset`. |
 | `OutputPath` | `string` | Path of the rebuilt plain `.iso` image. |
 | `OutputIssues` | `IReadOnlyList<string>` | Re-audit issues of the rebuilt image. |
 | `Success` | `bool` | True when the rebuilt image passes the audit. |

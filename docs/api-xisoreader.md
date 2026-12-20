@@ -772,8 +772,9 @@ Deep integrity audit — the library behind the CLI's `-V` flag:
   `requireOptimizedTag` is true; otherwise reported via `IsOptimized`)
 - full directory tree walk with **cycle detection**
 - sector bounds for every entry (file and directory)
-- reserved attribute bits (`0x08`, `0x40`)
-- filename validity
+- reserved attribute bits (`0x08`, `0x40`), empty attribute bytes (`0x00`)
+- filename validity and duplicate case-insensitive names within a directory
+- malformed directory-table padding bytes (unreachable gaps/tails must be `0x00`/`0xFF`)
 
 `requireOptimizedTag` defaults to `true` (the 1-arg overload), preserving the
 original behavior. Pass `false` to audit raw (unconverted) images: a missing
@@ -785,44 +786,58 @@ Returns `AuditResult` (`IsValid`, `FilesChecked`, `DirsChecked`, `Issues`, `IsOp
 ## Repair
 
 ```csharp
-public static RepairResult Repair(string isoPath, bool createBackup = true, bool dryRun = false)
-// same behavior via XisoRepairer.RepairInPlace(isoPath, createBackup, dryRun)
+public static RepairResult Repair(string isoPath, bool createBackup = true, bool dryRun = false,
+    XisoLogOptions? log = null, IProgress<ProgressInfo>? progress = null,
+    CancellationToken cancellationToken = default)
+// same behavior via XisoRepairer.RepairInPlace(isoPath, createBackup, dryRun, progress, cancellationToken)
 ```
 
-Fixes the audit's safely-patchable (class-C) issues in place — the only repair
-verb any of the reference tools offers (TODO #26, Phase 1):
+Fixes the audit's safely-patchable (class-C/ARC-05) issues in place:
 
-- **Reserved attribute bits** — the entry's attribute byte is rewritten with
-  `Constants.MaskAttributes` (`& 0xB7`); readers already mask, so this is pure
+- **Reserved or empty attribute bits** - the entry's attribute byte is
+  rewritten with `Constants.MaskAttributes` (`& 0xB7`); an empty `0x00` file
+  attribute becomes `AttributeArc` while every valid RO/HID/SYS/NOR bit is
+  preserved. Readers already mask reserved bits, so this is pure
   normalization.
-- **Missing optimized tag** — the exact tag bytes `CreateXiso` writes are
+- **Missing optimized tag** - the exact tag bytes `CreateXiso` writes are
   stored at offset 31337 (only when the file is long enough to hold them).
-- **Separators in filenames** — length-preserving `_` substitution (the name
+- **Separators in filenames** - length-preserving `_` substitution (the name
   length byte is untouched, so the table layout cannot shift). When two names
   would collide, the entry is left alone and reported.
+- **Malformed directory-table padding** - unreachable gap/tail bytes in a
+  completed directory-table walk that are neither `0x00` nor `0xFF` are
+  normalized to `PadByte` (`0xFF`).
+- **Zero-length empty directories** - a `FileSize == 0` directory whose
+  declared start sector exists and holds the standard empty-table sentinel
+  (`0xFF` or all-zero header) gets its size field normalized to one sector.
 
 Every patch is length-preserving: the image size never changes and every other
 byte is untouched. Pointers from records with reserved bits are not trusted
 (the collect walk skips descending into them until their fix is decided, then
 converges over bounded passes), so a corrupt directory entry can never send
-repairs wandering into file data. Each pass ends with a re-audit — repairing a
-clean image is a no-op success.
+repairs wandering into file data. Each pass ends with a re-audit - repairing a
+clean image is a no-op success. Progress emits a `FileAdded` event per
+would-be/applied fix and a final `FinishedPacking`; cancellation is checked
+throughout collection, patching and re-auditing.
 
-Truncation, structural (depth/chain/cycle), and refused (bad magic/root)
-classes are reported, never patched (Phase 2 salvage rebuild). CISO/CCI
-containers and split parts are refused with `InvalidDataException`
-(decompress/reassemble first); invalid images fail with `XisoFormatException`
-before anything is written. A `<iso>.old` backup is written first (replacing
-any previous backup) unless `createBackup` is false. Returns `RepairResult`
-(`Fixed`, `Remaining`, `BackupPath`, `DryRun`; `Success` when the image now
-passes). CLI: `--repair <file>` (`--dry-run` previews; `--no-backup` skips the
-backup).
+Truncation, structural (depth/chain/cycle), duplicate/case-collision, and
+refused (bad magic/root) classes are reported, never patched (Phase 2 salvage
+rebuild). CISO/CCI containers and split parts are refused with
+`InvalidDataException` (decompress/reassemble first); invalid images fail with
+`XisoFormatException` before anything is written. A `<iso>.old` backup is written first
+(replacing any previous backup) unless `createBackup` is false. Returns
+`RepairResult` (`Fixed`, structured `Fixes` with `Kind`/`Path`/`Message`/`Offset`,
+`Remaining`, `BackupPath`, `DryRun`; `Success` when the image now passes). CLI:
+`--repair <file>` (`--dry-run` previews; `--no-backup` skips the backup;
+`--json` adds structured `fixed`/`remaining`).
 
 ## Salvage
 
 ```csharp
-public static SalvageResult Salvage(string sourcePath, string? outputPath = null)
-// same behavior via XisoSalvager.Salvage(sourcePath, outputPath)
+public static SalvageResult Salvage(string sourcePath, string? outputPath = null,
+    XisoLogOptions? log = null, IProgress<ProgressInfo>? progress = null,
+    CancellationToken cancellationToken = default)
+// same behavior via XisoSalvager.Salvage(sourcePath, outputPath, progress, cancellationToken)
 ```
 
 Rebuilds a readable image from a corrupt one — the answer to the audit's
@@ -845,7 +860,17 @@ Phase 2):
   CISO/CCI input is allowed (reads go through the decompressed view). Split-ISO
   parts read as the truncated images they are; split CISO/CCI sets decompress
   through the container view. A missing tree root (class R) throws
-  `XisoFormatException` — there is nothing to salvage with.
+  `XisoFormatException` - there is nothing to salvage with.
+- Masked source attributes (RO/HID/SYS/NOR) are preserved on carried entries
+  in the rebuilt image. `Manifest` (`SkippedEntries` alias) records one
+  structured `SalvageManifestEntry` per skipped/corrupt entry with the readable
+  partial metadata (`Path`, `Kind`/`Category`, `Reason`, `Sector`, `Size`,
+  `Attributes`, `AvailableBytes`, `Offset`), alongside the human-readable
+  `Skipped` lines.
+- Progress reports staging `DirAdded`/`FileProgress`/`FileAdded` events and a
+  final `FinishedPacking`; cancellation is checked through walking, chunked
+  copying, repacking and re-auditing, and a cancelled run removes its staging
+  directory and leaves no partial output.
 - The rebuilt image is re-audited; `OutputIssues` carries the verdict
   (`Success` when it passes). A salvage that still fails is reported, not
   hidden.
@@ -854,9 +879,11 @@ Phase 2):
 `.salvaged.iso` suffix (`XisoSalvager.DefaultOutputPath`); a numbered container
 part is named after the game (`game.2.cci` → `game.salvaged.iso`). An existing
 file is overwritten and a missing parent directory is created. Returns
-`SalvageResult` (`Copied`, `Skipped`, `OutputPath`, `OutputIssues`). CLI:
-`--salvage <file>` (`--repair-out <path>` overrides the output; existing
-files follow the `-y`/`-n` convention).
+`SalvageResult` (`Copied`, `Skipped`, `Manifest`/`SkippedEntries`,
+`OutputPath`, `OutputIssues`). CLI: `--salvage <file>` (`--repair-out <path>`
+overrides the output; `--salvage-manifest <file>`/`--manifest` writes the
+standalone JSON manifest; `--json` includes it; existing files follow the
+`-y`/`-n` convention).
 
 ## Split / Join
 
