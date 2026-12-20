@@ -292,8 +292,10 @@ XISOSharp -c ./game_files --layout game.layout.json game.iso  # pack at the reco
 XISOSharp --pack ./game_files game.iso --layout layout.txt    # or a "path=sector" text spec
 XISOSharp --ranges game.iso                 # system vs file sector spans
 XISOSharp --is-optimized game.iso           # optimized-tag probe (supports --skip-sectors)
-XISOSharp --batch -d ./out ./isos        # all *.iso sorted (extract/list/tree/rewrite/audit only)
+XISOSharp --batch ./isos -d ./out        # supported images sorted; extract/list/tree/rewrite/audit/--unpack/checksum/hash/file-hashes/verify-*
 XISOSharp --batch --batch-recursive -r ./isos
+XISOSharp -x -d ./out --output-name "{index}-{name}" ./isos/a.iso ./isos/b.iso  # per-image folders/template
+XISOSharp --unpack --batch ./isos --output-name "{name}" ./out
 
 # Resume an interrupted unpack (skip files already on disk, logged as "skip: <path>")
 XISOSharp --skip-existing --unpack game.iso ./out
@@ -319,8 +321,11 @@ XISOSharp compress --batch ./isos --delete-source -y   # delete sources after su
 # Machine-readable output (stdout JSON, human logs on stderr)
 XISOSharp -i --json game.iso
 XISOSharp -l --json game.iso | ConvertFrom-Json
-XISOSharp checksum --json game.iso game.cci
+XISOSharp checksum --batch ./isos --json --jobs 2
+XISOSharp file-hashes --batch ./isos --output-name "{name}.{format}" --json
+XISOSharp verify-dat redump.dat --batch ./isos --continue-on-error --json
 XISOSharp validate --json game.iso rewritten.iso
+XISOSharp compress game.iso game.cso --progress-json --report-json report.json
 XISOSharp -v --json
 
 # Safety: an -o that points back at the input (or its .old backup) is refused (exit 1)

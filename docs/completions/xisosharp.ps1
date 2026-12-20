@@ -31,7 +31,7 @@ $global:XisoSharpFlags = @(
     '--skip-sectors', '--prepend-sectors', '--preserve-attrs',
     '--file-time', '--filetime', '--get-filetime', '--set-filetime',
     '--layout', '--sector-layout', '--ranges', '--is-optimized',
-    '--checksum', '--silent', '--json',
+    '--checksum', '--silent', '--json', '--progress-json', '--report-json',
     '--batch', '--batch-recursive', '--skip-existing', '--continue-on-error',
     '--name-policy', '--delete-source', '--jobs',
     '--policy', '--all', '--best', '--compress', '--zar',

@@ -214,15 +214,28 @@ public sealed class CliJsonTests : IDisposable
     }
 
     [Fact]
-    public void Json_WithExtractMode_IsRejected()
+    public void Extract_Json_ReportsBatchSummaryAndLogsStderr()
     {
         string iso = CreateIso();
+        string dest = Path.Combine(Path.GetTempPath(), $"xiso_cli_json_extract_{Guid.NewGuid():N}");
+        _tempDirs.Add(dest);
 
-        (int rc, string stdout, string stderr) = Run("--json", iso);
+        (int rc, string stdout, string stderr) = Run("--json", "-d", dest, iso);
 
-        Assert.Equal(1, rc);
-        Assert.Empty(stdout.Trim());
-        Assert.Contains("--json requires a read-only mode", stderr, StringComparison.Ordinal);
+        Assert.Equal(0, rc);
+        using JsonDocument doc = JsonDocument.Parse(stdout);
+        JsonElement root = doc.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal("extract", root.GetProperty("command").GetString());
+        Assert.True(root.GetProperty("success").GetBoolean());
+        Assert.Equal(1, root.GetProperty("converted").GetInt32());
+        Assert.Equal(0, root.GetProperty("failed").GetInt32());
+        JsonElement item = root.GetProperty("items")[0];
+        Assert.Equal("ok", item.GetProperty("status").GetString());
+        Assert.Equal(Path.GetFullPath(dest), item.GetProperty("output").GetString());
+        Assert.True(File.Exists(Path.Combine(dest, "a.txt")));
+        Assert.Contains("extracting", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("extracting", stdout, StringComparison.Ordinal);
     }
 
     private (int ExitCode, string Stdout, string Stderr) Run(params string[] args)

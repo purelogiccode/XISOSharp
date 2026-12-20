@@ -32,12 +32,13 @@ XISOSharp compress|cso|cci <sourceDir|image> [output] [--format cso|cci]
     [--ciso-level 0..9] [--ciso-version 1|2|auto] [--ciso-split bytes]
     [--cci-level 0..12] [--cci-split bytes] [--batch <dir>] [--jobs <n>]
 XISOSharp decompress|uncso|decso|uncci <cso|cci> [output.iso] [--batch <dir>]
-XISOSharp checksum [--silent] <image> [images...]
+XISOSharp checksum [--batch <dir> [--batch-recursive]] [--jobs <n>] [--silent] <image> [images...]
 XISOSharp --checksum <image> [--silent]            # flag form
-XISOSharp hash <image> [images...] [--json]
+XISOSharp hash [--batch <dir> [--batch-recursive]] [--jobs <n>] [--continue-on-error] <image> [images...] [--json]
 XISOSharp verify-hashes <image> <hash-file> [--ignore-extra] [--json]
-XISOSharp verify-dat <dat> <image|dir>... [--recursive|--batch] [--json]
-XISOSharp file-hashes <image> [-o <file>] [--algorithm sha1|sha256|md5] [--json]
+XISOSharp verify-hashes --batch <dir> [--batch-recursive] [--output-name <template>] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]
+XISOSharp verify-dat <dat> <image|dir>... [--recursive|--batch [<dir>]] [--jobs <n>] [--continue-on-error] [--json]
+XISOSharp file-hashes [--batch <dir> [--batch-recursive]] [--output-name <template>] <image>... [-o <file>] [--algorithm sha1|sha256|md5] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]
 XISOSharp title-info <image> [--json]
 XISOSharp stfs-info <package> [--validate] [--json]
 XISOSharp god-info <header|.data> [--json]
@@ -81,7 +82,7 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `-c <dir> [name]` | **Create** an ISO from the contents of `<dir>`. Optional `name` overrides the output filename (may include a path). Default output is `<dir leaf>.iso` in the current directory; a current-directory source (`-c .` / `-c ..`) defaults to the source's parent instead (mirroring `-c <leaf>` from there). Repeatable for batch creation. Excludes `-X` patterns; with `-s`, `$SystemUpdate` is skipped automatically. |
 | `--pack <input> [name]` | **Pack** a directory into an ISO (1:1 mapping; `name` defaults to the directory name and may include a path), or **repack** an existing ISO in place (rewrite mode, source renamed to `.old`). Translates internally to create or rewrite mode. Already-optimized images are skipped. |
 | `-x` | **Extract** (explicit; the default mode). |
-| `--unpack <file> [dest]` | **Unpack** the whole image to `dest`, or to a directory named after the ISO (minus `.iso`) in the current directory when omitted. Detects the optimized layout automatically; supports `--skip-sectors`, `--skip-existing` (resume) and `--jobs 1..64` (copy independent files in parallel; output is byte-identical). A single-file XBLA/XBLIG STFS package is unpacked through its file table. |
+| `--unpack <file> [dest]` | **Unpack** the whole image to `dest`, or to a directory named after the ISO (minus `.iso`) in the current directory when omitted. Detects the optimized layout automatically; supports `--skip-sectors`, `--skip-existing` (resume), `--jobs 1..64` (copy independent files in parallel; output is byte-identical) and `--batch <dir> [dest]` / `--output-name <template>` for multi-image unpacking (each image gets its own folder under a shared destination). A single-file XBLA/XBLIG STFS package is unpacked through its file table; `--jobs` is accepted for STFS and runs sequentially. |
 | `-l` | **List** the top-level entries of each ISO (non-recursive). A `.zar` or an XBLA/XBLIG STFS package lists its archive/package tree instead. |
 | `-t` | **Tree** — recursive listing with full paths, sizes, and totals. `.zar` and XBLA/XBLIG STFS packages are supported. |
 | `-i <file> [path]` | **Info** — volume descriptor metadata (incl. detected disc format: `RAW` / `GLOBAL (XGD2)` / `XGD3` / `XGD2 Hybrid` / `XGD1`) plus per-entry details (sector, size, attributes, left/right child offsets). `path` defaults to `/`. |
@@ -96,10 +97,10 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `--dry-run` | With `--repair`, preview the fixes without changing anything (exit mirrors the audit: `1` when fixes would apply). With `--copy-in`, validate paths, conflicts, table rebuilds and allocation without writing or creating a backup. Rejected without `--repair` or `--copy-in`. |
 | `--salvage <file>` | **Salvage** — rebuild a readable image from a corrupt one: carry every entry reachable without tripping a truncation/structural gate into `<file>` named after the game plus `.salvaged.iso` (`game.2.cci` → `game.salvaged.iso`; CISO/CCI input allowed; source never modified). Prints `Carried:` / `Dropped:` / `Result: PASS|FAIL`. See [Salvage](api-xisoreader.md#salvage). |
 | `--repair-out <path>` | With `--salvage`, write the rebuilt image to `<path>` instead of the default (existing files follow the `-y`/`-n` convention). Rejected without `--salvage`. |
-| `--batch <dir>` | Process every supported image in `<dir>` instead of explicit filenames. On the main modes it scans `.iso` files and works with extract, list, tree, rewrite (`-r`), and audit (`-V`); on the container verbs it scans the verb's own inputs (`compress`: `.iso`/`.xiso`; `decompress`: `.cso`/`.cci`; `convert --format zar`: unsplit `.iso`/`.xiso`; `convert --format iso`: `.zar`; `split`: unsplit `.iso`/`.xiso`). Split sets are collapsed to their first part (`.1.cso`, `.1.cci`, `.1.iso`). Sorted for deterministic order. |
+| `--batch <dir>` | Process every supported image in `<dir>` instead of explicit filenames. Mixed-container discovery scans `.iso`, `.xiso`, `.img`, `.cso`, `.cci`, `.zar`, and `.stfs` (case-insensitively) for extract, `--unpack`, list, tree, rewrite (`-r`), audit (`-V`), checksum, hash, file-hashes, verify-hashes and verify-dat; split `.1.iso`/`.1.cso`/`.1.cci` sets enter through part 1 and later numbered parts are skipped (`.N.zar` stays an ordinary archive name). Container verbs scan their own inputs (`compress`: `.iso`/`.xiso`; `decompress`: `.cso`/`.cci`; `convert --format zar`: unsplit `.iso`/`.xiso`; `convert --format iso`: `.zar`; `split`: unsplit `.iso`/`.xiso`). GOD `.data` directories are not found by extension scan - pass them explicitly (verify-dat legacy directory expansion still treats a GOD data directory as one image). Sorted for deterministic order. |
 | `--batch-recursive` | With `--batch`, search subdirectories recursively. Rejected without `--batch`. |
-| `--output-name <template>` | With a batch container verb, name outputs from `{name}` (source stem with a `.1` split marker and the container extension stripped), `{ext}` (source extension), and `{format}` (output format). Example: `--output-name "{name}.xiso.{format}"`. Relative templates resolve against each source's directory; a template without an extension gets the format's extension. Rejected without `--batch`. |
-| `--copy-out <iso> <path> <dest>` | Copy a single file **or an entire directory** out of an ISO to `<dest>`. Supports `--skip-existing` (resume) and `--continue-on-error`. |
+| `--output-name <template>` | Name multi-image outputs/folders from `{name}`/`{stem}` (source stem with a `.1` split marker and the container extension stripped), `{index}` (1-based input index), `{ext}` (source extension), and `{format}` (output format: the container extension for conversion outputs, `hash` for file-hashes/verify-hashes sidecars, `tree` for extract/unpack folders). Example: `--output-name "{name}.xiso.{format}"` or `"{index}-{name}"` for extraction. Relative templates resolve against the source's directory for batch container/sidecar outputs, and against `-d`/the `--unpack` destination (or the current directory when omitted) for extract/unpack; a template without an extension gets the format's extension when writing outputs. Extract/unpack with multiple images and a shared destination default to one per-image folder and reject duplicate/nested destinations before writing. |
+| `--copy-out <iso> <path> <dest>` | Copy a single file **or an entire directory** out of an ISO to `<dest>`. Supports `--skip-existing` (resume), `--continue-on-error`, and `--jobs 1..64` (parallel file copies for directory trees). |
 | `--copy-in <iso> <host> <path>` | Copy a host file or directory **into** an ISO, modifying it in place: replaces `<path>` when it exists, or adds it as a new file/directory otherwise. Host directories merge recursively (existing subdirectories merge, files replace, new entries are added; `/` merges into the root); name collisions/types/space are validated before anything is written. Writes an `<iso>.old` backup first unless `--no-backup`. See [CopyIn](api-xisoreader.md#copyin). |
 | `--remove <iso> <path> [--recursive]` | Remove a file or empty directory; non-empty directories require `--recursive` (removes the subtree). Freed extents are `0xFF`-wiped and become free for later patches; parent/ancestor tables are re-serialized (including root-table relocation cascade). |
 | `--move <iso> <src> <dst>` (`--rename`) | Move/rename a file or directory to an existing destination parent. Case-insensitive collisions, root moves and moving a directory into its own subtree are rejected before writing; references are rewritten in the source/destination parent tables. |
@@ -118,7 +119,7 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `--petrify` | **Redump:** skeleton - XISO with file extents zeroed + per-file hashes (`XisoSkeleton.Petrify`, `CollectFileEntries` sorted); writes skeleton + `*.hash`. `--petrify-hash sha1\|sha256\|md5` (alias `--petrify-algorithm`) selects the sidecar digest (default SHA-1); `verify-hashes` and `apply-skeleton` detect it by length. See [Archival](archival.md#petrify). |
 | `--update` | **Redump:** extract system update `su20076000_00000000` from XGD3 video `L1` tail (`XisoRedump.TryExtractUpdate`, `FindUpdateOffset` `ABCDABCD`); warns on XGD1/2. See [Archival](archival.md#update). |
 | `--zar` | Create ZArchive/zstd (`XisoZarchive.CreateZar` → `ZArchiveSharp.ZArchiveWriter`, L6 blocks + raw fallback; standalone `--zar -o <out.zar> <iso>` or Redump-batch zar of the XISO component). Load the result directly in Xenia canary. See [Archival](archival.md#zar). |
-| `--jobs <n>` | Collection and extraction parallelism (`1..64`, default `1`). With a lone `--zar` over several inputs, pack up to `<n>` archives in parallel. On a batch container verb (`compress`, `decompress`, `convert`, `split`), run up to `<n>` conversions in parallel. On a single-file CISO or CCI `compress`, compress sectors with `<n>` workers. Multi-image `checksum`, `hash`, `-V`/audit and extract/list/tree/rewrite process up to `<n>` images at once; output (including JSON arrays) is byte-identical to `--jobs 1`. In extract (`-x`) and `--unpack` modes, copy independent files with up to `<n>` workers. |
+| `--jobs <n>` | Collection and extraction parallelism (`1..64`, default `1`). With a lone `--zar` over several inputs, pack up to `<n>` archives in parallel. On a batch container verb (`compress`, `decompress`, `convert`, `split`), run up to `<n>` conversions in parallel. On a single-file CISO or CCI `compress`, compress sectors with `<n>` workers. Multi-image `checksum`, `hash`, `file-hashes`, `verify-dat`, `verify-hashes`, `-V`/audit and extract/list/tree/rewrite process up to `<n>` images at once; output (including JSON arrays) is byte-identical to `--jobs 1`. In extract (`-x`), `--unpack` and `--copy-out` modes, copy independent files with up to `<n>` workers; ZAR extraction uses parallel jobs, while STFS unpack and `--copy-in` accept `--jobs` and run sequentially. |
 | `--symlink-mode follow\|skip\|reject` | Link policy for `-c`, `--pack`, `--copy-in`, `build-image` and `apply-skeleton`. `follow` (default) packs file symlinks as their target content and skips directory reparse points; `skip` omits file and directory links and logs them; `reject` fails with the offending link path before writing. Cyclic directory links always terminate. |
 | `--policy <p>` | `--zar` overwrite handling without prompting: `skip` \| `overwrite` \| `auto-rename`. |
 | `--zar-level <1..22>` | zstd compression level for `--zar`, `--compress` and `convert --format zar`; the default **6** stays byte-identical to the historical output. The 64 KiB ZAR block size is format-defined and not configurable. |
@@ -133,11 +134,12 @@ Image inputs accept `.cso`/`.1.cso`, `.cci`/`.1.cci` and GOD header/`.data` sour
 | `image-spec from -O <out> -m "host:image" ... [specPath]` | **xdvdfs parity:** TOML generation (`GenerateSpecText` preserve-order `[metadata] output` + `[map_rules]`), stdout when `specPath` omitted. See [xdvdfs Compat](xdvdfs-compat.md#image-spec). |
 | `compress\|cso\|cci <src> [out] [--format cso\|cci] [--ciso-level 0..9] [--ciso-version 1\|2\|auto] [--ciso-split bytes] [--cci-level 0..12] [--cci-split bytes] [--jobs <n>] [--batch <dir>]` | **CISO/CCI** compress. CISO (`CisoWriter.CompressToCso`): v2 (default) LZ4 sectors with fixed `align 2`, byte-identical to modern `xdvdfs compress` (pure-managed `lz4_flex` port); v1 BCL DEFLATE `0x80000000` with dynamic `align` 0/1/2; threshold `+12`. `--jobs 1..64` compresses CISO sectors on a bounded worker pool with byte-identical output. CCI (`XisoCci.CompressToCci`, CCISharp 1.1): fast LZ4 levels `1..9` or managed LZ4-HC levels `10..12`, spec-valid and interoperable (HC byte parity is best-effort); `--jobs 1..64` parallelizes CCI sectors with byte-identical output. Use on `sourceDir`, `image.iso`, a split ISO/CISO/CCI source, or a GOD header/`.data` folder (decompressed to a temporary ISO first). CISO splits at `0xffbf6000` (~4 GiB) into `.1.cso`/`.2.cso` parts; CCI into `.1.cci`/`.2.cci`. `--*-split 0` writes a single file. With `--batch`, converts every `.iso`/`.xiso` in `<dir>`. See [Compression](compression.md). |
 | `decompress\|uncso\|decso\|uncci <cso\|cci\|god> [out.iso] [--batch <dir>]` | **CISO/CCI/GOD** decompress: compressed containers are detected by extension/magic; `CisoReader.DecompressToIso` handles CISO v1/v2, `XisoCci.DecompressToIso` handles CCI, and a GOD header/`.data` folder is streamed to ISO (named after the header title when the output is omitted). Single files and split `.N.cso`/`.N.cci` parts are supported. With `--batch`, converts every `.cso`/`.cci` in `<dir>`. |
-| `checksum [--silent] <image> [images...]` / `--checksum <image> [--silent]` | **SHA3-256** image checksum (`XisoChecksum.ComputeImageChecksum`, `SortedDictionary Ordinal` `/path` UTF-8 + streamed data, `xdvdfs` compat). `.cso`/`.1.cso`, `.cci`/`.1.cci`, split `.1.iso` and GOD header/`.data` inputs are auto-detected and read through the decompressed/concatenated view - result identical to the source ISO. `.zar` inputs use `ComputeZarChecksum` (same tree hash) - also identical. XBLA/XBLIG STFS packages use `ComputeStfsChecksum`, the same sorted-path SHA3-256 tree hash, so equivalent ISO/ZAR/STFS trees compare equal. Prints `hex tab path` (`--silent` = hex only). Also `flag` form `--checksum` supports multiple ISOs (`--silent` requires `--checksum` in flag form). See [xdvdfs Compat](xdvdfs-compat.md#checksum). |
-| `hash <image> [images...] [--json]` | **Full-image hashes** (`XisoImageHash.Compute`): CRC32, MD5, SHA-1, SHA-256 and SHA3-256 in one streaming pass over the decompressed view, so ISO, split ISO, CISO, CCI and GOD agree. `--json` emits a `hashes` array. |
+| `checksum [--batch <dir> [--batch-recursive]] [--jobs <n>] [--silent] <image> [images...]` / `--checksum <image> [--silent]` | **SHA3-256** image checksum (`XisoChecksum.ComputeImageChecksum`, `SortedDictionary Ordinal` `/path` UTF-8 + streamed data, `xdvdfs` compat). `.cso`/`.1.cso`, `.cci`/`.1.cci`, split `.1.iso` and GOD header/`.data` inputs are auto-detected and read through the decompressed/concatenated view - result identical to the source ISO. `.zar` inputs use `ComputeZarChecksum` (same tree hash) - also identical. XBLA/XBLIG STFS packages use `ComputeStfsChecksum`, the same sorted-path SHA3-256 tree hash, so equivalent ISO/ZAR/STFS trees compare equal. Prints `hex tab path` (`--silent` = hex only). Also `flag` form `--checksum` supports multiple ISOs (`--silent` requires `--checksum` in flag form). Batch mode accepts `--jobs`, `--json`/`--progress-json`/`--report-json` (per-item `errors` collected in JSON), and `--continue-on-error`; `--output-name`/`--skip-existing`/`--delete-source` are rejected because checksum creates no output files. |
+| `hash [--batch <dir> [--batch-recursive]] [--jobs <n>] [--continue-on-error] <image> [images...] [--json]` | **Full-image hashes** (`XisoImageHash.Compute`): CRC32, MD5, SHA-1, SHA-256 and SHA3-256 in one streaming pass over the decompressed view, so ISO, split ISO, CISO, CCI and GOD agree. `--json` emits a `hashes` array; failed images are reported in optional `errors`. Batch mode scans mixed containers and supports `--jobs`/`--continue-on-error`/`--progress-json`/`--report-json`; output-only flags are rejected. |
 | `verify-hashes <image> <hash-file> [--ignore-extra] [--json]` | **Verify a `.hash` sidecar** produced by `--petrify` or `file-hashes`. Digests are detected by line length: MD5 (32), SHA-1 (40) or SHA-256 (64); works for ISO, split ISO, CISO, CCI, GOD, STFS and ZAR. Missing/mismatched files fail; extra image files are reported and can be ignored with `--ignore-extra`. |
-| `verify-dat <dat> <image\|dir>... [--recursive\|--batch] [--json]` | **Verify Redump/No-Intro DAT entries** (`XisoDat.Verify`): parses plain, gzip or zip XML DATs (`game`/`machine`/`software` with `rom`/`disk`/`file` entries; size + MD5/SHA-1/CRC32), hashes each image once, and reports `VERIFIED`, `AMBIGUOUS`, `NOT IN DAT` plus DAT entries not matched by any supplied image. `--recursive`/`--batch` expands directory inputs deterministically for supported image extensions (GOD data directories stay one image). Exit `0` when every supplied image matches exactly one entry. DTDs and custom entities are rejected. No DAT source is bundled. |
-| `file-hashes <image> [-o <file>] [--algorithm sha1\|sha256\|md5] [--json]` | **Generate a per-file sidecar** for any supported container through `XisoReader.ComputeFileHashSidecar`. The default output is `<image stem>.hash` in the SHA-1 format `verify-hashes` consumes; `-o -` writes the lines to stdout. |
+| `verify-hashes --batch <dir> [--batch-recursive] [--output-name <template>] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]` | Batch-verify every discovered image against its companion sidecar (default `<stem>.hash`; `--output-name` resolves the sidecar path with `{format}` = `hash`). `--skip-existing` skips images whose sidecar is missing (reported as `skipped`); `--continue-on-error` keeps going after mismatches/errors. JSON emits `{ schemaVersion, command, success, checked, matched, mismatched, missing, extra, images, skipped, results[], errors? }`. |
+| `verify-dat <dat> <image\|dir>... [--recursive\|--batch] [--jobs <n>] [--continue-on-error] [--json]` | **Verify Redump/No-Intro DAT entries** (`XisoDat.Verify`): parses plain, gzip or zip XML DATs (`game`/`machine`/`software` with `rom`/`disk`/`file` entries; size + MD5/SHA-1/CRC32), hashes each image once, and reports `VERIFIED`, `AMBIGUOUS`, `NOT IN DAT` plus DAT entries not matched by any supplied image. `--recursive`/legacy `--batch` (boolean) expands directory inputs deterministically for supported image extensions (GOD data directories stay one image); `--batch <dir>` is also accepted as a directory-batch form (with `--batch-recursive`). `--jobs` hashes images in parallel; `--continue-on-error` reports unreadable images in optional JSON `errors` and continues. Exit `0` when every supplied image matches exactly one entry and no errors occurred. DTDs and custom entities are rejected. No DAT source is bundled. |
+| `file-hashes [--batch <dir> [--batch-recursive]] [--output-name <template>] <image>... [-o <file>] [--algorithm sha1\|sha256\|md5] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]` | **Generate per-file sidecars** for any supported container through `XisoReader.ComputeFileHashSidecar`. The default output is `<image stem>.hash` in the SHA-1 format `verify-hashes` consumes; `-o -` writes the lines to stdout. Multiple images or `--batch <dir>` generate one sidecar per image (template tokens include `{index}`; `{format}` = `hash`); `--skip-existing` skips images whose sidecar exists, `--continue-on-error` keeps hashing after a failed image and reports `errors`; `-o <file>` is single-image only. JSON for a single explicit image keeps `{ source, output, algorithm, fileCount, totalBytes, entries[] }`; batch output wraps `results[]` plus totals/success/errors. |
 | `disc-info <image> [--json] [--sectors <file>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--export-sectors <out.txt>] [--skip-sectors <n>]` | **Redump/XGD layout inspector** (`XisoDiscInfo.Read`): XGD generation/subtype and wave, video L0/L1 and game-partition byte/sector ranges, PFI presence and layer break, embedded security-sector ranges (falling back to `sectors.txt`), known-Redump-size match, and consistency warnings. Also parses explicit or sibling `DMI.bin` / `SS.bin` (`SS_*.bin`) sidecars, cross-validates system/Media ID/ranges and embeds both records in `--json`. Containers report the game-partition view and mark video/PFI fields unavailable. |
 | `dmi-info <file>... [--json] [--recursive]` | **DMI metadata** (`XisoDmi.Parse`): XGD1/XGD2-3 system byte, XMID/XeMID, FILETIME, XOR key, Media ID, PFI CRC map, Xbox signature, final checksum and warnings. |
 | `ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>]` | **Security-sector metadata** (`XisoSecuritySector.Parse`): XGD1/XGD2/XGD3(+SSv2) layout, embedded PFI/LBA fields, CPR_MAI, CCRT/challenge/response tables, timestamps/GUIDs, range tables, CRC32 hashes, abgx360 filename and warnings. `--sectors-out` exports the ranges as a `sectors.txt` sidecar. |
@@ -173,7 +175,9 @@ a "decompress/convert/join/extract first" error (use `decompress`, `convert`
 | `-q` | Quiet — suppress all non-error output. |
 | `-Q` | Silent — suppress all output, including errors. |
 | `-v`, `--version` | Print the version banner (first line unchanged) followed by XISOSharp, CCISharp, ZArchiveSharp, runtime, OS, architecture and MinVer commit. |
-| `--json` | Machine-readable output for read-only modes: `-i`, `-l`, `-t`, `--checksum`/`checksum`, `--sector-layout`, `--ranges`, `--filetime`, `--xex-info`, `--xbe-info`, `validate`, and `-v`/`--version`. JSON is written to stdout; human logs move to stderr. See [JSON output](#json-output). |
+| `--json` | Versioned (`schemaVersion: 1`) machine-readable output for read-only modes and mutating/batch verbs (extract, `--unpack`, rewrite, create, copy-in/out, repair/salvage, `compress`/`decompress`/`convert`/`split`, `checksum`/`hash`, `file-hashes`/`verify-hashes`/`verify-dat`, `validate`, audit, `-v`/`--version`, and the metadata verbs). JSON is written to stdout; human logs move to stderr. See [JSON output](#json-output). |
+| `--progress-json` | Emit newline-delimited JSON progress events (`schemaVersion: 1`, `command`, `event`: `item`/`summary`, `index`, `total`, optional `source`/`output`/`status`/`exitCode`/`error`) on stdout for batch/mutating/validate/checksum workflows; human logs move to stderr. |
+| `--report-json <file>` | Write the same versioned JSON document that `--json` would emit to `<file>` (`-` writes to stdout), keeping stdout free for `--progress-json` or scripting; human logs move to stderr. |
 | `-s` | Skip `$SystemUpdate` entries. On create this is equivalent to `-X "**/$SystemUpdate/**"`; on extract/rewrite it filters `$SystemUpdate` paths while reading. |
 | `-X <glob_pattern>` | **Create mode only.** Exclude files/directories matching the glob pattern. Repeatable. See [Exclude patterns](#exclude-patterns). `WaxGlob` engine also supports `{0}`/`{n}` captures for `build-image`. |
 | `-y`, `--yes` | Always overwrite output files without prompting (`rebuild`, rewrite `-o`, `compress`, `decompress`, redump batch outputs). |
@@ -274,8 +278,10 @@ serialized as well, which keeps non-thread-safe stores (for example
 `MemoryFilesystem`) correct. Byte-level `FileProgress` events may interleave
 between files, while per-file `FileAdded` events stay ordered. A failure still
 surfaces as the named `ExtractFileException` (or the `--continue-on-error`
-summary), and `--jobs` is rejected for ZAR/STFS unpacking and outside
-extract/`--unpack`. Without `--continue-on-error`, the first failure is thrown
+summary). `--jobs` is accepted for ZAR extraction (parallel file copies) and
+STFS unpacking (accepted, sequential because upstream `ExtractTo` is whole-call);
+it is rejected outside extract/`--unpack`/`--copy-out` and the collection/convert
+verbs. Without `--continue-on-error`, the first failure is thrown
 after the queued copies finish, so a parallel run may leave files extracted
 that a sequential run would not have reached.
 
@@ -428,10 +434,10 @@ Enforced at parse time; violations print an error and exit 1:
 | `--continue-on-error` without extract/`--unpack`/`--copy-out` or a batch container verb | Error |
 | `--name-policy` without extract (`-x`), `--unpack`, `-c`/`--pack <dir>` or `--copy-in` | Error |
 | `--strict-names` combined with create `--name-policy sanitize\|auto-rename` | Error |
-| `--jobs` outside a lone `--zar`, a batch container verb, a single-file CISO/CCI `compress`, extract/`--unpack`, multi-image `checksum`/`hash`/`-V`/`-l`/`-t`/`-r` | Error |
+| `--jobs` outside a lone `--zar`, a batch container verb, a single-file CISO/CCI `compress`, extract/`--unpack`/`--copy-out`/`--copy-in`, `validate`, multi-image `checksum`/`hash`/`file-hashes`/`verify-hashes`/`verify-dat`/`-V`/`-l`/`-t`/`-r`, or the standalone verbs' `--jobs`-aware workflows | Error |
 | `--symlink-mode` without `-c`, `--pack <dir>`, `--copy-in`, `build-image` or `apply-skeleton` | Error |
-| `--output-name` without a batch container verb | Error |
-| `--batch` without extract/list/tree/rewrite/audit or a container verb (`compress`, `decompress`, `convert`, `split`) (e.g. with `--copy-out`, `--copy-in`, `validate`, redump, `checksum`, `--filetime`, `--sector-layout`, `--ranges`, `--is-optimized`) | Error |
+| `--output-name` without extract/`--unpack`, a batch container verb, `file-hashes`, or `verify-hashes --batch` | Error |
+| `--batch` without extract/`--unpack`/list/tree/rewrite/audit or a container verb (`compress`, `decompress`, `convert`, `split`) (e.g. with `--copy-out`, `--copy-in`, `validate`, redump, `checksum`, `--filetime`, `--sector-layout`, `--ranges`, `--is-optimized`) | Error (standalone `checksum`/`hash`/`file-hashes`/`verify-hashes`/`verify-dat` parse their own directory batch flags) |
 | `--batch-recursive` without `--batch` | Error |
 | `--no-backup` without `--copy-in` or `--repair` | Error |
 | `--dry-run` without `--repair` or `--copy-in` | Error |
@@ -446,28 +452,38 @@ Enforced at parse time; violations print an error and exit 1:
 | `--security-sectors`/`--sectors` outside the `rebuild` verb | Error (`only supported by the rebuild verb`) |
 
 Flags that take arguments (`-c`, `-d`, `-o`, `-X`, `--skip-sectors`, `--prepend-sectors`,
-`--validate-report`, `--security-sectors`/`--sectors`, `--ciso-level`, `--ciso-version`, `--ciso-split`, `--jobs`, `--policy`, `--repair-out`, `-f`, `-m`/`--map`, `-O`/`--output`) consume the next token. For `-c`, the optional `name` is consumed
+`--validate-report`, `--security-sectors`/`--sectors`, `--ciso-level`, `--ciso-version`, `--ciso-split`, `--jobs`, `--policy`, `--repair-out`, `--output-name`, `--batch`, `--report-json`, `-f`, `-m`/`--map`, `-O`/`--output`) consume the next token. For `-c`, the optional `name` is consumed
 only when the next token does not start with `-`.
 
 ## JSON output
 
-`--json` turns every read-only verb into a stable, source-generated JSON document
-(`schemaVersion: 1`). JSON owns stdout; banners, progress, warnings and errors
-stay on stderr, so pipes and `ConvertFrom-Json` are safe.
+`--json` produces a stable, source-generated JSON document with `"schemaVersion": 1`
+for read-only verbs, validation, checksums/hashes, container conversions, batch
+operations, and the main mutating verbs (extract/unpack, rewrite, create,
+copy-in/out, mutation/repair/salvage). JSON owns stdout; banners, progress,
+warnings, prompts and errors stay on stderr, so pipes and `ConvertFrom-Json` are
+safe.
 
 ```bash
 XISOSharp -i --json game.iso
 XISOSharp -l --json game.iso | ConvertFrom-Json
 XISOSharp checksum --json game.iso game.cci
 XISOSharp validate --json game.iso rewritten.iso
+XISOSharp extract --batch ./isos -d ./out --json --report-json extract.json
+XISOSharp compress game.iso game.cso --progress-json --report-json report.json
 XISOSharp -v --json
 ```
+
+`--progress-json` writes NDJSON events (`{ schemaVersion: 1, command, event, index, total, source?, output?, status?, exitCode?, error? }`)
+with `event` = `item` and a final `summary` event. `--report-json <file>` writes the
+final document to `<file>` (`-` = stdout), which pairs with `--progress-json` for a
+clean stdout stream. Both flags route human logs to stderr just like `--json`.
 
 | Command | Top-level shape |
 |---|---|
 | `info` | `{ schemaVersion, command, source, path, volume, entries[] }` |
 | `list` / `tree` | `{ schemaVersion, command, images[{ source, fileCount, totalBytes, entries[] }] }` |
-| `checksum` | `{ schemaVersion, command, checksums[{ path, algorithm, hash }] }` |
+| `checksum` | `{ schemaVersion, command, checksums[{ path, algorithm, hash }], errors?[] }` |
 | `sector-layout` | `{ schemaVersion, command, source, volume, fileCount, dirCount, entries[], usedRanges[], freeRanges[] }` |
 | `ranges` | `{ schemaVersion, command, source, system[{ startSector, sectorCount }], files[...] }` |
 | `filetime` | `{ schemaVersion, command, source, iso8601, raw, hex }` |
@@ -475,18 +491,27 @@ XISOSharp -v --json
 | `title-info` | GOD: `{ schemaVersion, command, source, kind: "god", headerPath, titleName, titleId, titleIdHex, discNumber, discCount, xexPath?, publisher?, developer?, genre?, description?, hasThumbnail? }`; XBLA/XBLIG: `{ schemaVersion, command, source, kind: "xbla"\|"xblig", packagePath, titleName, titleId, titleIdHex, discNumber, discCount, contentType, xexPath?, publisher?, developer?, genre?, description?, hasThumbnail? }`; XBE: `{ schemaVersion, command, source, kind: "xbe", xbePath, titleName, titleId, titleIdHex, gameRegion, gameRegionName, diskNumber, version }`; XEX: `{ schemaVersion, command, source, kind: "xex", xbePath, xexPath, titleName, titleId, titleIdHex, gameRegion, gameRegionName, diskNumber, version, discCount, publisher?, developer?, genre?, description?, hasThumbnail? }` |
 | `disc-info` | `{ schemaVersion, command, source, format, isContainer, fileLength, totalSectors, volume, discFormat, xgdType, redumpTypeIndex?, redumpSizeMatch, redumpTypeName?, videoTypeIndex?, videoTypeName?, wave?, videoL0?, videoL1?, gamePartition?, pfi?, securitySectorsSource?, securitySectors[], warnings[], dmi?, securitySector? }` |
 | `dmi-info` / `ss-info` / `clean-ss` / `repair-ss` / `rebuild-ss` | Versioned metadata records (`dmi-info`, `ss-info`) and transform result records (`schemaVersion`, `command`, `source`, `output?`, `dryRun`, `written`, `inputBytes`, `outputBytes`). |
-| `file-hashes` | `{ schemaVersion, command, source, output?, algorithm, fileCount, totalBytes, entries[{ path, size, algorithm, hash }] }` |
+| `file-hashes` | Single image: `{ schemaVersion, command, source, output?, algorithm, fileCount, totalBytes, entries[{ path, size, algorithm, hash }], skipped?, error? }`; batch/multiple images: `{ schemaVersion, command, success, fileCount, totalBytes, results[{ source, output?, algorithm, fileCount, totalBytes, entries[], skipped?, error? }], errors?[] }`. |
 | `xrd` | `{ schemaVersion, command, source, output, isRedumpDump, version, xgdType, xgdTypeName, xgdSubtype, xgdSubtypeName, ringcode, fileCount, directoryCount, videoFileCount, redump/rawXiso/cookedXiso/videoIso/wipedVideoIso?/filler digests, xboxTitleName?, xboxTitleId?, xbox360MediaId?, validated, warnings[] }` |
-| `verify-hashes` | Adds `algorithm` to each entry (`md5`/`sha1`/`sha256`) alongside `expectedSha1`/`actualSha1` (historical field names; values are the detected algorithm's hex digest). |
-| `verify-dat` | `{ schemaVersion, command, dat, passed, verified, missing, ambiguous, notInDat, images, results[{ image, status, size, md5, sha1, crc, matches[] }], missingRoms[] }`; DAT entries are `{ game, name, size, md5, sha1, crc }`. |
+| `verify-hashes` | Single image: `{ schemaVersion, command, source, hashFile, passed, checked, matched, mismatched, missing, extra, entries[{ path, status, expectedSha1, actualSha1, algorithm }], skipped?, error? }`; batch: `{ schemaVersion, command, success, checked, matched, mismatched, missing, extra, images, skipped, results[], errors?[] }`. |
+| `verify-dat` | `{ schemaVersion, command, dat, passed, verified, missing, ambiguous, notInDat, images, results[{ image, status, size, md5, sha1, crc, matches[] }], missingRoms[], errors?[] }`; DAT entries are `{ game, name, size, md5, sha1, crc }`. |
 | `validate` | `{ schemaVersion, command, source, output, checksums, passed, sourceSummary, outputSummary, issues[] }` |
+| `hash` | `{ schemaVersion, command, hashes[{ source, totalBytes, crc32, md5, sha1, sha256, sha3256 }], errors?[] }` |
+| Mutating/batch verbs (`extract`, `unpack`, `rewrite`, `create`, `copy-out`, `copy-in`, `--remove`/`--move`/`--mkdir`/`--set-attrs`, `repair`, `salvage`, `compress`, `decompress`, `convert`, `split`, `audit`) | `{ schemaVersion, command, success, cancelled, error?, total, converted, skipped, failed, failedValidation, deleted, items[{ source, output, status, exitCode, error? }] }`; item statuses are `ok`, `skipped`, `failed`, `validation_failed`, `cancelled`, or `not_run`. Batch conversion failures return exit `1` (or `2` when every failure is a validation mismatch); cancellations set `cancelled: true`. |
 | `-v` / `--version` | `{ schemaVersion, command, xisoSharp, cciSharp, zArchiveSharp, runtime, os, architecture, commit }` |
 
 - Property names are camelCase; nulls are omitted.
+- Schema versioning: `schemaVersion` is `1` for every payload documented above. Within a
+  schema version only additive, optional fields (omitted when null) may appear; any
+  rename/removal/type change that breaks consumers requires bumping `schemaVersion`.
+  `command` is stable per verb; new commands add new shapes without changing existing
+  ones. Golden contract tests assert the schemaVersion/command/top-level fields and
+  batch report shapes.
 - `list` and `tree` always wrap their results in an `images` array, even for a
   single input, so multi-image runs stay one JSON document.
-- `--json` is rejected for mutating/streaming modes (extract, rewrite, create,
-  compress/decompress, redump, etc.); use the text output there.
+- `--validate-report <file>` remains the standalone validation-report JSON file
+  written by `XisoValidator.WriteReport`; `validate --json`/`--report-json` writes the
+  versioned `JsonValidation` document (`schemaVersion: 1`).
 - Serialization uses `JsonOutputContext` (System.Text.Json source generation), so
   the trimmed single-file CLI keeps working with no reflection fallback.
 
@@ -506,12 +531,16 @@ XISOSharp -v --json
 
 ## Batch / multi-ISO processing
 
-- `-l`, `-t`, `-x`, `-r`, `-V`, `checksum`, `hash` and `verify-dat` accept **multiple** ISO files.
-- `--jobs 1..64` runs collection verbs over images in parallel; output order is
-  the same as `--jobs 1` (including JSON arrays). Extract with one explicit `-d`
-  destination stays sequential to avoid two images sharing an output tree;
-  omit `-d` (per-image directories) to parallelize extraction.
-- `-i`, `--md5`, `--sha256`, `--copy-out`, `--copy-in`, and `validate` operate on a single ISO.
+- `-l`, `-t`, `-x`, `-r`, `-V`, `checksum`, `hash`, `file-hashes`, `verify-hashes`, `verify-dat` and `--unpack` accept **multiple** images (directories via `--batch`/`--batch-recursive` or legacy directory arguments for `verify-dat`). Mixed containers (`.iso`, `.xiso`, `.img`, `.cso`, `.cci`, `.zar`, `.stfs`) are discovered deterministically; split sets collapse to `.1`.
+- Multi-image extraction/unpacking:
+  - A single image with `-d <dest>` (or `--unpack <iso> <dest>`) keeps the historical behavior and writes directly into `<dest>`.
+  - Multiple images sharing one `-d`/`--unpack` destination get one folder per image (`<dest>/<stem>`), or use `--output-name <template>` with `{name}`/`{stem}`, `{index}`, `{ext}` and `{format}` (`tree`). Relative templates resolve inside the destination base (or current directory when no base is supplied).
+  - Duplicate, nested, existing-file and input-colliding destinations are rejected before anything is written. `--skip-existing` and `--continue-on-error` keep their per-file resume/robustness meaning; STFS extraction rejects `--continue-on-error` (all-or-nothing upstream) but accepts `--jobs` sequentially.
+- `--jobs 1..64` runs collection/validation/hash verbs over images in parallel; output order is the same as `--jobs 1` (including JSON arrays and NDJSON events). Batch conversions and extraction/unpacking parallelize independent images or files; explicit base destinations are safe because each image owns its folder. STFS unpack and `--copy-in` accept `--jobs` as sequential no-ops; ZAR extraction uses parallel file jobs.
+- `--output-name` applies to: extract/unpack destination folders, batch container conversions (`{format}` = output extension, relative to each source directory), `file-hashes` sidecars and `verify-hashes` sidecar lookup (`{format}` = `hash`). `checksum`/`hash`/`verify-dat` reject it because they create no output files.
+- `--skip-existing`/`--continue-on-error`: batch conversions skip completed outputs and continue after failed items; `file-hashes` skips existing sidecars and reports failed images; `verify-hashes --batch` treats missing sidecars as skipped with `--skip-existing` and continues after mismatches/errors with `--continue-on-error`; `verify-dat --continue-on-error` reports unreadable images in `errors` and finishes remaining images. Read-only checksum/hash accept `--continue-on-error` (collection loops always finish remaining images and report `errors` in JSON).
+- Extension/offset rules: batch discovery matches `.iso`, `.xiso`, `.img`, `.cso`, `.cci`, `.zar`, `.stfs` case-insensitively; split parts `.1.iso`/`.1.cso`/`.1.cci` are read as one image, later `.N` parts are skipped, and numbered names in other extensions (`.1.zar`) stay ordinary files. STFS packages are detected by content even when misnamed `.iso`; GOD `.data` directories must be passed explicitly (verify-dat directory expansion treats a GOD data directory as one image). `--skip-sectors` offsets apply only to extract/list/tree/rewrite/unpack/filetime/set-filetime/is-optimized reading of plain/split ISO/XISO sectors; checksum/hash/file-hashes/verify-hashes/verify-dat and container conversions do not accept a sector offset (containers carry their own offsets/decompression).
+- `-i`, `--md5`, `--sha256`, `--copy-out`, `--copy-in`, and `validate` operate on a single ISO (`--copy-out` supports parallel directory copies with `--jobs`; `validate` accepts `--jobs` but validates its one source/output pair).
 - `--video`/`--random`/`--seed`/`--wipe`/`--trim`/`--petrify`/`--update`/`--zar`/`--all`/`--best`/`--compress` are batch modes (run via `RunRedumpBatch`) with `-o` single-file guard.
 - Per-ISO counters reset for each image; cumulative counters (`TotalFilesAllIsos`,
   `TotalBytesAllIsos`) span the whole run.
@@ -520,6 +549,7 @@ XISOSharp -v --json
   - others: `N files in <path> total M bytes`
   - checksum: `hex tab path`
 - Batch summary when more than one ISO was processed: `N files in K xiso's total M bytes`.
+- Batch container verbs print `batch <verb>: N converted, N skipped, N failed`; `file-hashes` and `verify-hashes` print matching batch summaries.
 - If any warning was issued: `WARNING: Warning(s) were issued during execution--review stderr!`
 
 ## Optimized-tag detection

@@ -27,7 +27,7 @@ internal static class OverwritePrompt
     {
         try
         {
-            output ??= Console.Out;
+            output ??= Logger.RouteInfoToError ? Console.Error : Console.Out;
 
             // CLI-021: contradictory flags deny, never overwrite. (MainInner
             // rejects -y/-n up front; this is the backstop for direct callers.)

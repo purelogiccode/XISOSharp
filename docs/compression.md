@@ -238,8 +238,10 @@ collapsed to their first part for the verbs that read them; ZAR conversion
 requires an unsplit ISO (join the parts first). `--skip-existing` resumes an interrupted run,
 `--continue-on-error` keeps going after a failed file (partial outputs are
 removed) and returns exit code `1` after the summary, `--jobs 1..64` converts in
-parallel, and `--output-name` supports `{name}` (source stem with a `.1` split
-marker stripped), `{ext}` and `{format}`.
+parallel, and `--output-name` supports `{name}`/`{stem}` (source stem with a `.1`
+split marker stripped), `{index}` (1-based input index), `{ext}` and `{format}`.
+`--json`, `--progress-json` and `--report-json` emit schema-versioned reports and
+NDJSON events while human logs stay on stderr.
 
 Multi-file handling: `compress` accepts `sourceDir` or `image.iso`; when given a directory it first builds an ISO (via `XisoWriter.CreateXiso` pipeline) then wraps via `CisoWriter`.
 

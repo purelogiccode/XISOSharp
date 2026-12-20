@@ -30,19 +30,22 @@ xisosharp \- create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc im
 \fBdecompress\fR|\fBuncso\fR|\fBdecso\fR|\fBuncci\fR \fIcontainer\fR [\fIoutput.iso\fR]
 .br
 .B XISOSharp
-\fBchecksum\fR [\fB\-\-silent\fR] \fIimage\fR [\fIimages\fR ...]
+\fBchecksum\fR [\fB\-\-batch\fR \fIdir\fR [\fB\-\-batch-recursive\fR]] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-silent\fR] \fIimage\fR [\fIimages\fR ...] [\fB\-\-json\fR]
 .br
 .B XISOSharp
-\fBhash\fR \fIimage\fR [\fIimages\fR ...] [\fB\-\-json\fR]
+\fBhash\fR [\fB\-\-batch\fR \fIdir\fR [\fB\-\-batch-recursive\fR]] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-continue-on-error\fR] \fIimage\fR [\fIimages\fR ...] [\fB\-\-json\fR]
 .br
 .B XISOSharp
 \fBverify-hashes\fR \fIimage\fR \fIhash-file\fR [\fB\-\-ignore-extra\fR] [\fB\-\-json\fR]
 .br
 .B XISOSharp
-\fBverify-dat\fR \fIdat\fR \fIimage\fR [\fIimages\fR ...] [\fB\-\-json\fR]
+\fBverify-hashes\fR \fB\-\-batch\fR \fIdir\fR [\fB\-\-batch-recursive\fR] [\fB\-\-output-name\fR \fItemplate\fR] [\fB\-\-skip-existing\fR] [\fB\-\-continue-on-error\fR] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-json\fR]
 .br
 .B XISOSharp
-\fBfile-hashes\fR \fIimage\fR [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR] [\fB\-\-json\fR]
+\fBverify-dat\fR \fIdat\fR \fIimage\fR|\fIdir\fR ... [\fB\-\-recursive\fR|\fB\-\-batch\fR [\fIdir\fR]] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-continue-on-error\fR] [\fB\-\-json\fR]
+.br
+.B XISOSharp
+\fBfile-hashes\fR [\fB\-\-batch\fR \fIdir\fR [\fB\-\-batch-recursive\fR]] [\fB\-\-output-name\fR \fItemplate\fR] \fIimage\fR ... [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR] [\fB\-\-skip-existing\fR] [\fB\-\-continue-on-error\fR] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-json\fR]
 .br
 .B XISOSharp
 \fBdisc-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-sectors\fR \fIsectors.txt\fR] [\fB\-\-dmi\fR \fIDMI.bin\fR] [\fB\-\-ss\fR \fISS.bin\fR] [\fB\-\-skip-sectors\fR \fIN\fR]
@@ -93,9 +96,11 @@ xdvdfs. One detection layer reads plain ISO, split \fI.1.iso\fR sets, CISO
 packages; the writer creates XISO images, CISO, CCI, ZAR and split sets.
 .PP
 With no mode flag the default is extract. Flags must precede positional
-arguments; a flag after the first image name is refused. Read-only verbs
-accept \fB\-\-json\fR, which writes machine-readable output to stdout and
-human-readable logs to stderr.
+arguments; a flag after the first image name is refused. Read-only and
+mutating/batch verbs accept \fB\-\-json\fR (schemaVersion 1), which writes
+machine-readable output to stdout and human-readable logs to stderr;
+\fB\-\-progress-json\fR emits NDJSON events and \fB\-\-report-json\fR writes
+the final JSON document to a file (or stdout with \fI\-\fR).
 .SH MODES
 .TP
 .B \-c \fIdirectory\fR [\fIname\fR]
@@ -111,7 +116,10 @@ Extract (the default mode).
 .TP
 .B \-\-unpack \fIfile\fR [\fIdest\fR]
 Unpack the whole image to \fIdest\fR (default: a directory named after the
-image) and detect the optimized layout automatically.
+image) and detect the optimized layout automatically. Supports
+\fB\-\-batch\fR \fIdir\fR [\fIdest\fR] and \fB\-\-output-name\fR for
+multi-image unpacking; a shared destination creates one folder per image.
+STFS packages accept \fB\-\-jobs\fR and extract sequentially.
 .TP
 .B \-l
 List the top-level entries.
@@ -172,16 +180,23 @@ CISO, CCI, GOD, ZAR and STFS inputs compare equally when their trees match.
 Compute CRC32, MD5, SHA-1, SHA-256 and SHA3-256 in one pass.
 .TP
 .B verify-hashes \fIimage\fR \fIhash-file\fR
-Verify a \fI*.hash\fR sidecar produced by \fB\-\-petrify\fR.
+Verify a \fI*.hash\fR sidecar produced by \fB\-\-petrify\fR or
+\fBfile-hashes\fR. With \fB\-\-batch\fR \fIdir\fR each discovered image is
+verified against its companion sidecar (overridable via \fB\-\-output-name\fR).
 .TP
-.B verify-dat \fIdat\fR \fIimage\fR|\fIdir\fR ... [\fB\-\-recursive\fR|\fB\-\-batch\fR]
+.B verify-dat \fIdat\fR \fIimage\fR|\fIdir\fR ... [\fB\-\-recursive\fR|\fB\-\-batch\fR [\fIdir\fR]]
 Match whole images against a plain, gzip or zip Redump/No-Intro/Logiqx XML DAT
 (\fIrom\fR/\fIdisk\fR/\fIfile\fR entries) by size and MD5/SHA-1/CRC32; report
 verified, ambiguous, not-in-DAT and missing entries. Directories scan supported
-images deterministically with \fB\-\-recursive\fR.
+images deterministically; \fB\-\-batch\fR \fIdir\fR, \fB\-\-jobs\fR and
+\fB\-\-continue-on-error\fR are supported and unreadable images are reported in
+the optional JSON \fIerrors\fR list.
 .TP
-.B file-hashes \fIimage\fR [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR]
-Generate a per-file sidecar for ISO, split ISO, CISO, CCI, GOD, STFS or ZAR.
+.B file-hashes \fIimage\fR ... [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR]
+Generate per-file sidecars for ISO, split ISO, CISO, CCI, GOD, STFS or ZAR.
+\fB\-\-batch\fR \fIdir\fR generates one sidecar per discovered image;
+\fB\-\-skip-existing\fR skips existing sidecars and
+\fB\-\-continue-on-error\fR reports failed images.
 .TP
 .B disc-info \fIimage\fR
 Report XGD type/wave, video and game partition ranges, PFI layer break,
@@ -294,10 +309,13 @@ images with a video partition).
 .TP
 .B \-\-skip-existing
 Skip files that already exist with matching sizes (resume an interrupted
-unpack).
+unpack). Batch conversions and file-hashes skip sources whose complete
+output/sidecar exists; verify-hashes batch treats missing sidecars as skipped.
 .TP
 .B \-\-continue-on-error
 Log per-file extraction failures and continue; the run still exits non-zero.
+Batch verbs and file-hashes/verify-hashes/verify-dat report failed items and
+continue with the remaining images.
 .TP
 .B \-\-name-policy \fIp\fR
 Extract/--unpack: \fIreject\fR (default), \fIsanitize\fR (collision-safe
@@ -407,10 +425,12 @@ or is outside Latin-1; the default warns. Conflicts with create
 \fB\-\-name-policy sanitize\fR|\fIauto-rename\fR.
 .TP
 .B \-\-jobs \fIN\fR
-Parallel workers (1\-64) for extraction (including ZArchive file copies),
-CISO/CCI compression, batch conversion, ZAR creation and multi-image
-checksum/hash/audit/list/tree/rewrite. Output is byte-identical to
-\fB\-\-jobs 1\fR.
+Parallel workers (1\-64) for extraction (including ZArchive file copies and
+parallel copy-out directories), CISO/CCI compression, batch conversion, ZAR
+creation and multi-image checksum/hash/file-hashes/verify-hashes/verify-dat/
+audit/list/tree/rewrite/validate workflows. STFS unpack and copy-in accept the
+flag and run sequentially. Output is byte-identical to \fB\-\-jobs 1\fR and
+ordered (including JSON arrays and NDJSON events).
 .TP
 .B \-\-symlink-mode \fIfollow|skip|reject\fR
 Link policy for \fB\-c\fR, \fB\-\-pack\fR, \fB\-\-copy-in\fR, \fBbuild-image\fR and
@@ -419,13 +439,20 @@ directory reparse points; \fIskip\fR omits both; \fIreject\fR fails with the
 link path.
 .TP
 .B \-\-batch \fIdirectory\fR
-Process every supported image in a directory.
+Process every supported image in a directory. Mixed-container discovery scans
+\fI.iso\fR, \fI.xiso\fR, \fI.img\fR, \fI.cso\fR, \fI.cci\fR, \fI.zar\fR and
+\fI.stfs\fR (split sets collapse to part \fI.1\fR); works with extract,
+\fB\-\-unpack\fR, list, tree, rewrite, audit, checksum/hash, file-hashes,
+verify-hashes, verify-dat and the container verbs.
 .TP
 .B \-\-batch-recursive
 Search subdirectories for \fB\-\-batch\fR.
 .TP
 .B \-\-output-name \fItemplate\fR
-Name batch outputs from \fI{name}\fR, \fI{ext}\fR and \fI{format}\fR.
+Name multi-image outputs/folders from \fI{name}\fR/\fI{stem}\fR,
+\fI{index}\fR (1-based), \fI{ext}\fR and \fI{format}\fR (container extension
+for conversions, \fIhash\fR for sidecars, \fItree\fR for extract/unpack
+folders). Extract/unpack reject duplicate/nested destinations before writing.
 .TP
 .B \-\-delete-source
 Delete each source after a successful batch conversion (requires
@@ -506,7 +533,17 @@ Alias of \fB\-\-security-sectors\fR.
 .SS Output and validation
 .TP
 .B \-\-json
-Machine-readable output for read-only modes.
+Versioned (\fIschemaVersion: 1\fR) machine-readable output for read-only modes
+and mutating/batch verbs; JSON goes to stdout and human logs to stderr.
+.TP
+.B \-\-progress-json
+Emit NDJSON progress events (\fIschemaVersion: 1\fR, command, event
+\fIitem\fR/\fIsummary\fR, index, total, source/output/status/exitCode/error) on
+stdout; human logs go to stderr.
+.TP
+.B \-\-report-json \fIfile\fR
+Write the final versioned JSON report to \fIfile\fR (\fI\-\fR = stdout),
+keeping stdout free for \fB\-\-progress-json\fR.
 .TP
 .B \-\-silent
 Checksum: print only the hash.

@@ -202,7 +202,9 @@ internal static class Program
         // Machine-readable output (--json) owns stdout: route every human log to
         // stderr for the duration of the run (PlanToEnhance Phase 6).
         bool jsonRequested = Array.Exists(args, static a =>
-            string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase));
+            string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "--progress-json", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(a, "--report-json", StringComparison.OrdinalIgnoreCase));
         bool priorRouteInfoToError = Logger.RouteInfoToError;
         if (jsonRequested) Logger.RouteInfoToError = true;
         // Launch ping for usage stats (fire-and-forget, opt out with
@@ -410,6 +412,9 @@ internal static class Program
         bool deterministic = false;
         bool strictNames = false;
         bool jsonMode = false;
+        bool progressJson = false;
+        string? reportJsonPath = null;
+        string? outputNameTemplate = null;
         SymlinkMode symlinkMode = SymlinkMode.Follow;
         bool symlinkModeSpecified = false;
 
@@ -1325,6 +1330,33 @@ internal static class Program
                     case "--json":
                         jsonMode = true;
                         break;
+                    case "--progress-json":
+                        progressJson = true;
+                        break;
+                    case "--report-json":
+                        if (i + 1 < args.Length)
+                        {
+                            reportJsonPath = args[++i];
+                        }
+                        else
+                        {
+                            Logger.LogErr("Error: --report-json requires a file path or '-'\n");
+                            return 1;
+                        }
+
+                        break;
+                    case "--output-name":
+                        if (i + 1 < args.Length)
+                        {
+                            outputNameTemplate = args[++i];
+                        }
+                        else
+                        {
+                            Logger.LogErr("Error: --output-name requires a template\n");
+                            return 1;
+                        }
+
+                        break;
                     default:
                         optind = i;
                         goto parse_done;
@@ -1348,16 +1380,15 @@ internal static class Program
             return 1;
         }
 
-        if (jsonMode)
+        if ((jsonMode || progressJson || reportJsonPath != null) &&
+            !(info || listMode || tree || checksumFlagMode || sectorLayoutMode ||
+              rangesMode || filetimeMode || xexInfoMode || xbeInfoMode || validateMode ||
+              extract || unpackMode || rewrite || auditMode || copyOut || copyIn ||
+              mutationMode || repairMode || salvageMode || createList.Count > 0))
         {
-            bool readOnlyJsonMode = info || listMode || tree || checksumFlagMode || sectorLayoutMode ||
-                                    rangesMode || filetimeMode || xexInfoMode || xbeInfoMode || validateMode;
-            if (!readOnlyJsonMode)
-            {
-                Logger.LogErr(
-                    "Error: --json requires a read-only mode (-i, -l, -t, --checksum, --sector-layout, --ranges, --filetime, --xex-info, --xbe-info, or validate)\n");
-                return 1;
-            }
+            Logger.LogErr(
+                "Error: --json/--progress-json/--report-json are not supported with redump or control modes\n");
+            return 1;
         }
 
         // Upstream #61: `game.iso -d ./new/` silently probed `-d` as an image
@@ -1483,13 +1514,14 @@ internal static class Program
         // (--compress expands to --zar later, so accept it here too), the
         // parallel extract/--unpack path, and the multi-image collection verbs
         // (checksum, hash, audit, list, tree, rewrite).
-        bool parallelExtract = (extract && !rewrite && createList.Count == 0) || unpackMode;
+        bool parallelExtract = (extract && !rewrite && createList.Count == 0) || unpackMode ||
+                               copyOut || copyIn || validateMode;
         bool collectionMode = checksumFlagMode || auditMode || listMode || tree || rewrite;
         if (!zarMode && !compressAlias && !parallelExtract && !collectionMode && jobs != 1)
         {
             Logger.LogErr(
-                "Error: --jobs is only used with --zar, extract (-x), --unpack, checksum, hash, -V, " +
-                "-l, -t or -r\n");
+                "Error: --jobs is only used with --zar, extract (-x), --unpack, --copy-out, --copy-in, " +
+                "validate, checksum, hash, -V, -l, -t or -r\n");
             return 1;
         }
 
@@ -1572,13 +1604,29 @@ internal static class Program
         }
 
         if (batchDir != null && (createList.Count > 0 || info || lsMode || xexInfoMode || xbeInfoMode || repairMode ||
-                                 salvageMode || unpackMode || hashMode ||
+                                 salvageMode || hashMode ||
                                  copyOut || copyIn || mutationMode || validateMode || checksumFlagMode || filetimeMode ||
                                  setFiletimeMode || sectorLayoutMode || rangesMode || isOptimizedMode))
         {
             Logger.LogErr(
-                "Error: --batch is only supported in extract, list, tree, rewrite (-r), and audit (-V) modes\n");
+                "Error: --batch is only supported in extract, --unpack, list, tree, rewrite (-r), and audit (-V) modes\n");
             return 1;
+        }
+
+        if (outputNameTemplate != null && !((extract && !rewrite && createList.Count == 0) || unpackMode))
+        {
+            Logger.LogErr("Error: --output-name is only supported in extract (-x) and --unpack modes\n");
+            return 1;
+        }
+
+        if (outputNameTemplate != null)
+        {
+            string? templateError = BatchConversion.ValidateTemplate(outputNameTemplate);
+            if (templateError != null)
+            {
+                Logger.LogErr($"Error: {templateError}\n");
+                return 1;
+            }
         }
 
         // #13 (xdvdfs #190): resume only makes sense where files are unpacked.
@@ -1745,7 +1793,8 @@ internal static class Program
             videoMode, randomMode, seedMode, wipeMode, trimMode, petrifyMode, updateMode, zarMode
         }.Count(b => b);
         bool parallelExtractMode = redumpModeCount == 0 &&
-                                   ((extract && !rewrite && createList.Count == 0) || unpackMode);
+                                   ((extract && !rewrite && createList.Count == 0) || unpackMode ||
+                                    copyOut || copyIn || validateMode);
         bool parallelCollectionMode = redumpModeCount == 0 &&
                                       (checksumFlagMode || auditMode || listMode || tree || rewrite);
         if (jobs != 1 && !(zarMode && redumpModeCount == 1) &&
@@ -1753,7 +1802,7 @@ internal static class Program
         {
             Logger.LogErr(
                 "Error: --jobs is only used with a lone --zar over several inputs, extract (-x), " +
-                "--unpack, checksum, hash, -V, -l, -t or -r\n");
+                "--unpack, --copy-out, --copy-in, validate, checksum, hash, -V, -l, -t or -r\n");
             return 1;
         }
 
@@ -1810,9 +1859,10 @@ internal static class Program
                 DateTimeOffset dto = FileTimeHelper.FromFileTimeRaw(raw);
                 string iso8601 = dto.ToString("O", CultureInfo.InvariantCulture);
                 Logger.Log($"FileTime: {iso8601} ({raw}) 0x{raw:X16}\n");
-                if (jsonMode)
+                if (jsonMode || reportJsonPath != null)
                 {
-                    WriteJson(new JsonFileTime(1, "filetime", isoPath, iso8601, raw, $"0x{raw:X16}"));
+                    WriteJsonReport(new JsonFileTime(1, "filetime", isoPath, iso8601, raw, $"0x{raw:X16}"),
+                        jsonMode, reportJsonPath);
                 }
 
                 // Also emit raw only to stdout for scripting when quiet? Match xdvdfs raw behavior on --silent?
@@ -1938,7 +1988,7 @@ internal static class Program
                     Logger.Log($"    {range.StartSector}-{range.StartSector + range.SectorCount - 1}\n");
                 }
 
-                if (jsonMode)
+                if (jsonMode || reportJsonPath != null)
                 {
                     JsonSectorLayout payload = new(
                         1,
@@ -1955,7 +2005,7 @@ internal static class Program
                             e.FileSize)).ToList(),
                         layout.UsedRanges.Select(static r => new JsonRange(r.StartSector, r.SectorCount)).ToList(),
                         layout.FreeRanges.Select(static r => new JsonRange(r.StartSector, r.SectorCount)).ToList());
-                    WriteJson(payload);
+                    WriteJsonReport(payload, jsonMode, reportJsonPath);
                 }
 
                 return 0;
@@ -2005,7 +2055,7 @@ internal static class Program
                     Logger.Log($"    {start}-{end}\n");
                 }
 
-                if (jsonMode)
+                if (jsonMode || reportJsonPath != null)
                 {
                     JsonRanges payload = new(
                         1,
@@ -2013,7 +2063,7 @@ internal static class Program
                         isoPath,
                         sys.Select(static r => new JsonRange(r.Start, r.End - r.Start + 1)).ToList(),
                         files.Select(static r => new JsonRange(r.Start, r.End - r.Start + 1)).ToList());
-                    WriteJson(payload);
+                    WriteJsonReport(payload, jsonMode, reportJsonPath);
                 }
 
                 return 0;
@@ -2073,7 +2123,9 @@ internal static class Program
             }
 
             int cExit = 0;
-            List<JsonChecksum>? jsonChecksums = jsonMode ? [] : null;
+            bool checksumMachineOutput = jsonMode || progressJson || reportJsonPath != null;
+            List<JsonChecksum>? jsonChecksums = checksumMachineOutput ? [] : null;
+            List<JsonReportItem>? checksumFlagErrors = checksumMachineOutput ? [] : null;
             List<string> checksumImages = args.Skip(optind).ToList();
             IReadOnlyList<CollectionJobResult<(string? Hex, string? Error)>> checksumRuns =
                 RunOrderedParallel<(string? Hex, string? Error)>(checksumImages, jobs, static (iso, _) =>
@@ -2097,6 +2149,13 @@ internal static class Program
                 if (run.Value.Error is not null)
                 {
                     Logger.LogErr($"Error checksumming {iso}: {run.Value.Error}\n");
+                    checksumFlagErrors?.Add(new JsonReportItem(iso, null, "failed", 1, run.Value.Error));
+                    if (progressJson)
+                    {
+                        WriteProgressEvent(new JsonProgressEvent(1, "checksum", "item", k + 1,
+                            checksumImages.Count, iso, null, "failed", 1, run.Value.Error));
+                    }
+
                     cExit = 1;
                     continue;
                 }
@@ -2107,19 +2166,46 @@ internal static class Program
                 else
                     Logger.Log($"{hex}\t{iso}\n");
                 jsonChecksums?.Add(new JsonChecksum(iso, "sha3-256", hex));
+                if (progressJson)
+                {
+                    WriteProgressEvent(new JsonProgressEvent(1, "checksum", "item", k + 1,
+                        checksumImages.Count, iso, null, "ok", 0));
+                }
+            }
+
+            if (progressJson)
+            {
+                WriteProgressEvent(new JsonProgressEvent(1, "checksum", "summary",
+                    checksumImages.Count, checksumImages.Count,
+                    Status: cExit == 0 ? "ok" : "failed", ExitCode: cExit == 0 ? 0 : 1));
             }
 
             if (jsonChecksums != null)
             {
-                WriteJson(new JsonChecksums(1, "checksum", jsonChecksums));
+                WriteJsonReport(new JsonChecksums(1, "checksum", jsonChecksums,
+                    checksumFlagErrors is { Count: > 0 } ? checksumFlagErrors : null),
+                    jsonMode, reportJsonPath);
             }
 
             return cExit;
         }
 
+        if (unpackMode)
+        {
+            // CLI-017: --unpack takes its destination positionally; -o/-D are ignored.
+            if (RejectIgnoredOutputFlags("--unpack"))
+                return 1;
+
+            return RunUnpackMode(args, optind, path, skipSectors, skipExisting, continueOnError, jobs,
+                namePolicy, batchDir, batchRecursive, outputNameTemplate, jsonMode, progressJson, reportJsonPath);
+        }
+
         // The list of ISO files to process: explicit filenames, a --batch directory scan,
         // or a --pack ISO input.
-        List<string>? isoFiles = ExpandIsoFiles(batchDir, batchRecursive, args, optind, packIsoFile);
+        string[] batchExtensions = rewrite ? [".iso", ".xiso"] : BatchConversion.DefaultImageExtensions;
+        bool batchIncludeFirstPart = !rewrite;
+        List<string>? isoFiles = ExpandIsoFiles(batchDir, batchRecursive, args, optind, packIsoFile,
+            batchExtensions, batchIncludeFirstPart);
         if (isoFiles == null)
         {
             return 1;
@@ -2196,6 +2282,7 @@ internal static class Program
             }
 
             int createExit = 0;
+            List<JsonReportItem> createReportItems = new(createList.Count);
             foreach ((string dir, string? name) in createList)
             {
                 string? outputDir = null;
@@ -2243,6 +2330,7 @@ internal static class Program
                         return 1;
                     }
 
+                    int itemValidationResult = 0;
                     if (validation.Requested)
                     {
                         Logger.Log("\n");
@@ -2252,16 +2340,21 @@ internal static class Program
                             RemoveSystemUpdate = Logger.RemoveSystemUpdate,
                             SymlinkMode = symlinkMode,
                         };
-                        int validationResult = CliValidation.Run(validation, dir, createdIsoPath, validationOptions);
-                        if (validationResult == 2)
+                        itemValidationResult = CliValidation.Run(validation, dir, createdIsoPath, validationOptions);
+                        if (itemValidationResult == 2)
                         {
                             createExit = 2;
                         }
-                        else if (validationResult != 0)
+                        else if (itemValidationResult != 0)
                         {
-                            return validationResult;
+                            return itemValidationResult;
                         }
                     }
+
+                    createReportItems.Add(new JsonReportItem(dir, createdIsoPath,
+                        itemValidationResult == 2 ? "validation_failed" : "ok",
+                        itemValidationResult == 2 ? 2 : 0,
+                        itemValidationResult == 2 ? "validation failed" : null));
                 }
                 catch (UnauthorizedAccessException ex)
                 {
@@ -2278,6 +2371,16 @@ internal static class Program
                     Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "creating the image", dir)}\n");
                     return 1;
                 }
+            }
+
+            if (jsonMode || progressJson || reportJsonPath != null)
+            {
+                int createFailed = createReportItems.Count(static item =>
+                    !string.Equals(item.Status, "ok", StringComparison.Ordinal));
+                int createValidationFailed = createReportItems.Count(static item =>
+                    string.Equals(item.Status, "validation_failed", StringComparison.Ordinal));
+                BatchConversion.WriteReport(ReportOptions(), "create", createReportItems,
+                    createReportItems.Count - createFailed, 0, createFailed, createValidationFailed, 0);
             }
 
             return createExit;
@@ -2359,7 +2462,7 @@ internal static class Program
                     }
                 }
 
-                if (jsonMode)
+                if (jsonMode || reportJsonPath != null)
                 {
                     string? fileTimeIso = null;
                     ulong fileTimeRaw = 0;
@@ -2388,7 +2491,7 @@ internal static class Program
                             e.Attributes,
                             e.LeftChildOffset,
                             e.RightChildOffset)).ToList());
-                    WriteJson(payload);
+                    WriteJsonReport(payload, jsonMode, reportJsonPath);
                     return 0;
                 }
             }
@@ -2521,9 +2624,9 @@ internal static class Program
                 if (xexTitle?.HasThumbnail == true)
                     Logger.Log("  Thumbnail:         present\n");
 
-                if (jsonMode)
+                if (jsonMode || reportJsonPath != null)
                 {
-                    WriteJson(new JsonXexInfo(
+                    WriteJsonReport(new JsonXexInfo(
                         1,
                         "xex-info",
                         xisoPath,
@@ -2553,7 +2656,7 @@ internal static class Program
                         xex.CertificateMediaId,
                         xex.RegionNames,
                         xex.BaseVersion,
-                        xex.SavegameId));
+                        xex.SavegameId), jsonMode, reportJsonPath);
                 }
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -2618,9 +2721,9 @@ internal static class Program
                 Logger.Log($"  Disc:            {xbe.DiskNumber}\n");
                 Logger.Log($"  Version:         0x{xbe.Version:X8}\n");
 
-                if (jsonMode)
+                if (jsonMode || reportJsonPath != null)
                 {
-                    WriteJson(new JsonXbeInfo(
+                    WriteJsonReport(new JsonXbeInfo(
                         1,
                         "xbe-info",
                         xisoPath,
@@ -2646,7 +2749,7 @@ internal static class Program
                         xbe.HeaderSize,
                         xbe.CertificateOffset,
                         xbe.CertificateOffsetMatchesHeaderSize,
-                        xbe.TitleIdDisplay));
+                        xbe.TitleIdDisplay), jsonMode, reportJsonPath);
                 }
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -2705,14 +2808,18 @@ internal static class Program
                         Logger.LogErr($"    - {issue}\n");
                     }
 
+                    BatchConversion.WriteSingleReport(ReportOptions(), "repair", xisoPath, xisoPath, 1,
+                        $"remaining issues: {result.Remaining.Count}");
                     return 1;
                 }
 
                 Logger.Log("\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), "repair", xisoPath, xisoPath, 0);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "repairing the image", xisoPath)}\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), "repair", xisoPath, xisoPath, 1, ex.Message);
                 return 1;
             }
 
@@ -2771,14 +2878,18 @@ internal static class Program
                         Logger.LogErr($"    - {issue}\n");
                     }
 
+                    BatchConversion.WriteSingleReport(ReportOptions(), "salvage", xisoPath, salvageOutput, 1,
+                        $"output issues: {result.OutputIssues.Count}");
                     return 1;
                 }
 
                 Logger.Log("\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), "salvage", xisoPath, salvageOutput, 0);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "salvaging the image", xisoPath)}\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), "salvage", xisoPath, salvageOutput, 1, ex.Message);
                 return 1;
             }
 
@@ -2801,16 +2912,6 @@ internal static class Program
                 NamePolicy = namePolicy
             }
             : null;
-
-        if (unpackMode)
-        {
-            // CLI-017: --unpack takes its destination positionally; -o/-D are ignored.
-            if (RejectIgnoredOutputFlags("--unpack"))
-                return 1;
-
-            return RunUnpackMode(args, optind, path, skipSectors, skipExisting, continueOnError, jobs,
-                namePolicy);
-        }
 
         if (hashMode)
         {
@@ -2910,6 +3011,8 @@ internal static class Program
                 if (entry == null)
                 {
                     Logger.LogErr($"Path not found in XISO: {internalPath}\n");
+                    BatchConversion.WriteSingleReport(ReportOptions(), "copy-out", xisoPath, destPath, 1,
+                        $"path not found: {internalPath}");
                     return 1;
                 }
 
@@ -2918,16 +3021,21 @@ internal static class Program
                 if (!entry.IsDirectory && unpackOptions?.ShouldSkip(destPath, entry.FileSize) == true)
                 {
                     Logger.Log($"skip: {destPath} ({entry.FileSize} bytes)\n");
+                    BatchConversion.WriteReport(ReportOptions(), "copy-out",
+                        [new JsonReportItem(xisoPath, destPath, "skipped", 0, "destination exists")],
+                        0, 1, 0, 0, 0);
                     return 0;
                 }
 
                 XisoReader.CopyOut(xisoPath, internalPath, destPath, unpackOptions);
                 Logger.Log($"Copied {internalPath} to {destPath}\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), "copy-out", xisoPath, destPath, 0);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
                                            or ExtractErrorException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "copying out of the image", destPath)}\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), "copy-out", xisoPath, destPath, 1, ex.Message);
                 return 1;
             }
 
@@ -3018,11 +3126,16 @@ internal static class Program
 
                     Logger.Log($"Copied {hostPath} into {xisoPath}:{internalPath}\n");
                 }
+
+                BatchConversion.WriteSingleReport(ReportOptions(), "copy-in", xisoPath,
+                    xisoPath + ":" + internalPath, 0);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
                                            or ExtractErrorException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "copying into the image", xisoPath)}\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), "copy-in", xisoPath,
+                    xisoPath + ":" + internalPath, 1, ex.Message);
                 return 1;
             }
 
@@ -3096,11 +3209,14 @@ internal static class Program
                         ? $"Dry run: would set attributes 0x{attributes:X2} on {firstPath} in {xisoPath} (no changes written)\n"
                         : $"Set attributes 0x{attributes:X2} on {firstPath} in {xisoPath}\n");
                 }
+
+                BatchConversion.WriteSingleReport(ReportOptions(), modeName, xisoPath, firstPath, 0);
             }
             catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException
                                            or XisoFormatException or XisoFileTooLargeException)
             {
                 Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "patching the image", xisoPath)}\n");
+                BatchConversion.WriteSingleReport(ReportOptions(), modeName, xisoPath, firstPath, 1, ex.Message);
                 return 1;
             }
 
@@ -3123,13 +3239,30 @@ internal static class Program
             bool verifyData = auditDeep;
             IReadOnlyList<CollectionJobResult<bool>> runs =
                 RunOrderedParallel(isoFiles, jobs, (xisoPath, _) => AuditOne(xisoPath, verifyData));
-            foreach (CollectionJobResult<bool> run in runs)
+            List<JsonReportItem> auditItems = new(isoFiles.Count);
+            for (int index = 0; index < runs.Count; index++)
             {
+                CollectionJobResult<bool> run = runs[index];
                 run.Replay();
                 if (!run.Value)
                 {
                     allValid = false;
                 }
+
+                auditItems.Add(new JsonReportItem(isoFiles[index], null,
+                    run.Value ? "ok" : "failed", run.Value ? 0 : 1, run.Value ? null : "audit failed"));
+            }
+
+            if (jsonMode || progressJson || reportJsonPath != null)
+            {
+                int auditFailed = auditItems.Count(static item =>
+                    !string.Equals(item.Status, "ok", StringComparison.Ordinal));
+                BatchConversion.WriteReport(new BatchOptions
+                {
+                    Json = jsonMode,
+                    ProgressJson = progressJson,
+                    ReportJson = reportJsonPath,
+                }, "audit", auditItems, auditItems.Count - auditFailed, 0, auditFailed, 0, 0);
             }
 
             return allValid ? 0 : 1;
@@ -3249,7 +3382,7 @@ internal static class Program
                     Logger.Log($"[VALIDATE] Report written to {validation.ReportPath}\n");
                 }
 
-                if (jsonMode)
+                if (jsonMode || progressJson || reportJsonPath != null)
                 {
                     JsonValidation payload = new(
                         1,
@@ -3269,7 +3402,18 @@ internal static class Program
                             i.OutputSize,
                             i.SourceHash == null ? null : Convert.ToHexString(i.SourceHash).ToLowerInvariant(),
                             i.OutputHash == null ? null : Convert.ToHexString(i.OutputHash).ToLowerInvariant())).ToList());
-                    WriteJson(payload);
+                    if (progressJson)
+                    {
+                        WriteProgressEvent(new JsonProgressEvent(1, "validate", "item", 1, 1,
+                            sourcePath, outputPath, result.Passed ? "ok" : "failed",
+                            result.Passed ? 0 : 2, result.Passed ? null : "validation failed"));
+                        WriteProgressEvent(new JsonProgressEvent(1, "validate", "summary", 1, 1,
+                            Status: result.Passed ? "ok" : "failed",
+                            ExitCode: result.Passed ? 0 : 2,
+                            Error: result.Passed ? null : "validation failed"));
+                    }
+
+                    WriteJsonReport(payload, jsonMode, reportJsonPath);
                 }
 
                 return result.Passed ? 0 : 2;
@@ -3306,23 +3450,39 @@ internal static class Program
                 return 1;
         }
 
-        List<JsonImageListing>? jsonListings = jsonMode && !rewrite && !extract ? [] : null;
+        List<string?> extractDestinations = [];
+        List<string> extractEffectiveDestinations = [];
+        if (extract && !rewrite && isoFiles.Count > 0)
+        {
+            if (!TryResolveExtractionDestinations(isoFiles, path, outputNameTemplate,
+                    out extractDestinations, out extractEffectiveDestinations, out string? destinationError))
+            {
+                Logger.LogErr($"Error: {destinationError}\n");
+                return 1;
+            }
+        }
 
-        // Extract with one explicit destination cannot safely run several
-        // images at once (they would share the same output tree). Everything
-        // else uses per-image destinations and can be ordered in parallel.
-        bool parallelImages = jobs > 1 && isoFiles.Count > 1 &&
-                              !(extract && !rewrite && path != null);
+        List<JsonImageListing>? jsonListings = (jsonMode || reportJsonPath != null) && !rewrite && !extract ? [] : null;
+        bool emitGenericReport = (jsonMode || progressJson || reportJsonPath != null) &&
+                                 (rewrite || (extract && !rewrite));
+        string mainReportCommand = rewrite ? "rewrite" : "extract";
+        List<JsonReportItem> mainReportItems = new(isoFiles.Count);
+
+        // Resolved extraction destinations are validated for collisions, so
+        // multiple images can be processed in parallel even with an explicit
+        // base destination (each image owns its own subfolder).
+        bool parallelImages = jobs > 1 && isoFiles.Count > 1;
 
         if (parallelImages)
         {
             IReadOnlyList<CollectionJobResult<(int ExitCode, List<JsonImageListing>? Listings, bool Warned)>> runs =
-                RunOrderedParallel(isoFiles, jobs, (iso, _) =>
+                RunOrderedParallel(isoFiles, jobs, (iso, index) =>
                 {
                     List<JsonImageListing>? localListings = jsonListings != null ? [] : null;
                     Logger.TotalBytesAllIsos = 0;
                     Logger.TotalFilesAllIsos = 0;
-                    int exitCode = ProcessImage(iso, localListings);
+                    int exitCode = ProcessImage(iso, localListings,
+                        extract && !rewrite ? extractDestinations[index] : null);
                     return (exitCode, localListings, Logger.Warned);
                 });
 
@@ -3334,6 +3494,22 @@ internal static class Program
                 if (run.Value.ExitCode != 0)
                 {
                     err = run.Value.ExitCode;
+                }
+
+                if (emitGenericReport)
+                {
+                    string xisoPath = isoFiles[index];
+                    string output = rewrite
+                        ? outputName ?? (path != null
+                            ? Path.Combine(path, Path.GetFileName(xisoPath))
+                            : xisoPath)
+                        : extractEffectiveDestinations[index];
+                    mainReportItems.Add(new JsonReportItem(
+                        xisoPath,
+                        output,
+                        run.Value.ExitCode == 0 ? "ok" : "failed",
+                        run.Value.ExitCode,
+                        run.Value.ExitCode == 0 ? null : "failed"));
                 }
 
                 if (run.Value.Warned)
@@ -3352,20 +3528,49 @@ internal static class Program
         }
         else
         {
-            foreach (string xisoPath in isoFiles)
+            for (int index = 0; index < isoFiles.Count; index++)
             {
+                string xisoPath = isoFiles[index];
                 isos++;
-                int exitCode = ProcessImage(xisoPath, jsonListings);
+                int exitCode = ProcessImage(xisoPath, jsonListings,
+                    extract && !rewrite ? extractDestinations[index] : null);
                 if (exitCode != 0)
                 {
                     err = exitCode;
                 }
+
+                if (emitGenericReport)
+                {
+                    string output = rewrite
+                        ? outputName ?? (path != null
+                            ? Path.Combine(path, Path.GetFileName(xisoPath))
+                            : xisoPath)
+                        : extractEffectiveDestinations[index];
+                    mainReportItems.Add(new JsonReportItem(
+                        xisoPath,
+                        output,
+                        exitCode == 0 ? "ok" : "failed",
+                        exitCode,
+                        exitCode == 0 ? null : "failed"));
+                }
             }
+        }
+
+        if (emitGenericReport)
+        {
+            int converted = mainReportItems.Count(static item => string.Equals(item.Status, "ok", StringComparison.Ordinal));
+            int failed = mainReportItems.Count - converted;
+            BatchConversion.WriteReport(new BatchOptions
+            {
+                Json = jsonMode,
+                ProgressJson = progressJson,
+                ReportJson = reportJsonPath,
+            }, mainReportCommand, mainReportItems, converted, 0, failed, 0, 0);
         }
 
         if (jsonListings != null)
         {
-            WriteJson(new JsonListing(1, tree ? "tree" : "list", jsonListings));
+            WriteJsonReport(new JsonListing(1, tree ? "tree" : "list", jsonListings), jsonMode, reportJsonPath);
             return err;
         }
 
@@ -3377,7 +3582,7 @@ internal static class Program
 
         return err;
 
-        int ProcessImage(string xisoPath, List<JsonImageListing>? localListings)
+        int ProcessImage(string xisoPath, List<JsonImageListing>? localListings, string? extractDestination = null)
         {
             Logger.Log("\n");
             Logger.TotalBytes = Logger.TotalFiles = 0;
@@ -3393,7 +3598,7 @@ internal static class Program
                     }
                     else if (extract)
                     {
-                        string destination = path ?? DeriveZarExtractDirectory(xisoPath);
+                        string destination = extractDestination ?? path ?? DeriveZarExtractDirectory(xisoPath);
                         Logger.Log($"extracting {Path.GetFileName(xisoPath)}:\n\n");
                         XisoZarchive.ExtractZar(xisoPath, destination, namePolicy,
                             skipExisting: unpackOptions?.SkipExisting ?? false,
@@ -3461,7 +3666,7 @@ internal static class Program
                     }
                     else if (extract)
                     {
-                        string destination = path ?? DeriveStfsExtractDirectory(xisoPath);
+                        string destination = extractDestination ?? path ?? DeriveStfsExtractDirectory(xisoPath);
                         Logger.Log($"extracting {Path.GetFileName(xisoPath)}:\n\n");
                         package.ExtractTo(destination, MapStfsNamePolicy(namePolicy),
                             skipExisting: unpackOptions?.SkipExisting ?? false,
@@ -3649,8 +3854,8 @@ internal static class Program
                 {
                     if (extract)
                     {
-                        XisoReader.Extract(xisoPath, path, !optimized, cancellationToken: CollectionToken,
-                            skipSectors: skipSectors, options: imageOptions);
+                        XisoReader.Extract(xisoPath, extractDestination ?? path, !optimized,
+                            cancellationToken: CollectionToken, skipSectors: skipSectors, options: imageOptions);
                     }
                     else if (tree)
                     {
@@ -3709,6 +3914,13 @@ internal static class Program
         // CLI-017: -d (path), -o (outputName) and -D (deleteOld) are consumed by
         // a few modes only (extract/rewrite/redump/rebuild/compress/decompress).
         // Every other dispatch must reject them instead of silently ignoring them.
+        BatchOptions ReportOptions() => new()
+        {
+            Json = jsonMode,
+            ProgressJson = progressJson,
+            ReportJson = reportJsonPath,
+        };
+
         bool RejectIgnoredOutputFlags(string modeName)
         {
             if (path != null)
@@ -3744,12 +3956,50 @@ internal static class Program
     /// Writes to <see cref="Logger.Out"/> so redirected hosts and tests observe
     /// the same stream as a real stdout.
     /// </summary>
-    private static void WriteJson<T>(T payload) where T : class
+    internal static void WriteJson<T>(T payload) where T : class
     {
         string json = JsonSerializer.Serialize(payload, typeof(T), JsonOutputContext.Default);
         Logger.Out.WriteLine(json);
         Logger.Out.Flush();
     }
+
+    /// <summary>
+    /// Writes a versioned JSON report either to stdout (when <paramref name="jsonToStdout"/>
+    /// is set) or to a report file path (or stdout when the path is <c>-</c>).
+    /// </summary>
+    internal static void WriteJsonReport<T>(T payload, bool jsonToStdout, string? reportPath) where T : class
+    {
+        if (jsonToStdout)
+        {
+            WriteJson(payload);
+        }
+
+        if (string.IsNullOrEmpty(reportPath))
+        {
+            return;
+        }
+
+        string json = JsonSerializer.Serialize(payload, typeof(T), JsonOutputContext.Default);
+        if (string.Equals(reportPath, "-", StringComparison.Ordinal))
+        {
+            Logger.Out.WriteLine(json);
+            Logger.Out.Flush();
+            return;
+        }
+
+        string full = Path.GetFullPath(reportPath);
+        string? directory = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        File.WriteAllText(full, json + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
+
+    /// <summary>Writes one NDJSON progress event for batch-capable commands.</summary>
+    internal static void WriteProgressEvent(JsonProgressEvent progressEvent) =>
+        WriteJson(progressEvent);
 
     /// <summary>Reads the MinVer informational version (build metadata trimmed).</summary>
     private static string GetVersion(Type type)
@@ -3882,103 +4132,454 @@ internal static class Program
         }
     }
 
-    /// <summary>Executes the <c>--unpack</c> mode: unpack one ISO to a destination directory
-    /// (defaulting to the ISO name). Returns the process exit code.
+    /// <summary>
+    /// Resolves the default destination directory for one image using the same
+    /// naming rules as extract/unpack: ZArchive/STFS derive a sibling directory,
+    /// GOD uses its title display name and ISO/CISO/CCI derive the game stem
+    /// relative to the current working directory.
+    /// </summary>
+    private static string DeriveExtractDestination(string source)
+    {
+        try
+        {
+            if (IsZarPath(source))
+            {
+                return Path.GetFullPath(DeriveZarExtractDirectory(source));
+            }
+
+            if (StfsPackage.IsStfsPackage(source))
+            {
+                return Path.GetFullPath(DeriveStfsExtractDirectory(source));
+            }
+
+            if (XisoImageSource.TryDetect(source, out XisoImageSourceInfo? info) && info is not null &&
+                info.Format == XisoImageFormat.God)
+            {
+                string godName = SanitizeDefaultFileStem(info.DisplayName);
+                if (godName.Length > 0)
+                {
+                    return Path.GetFullPath(godName);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or
+                                       ArgumentException or NotSupportedException)
+        {
+            // Fall back to the filename-derived stem; the actual operation
+            // reports any open error.
+        }
+
+        string stem = BatchConversion.BaseName(source);
+        if (string.IsNullOrWhiteSpace(stem))
+        {
+            stem = Path.GetFileNameWithoutExtension(source);
+        }
+
+        return Path.GetFullPath(stem);
+    }
+
+    /// <summary>
+    /// Resolves extraction/unpack destinations for one or more images.
+    /// A single image without a template keeps the historical destination
+    /// (optional base directory or derived name). Multiple images sharing an
+    /// explicit base receive one folder per image; templates may contain
+    /// <c>{name}</c>, <c>{stem}</c>, <c>{index}</c>, <c>{ext}</c> and
+    /// <c>{format}</c> (<c>tree</c> for extraction). Duplicate, nested or
+    /// existing-file destinations are rejected before any image is written.
+    /// </summary>
+    private static bool TryResolveExtractionDestinations(
+        IReadOnlyList<string> sources,
+        string? baseDestination,
+        string? outputTemplate,
+        out List<string?> destinations,
+        out List<string> effectivePaths,
+        out string? error)
+    {
+        destinations = new List<string?>(sources.Count);
+        effectivePaths = new List<string>(sources.Count);
+        error = null;
+
+        if (outputTemplate != null)
+        {
+            string? templateError = BatchConversion.ValidateTemplate(outputTemplate);
+            if (templateError != null)
+            {
+                error = templateError;
+                return false;
+            }
+        }
+
+        string? baseFull = null;
+        if (baseDestination != null)
+        {
+            try
+            {
+                baseFull = Path.GetFullPath(baseDestination);
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or PathTooLongException)
+            {
+                error = $"invalid destination directory {baseDestination}: {ex.Message}";
+                return false;
+            }
+        }
+
+        string templateBase = baseFull ?? Directory.GetCurrentDirectory();
+        for (int index = 0; index < sources.Count; index++)
+        {
+            string source = sources[index];
+            string? destination;
+            if (outputTemplate != null)
+            {
+                try
+                {
+                    string expanded = BatchConversion.ExpandTemplate(outputTemplate, source, "tree", index + 1);
+                    if (string.IsNullOrWhiteSpace(expanded))
+                    {
+                        error = $"--output-name expanded to an empty destination for {source}";
+                        return false;
+                    }
+
+                    string combined = Path.IsPathRooted(expanded)
+                        ? expanded
+                        : Path.Combine(templateBase, expanded);
+                    destination = Path.GetFullPath(combined);
+                }
+                catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or PathTooLongException)
+                {
+                    error = $"invalid --output-name result for {source}: {ex.Message}";
+                    return false;
+                }
+            }
+            else if (sources.Count == 1)
+            {
+                destination = baseFull;
+            }
+            else if (baseFull != null)
+            {
+                string folder = BatchConversion.BaseName(source);
+                if (string.IsNullOrWhiteSpace(folder))
+                {
+                    folder = Path.GetFileNameWithoutExtension(source);
+                }
+
+                try
+                {
+                    destination = Path.GetFullPath(Path.Combine(baseFull, folder));
+                }
+                catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or PathTooLongException)
+                {
+                    error = $"invalid extract destination for {source}: {ex.Message}";
+                    return false;
+                }
+            }
+            else
+            {
+                try
+                {
+                    destination = DeriveExtractDestination(source);
+                }
+                catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or PathTooLongException)
+                {
+                    error = $"invalid extract destination for {source}: {ex.Message}";
+                    return false;
+                }
+            }
+
+            destinations.Add(destination);
+            effectivePaths.Add(destination ?? DeriveExtractDestination(source));
+        }
+
+        if (sources.Count > 1 || outputTemplate != null)
+        {
+            HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+            List<string> sourceFulls = [];
+            foreach (string source in sources)
+            {
+                try
+                {
+                    sourceFulls.Add(Path.GetFullPath(source));
+                }
+                catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or PathTooLongException)
+                {
+                    // Missing/invalid input paths are reported by the per-image
+                    // open path; they cannot collide with an output string.
+                }
+            }
+
+            for (int i = 0; i < effectivePaths.Count; i++)
+            {
+                string path = effectivePaths[i];
+                string normalized = TrimTrailingSeparators(path);
+                if (!seen.Add(normalized))
+                {
+                    error = $"extract destinations collide on {path}; " +
+                            "use --output-name with {name} or {index} to keep them distinct";
+                    return false;
+                }
+
+                if (File.Exists(path))
+                {
+                    error = $"extract destination {path} is an existing file";
+                    return false;
+                }
+
+                foreach (string sourceFull in sourceFulls)
+                {
+                    if (XisoPaths.AreSamePath(sourceFull, path))
+                    {
+                        error = $"extract destination {path} is also an input image";
+                        return false;
+                    }
+                }
+
+                for (int j = 0; j < i; j++)
+                {
+                    string other = TrimTrailingSeparators(effectivePaths[j]);
+                    if (IsPathUnder(normalized, other) || IsPathUnder(other, normalized))
+                    {
+                        error = $"extract destinations overlap ({path} and {effectivePaths[j]}); " +
+                                "choose distinct per-image folders";
+                        return false;
+                    }
+                }
+            }
+        }
+
+        return true;
+
+        static string TrimTrailingSeparators(string path)
+        {
+            string root = Path.GetPathRoot(path) ?? string.Empty;
+            string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            return trimmed.Length < root.Length ? root : trimmed;
+        }
+
+        static bool IsPathUnder(string candidate, string parent)
+        {
+            if (string.Equals(candidate, parent, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            string prefix = parent + Path.DirectorySeparatorChar;
+            return candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    /// <summary>Executes the <c>--unpack</c> mode: unpack one or more images to destination
+    /// directories (defaulting to each image's name). Returns the process exit code.
     /// </summary>
     private static int RunUnpackMode(string[] args, int optind, string? path, int? skipSectors, bool skipExisting,
-        bool continueOnError, int jobs, ExtractNamePolicy namePolicy)
+        bool continueOnError, int jobs, ExtractNamePolicy namePolicy, string? batchDir, bool batchRecursive,
+        string? outputNameTemplate, bool json, bool progressJson, string? reportJsonPath)
     {
-        if (optind >= args.Length)
-        {
-            PrintUsage();
-            return 1;
-        }
-
-        // CLI-012: at most <iso> [dest].
-        if (optind + 2 < args.Length)
-        {
-            Logger.LogErr("Error: --unpack takes at most <iso> [dest] (extra arguments not allowed)\n");
-            return 1;
-        }
-
         if (path != null)
         {
             Logger.LogErr("Error: --unpack takes the destination as an argument; -d is not used with --unpack\n");
             return 1;
         }
 
-        string xisoPath = args[optind];
-        string? destPath = optind + 1 < args.Length ? args[optind + 1] : null;
-
-        try
+        List<string> sources;
+        string? baseDestination = null;
+        if (batchDir != null)
         {
-            if (IsZarPath(xisoPath))
+            int extra = args.Length - optind;
+            if (extra > 1)
             {
-                XisoZarchive.ExtractZar(xisoPath, destPath ?? DeriveZarExtractDirectory(xisoPath),
-                    namePolicy, skipExisting, Logger.RemoveSystemUpdate, jobs: jobs, ct: CollectionToken);
-                return 0;
+                Logger.LogErr("Error: --unpack --batch accepts at most one destination directory\n");
+                return 1;
             }
 
-            if (StfsPackage.IsStfsPackage(xisoPath))
+            if (extra == 1)
             {
-                if (skipSectors is not null)
-                {
-                    Logger.LogErr("Error: --skip-sectors is not supported for STFS packages\n");
-                    return 1;
-                }
-
-                if (continueOnError)
-                {
-                    Logger.LogErr("Error: --continue-on-error is not supported for STFS packages\n");
-                    return 1;
-                }
-
-                if (jobs > 1)
-                {
-                    Logger.LogErr("Error: --jobs is not supported for STFS packages\n");
-                    return 1;
-                }
-
-                using StfsPackage package = StfsPackage.Open(xisoPath);
-                package.ExtractTo(destPath ?? DeriveStfsExtractDirectory(xisoPath),
-                    MapStfsNamePolicy(namePolicy), skipExisting,
-                    warning: message => Logger.LogErr(message), ct: CollectionToken);
-                return 0;
+                baseDestination = args[optind];
             }
 
-            UnpackOptions? unpackOptions = skipExisting || continueOnError || jobs > 1 ||
-                                           namePolicy != ExtractNamePolicy.Reject
-                ? new UnpackOptions
+            try
+            {
+                sources = BatchConversion.EnumerateSources(batchDir, batchRecursive,
+                    includeFirstPart: true, BatchConversion.DefaultImageExtensions);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "scanning the batch directory", batchDir)}\n");
+                return 1;
+            }
+
+            if (sources.Count == 0)
+            {
+                Logger.LogErr($"Error: no supported image files found in {batchDir}\n");
+                return 1;
+            }
+        }
+        else
+        {
+            if (optind >= args.Length)
+            {
+                PrintUsage();
+                return 1;
+            }
+
+            List<string> positionals = args.Skip(optind).ToList();
+            if (positionals.Count == 1)
+            {
+                sources = positionals;
+            }
+            else if (positionals.Count == 2)
+            {
+                // Historical CLI-012 shape: --unpack <iso> [dest]. When the
+                // second argument is an existing image file rather than a
+                // destination folder, treat both as inputs so multi-image
+                // unpacking works without --batch.
+                if (File.Exists(positionals[1]) && !Directory.Exists(positionals[1]) &&
+                    (outputNameTemplate != null ||
+                     XisoImageSource.HasImageSuffix(positionals[1]) ||
+                     StfsPackage.IsStfsPackage(positionals[1])))
                 {
-                    SkipExisting = skipExisting,
-                    ContinueOnError = continueOnError,
-                    MaxDegreeOfParallelism = jobs,
-                    NamePolicy = namePolicy
+                    sources = positionals;
                 }
-                : null;
-            int result = XisoReader.UnpackImage(xisoPath, destPath, cancellationToken: CollectionToken,
-                skipSectors: skipSectors,
-                options: unpackOptions);
-            return result == 0 ? 0 : 1;
+                else
+                {
+                    sources = [positionals[0]];
+                    baseDestination = positionals[1];
+                }
+            }
+            else if (positionals.Count > 2)
+            {
+                sources = positionals;
+            }
+            else
+            {
+                PrintUsage();
+                return 1;
+            }
         }
-        catch (ExtractErrorException ex) when (ex.ErrorCode == ExtractError.ErrIsoNoFiles)
+
+        if (!TryResolveExtractionDestinations(sources, baseDestination, outputNameTemplate,
+                out List<string?> destinations, out List<string> effectiveDestinations, out string? destinationError))
         {
-            return 0;
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "unpacking the image", xisoPath)}\n");
+            Logger.LogErr($"Error: {destinationError}\n");
             return 1;
         }
-        catch (IOException ex)
+
+        BatchOptions reportOptions = new()
         {
-            Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "unpacking the image", xisoPath)}\n");
-            return 1;
+            Json = json,
+            ProgressJson = progressJson,
+            ReportJson = reportJsonPath,
+        };
+
+        (int ExitCode, string? Error)[] results = new (int, string?)[sources.Count];
+        if (jobs > 1 && sources.Count > 1)
+        {
+            IReadOnlyList<CollectionJobResult<(int ExitCode, string? Error)>> runs =
+                RunOrderedParallel(sources, jobs, (source, index) =>
+                    UnpackOne(source, destinations[index], perImageJobs: 1));
+            for (int index = 0; index < runs.Count; index++)
+            {
+                runs[index].Replay();
+                results[index] = runs[index].Value;
+            }
         }
-        catch (Exception ex)
+        else
         {
-            Logger.LogErr($"failed to unpack xbox iso image {xisoPath}: {ex.Message}\n");
-            return 1;
+            for (int index = 0; index < sources.Count; index++)
+            {
+                results[index] = UnpackOne(sources[index], destinations[index], jobs);
+            }
+        }
+
+        int exit = 0;
+        List<JsonReportItem> reportItems = new(sources.Count);
+        for (int index = 0; index < sources.Count; index++)
+        {
+            (int exitCode, string? itemError) = results[index];
+            if (exitCode != 0)
+            {
+                exit = exitCode;
+            }
+
+            reportItems.Add(new JsonReportItem(
+                sources[index],
+                effectiveDestinations[index],
+                exitCode == 0 ? "ok" : "failed",
+                exitCode,
+                exitCode == 0 ? null : itemError ?? "failed"));
+        }
+
+        BatchConversion.WriteReport(reportOptions, "unpack", reportItems,
+            reportItems.Count(static item => string.Equals(item.Status, "ok", StringComparison.Ordinal)),
+            0,
+            reportItems.Count(static item => !string.Equals(item.Status, "ok", StringComparison.Ordinal)),
+            0, 0);
+        return exit;
+
+        (int ExitCode, string? Error) UnpackOne(string xisoPath, string? destPath, int perImageJobs)
+        {
+            try
+            {
+                if (IsZarPath(xisoPath))
+                {
+                    int zarRc = XisoZarchive.ExtractZar(xisoPath, destPath ?? DeriveZarExtractDirectory(xisoPath),
+                        namePolicy, skipExisting, Logger.RemoveSystemUpdate, jobs: perImageJobs, ct: CollectionToken);
+                    return (zarRc == 0 ? 0 : 1, zarRc == 0 ? null : "ZArchive extraction failed");
+                }
+
+                if (StfsPackage.IsStfsPackage(xisoPath))
+                {
+                    if (skipSectors is not null)
+                    {
+                        Logger.LogErr("Error: --skip-sectors is not supported for STFS packages\n");
+                        return (1, "--skip-sectors is not supported for STFS packages");
+                    }
+
+                    if (continueOnError)
+                    {
+                        Logger.LogErr("Error: --continue-on-error is not supported for STFS packages\n");
+                        return (1, "--continue-on-error is not supported for STFS packages");
+                    }
+
+                    using StfsPackage package = StfsPackage.Open(xisoPath);
+                    package.ExtractTo(destPath ?? DeriveStfsExtractDirectory(xisoPath),
+                        MapStfsNamePolicy(namePolicy), skipExisting,
+                        warning: message => Logger.LogErr(message), ct: CollectionToken);
+                    return (0, null);
+                }
+
+                UnpackOptions? unpackOptions = skipExisting || continueOnError || perImageJobs > 1 ||
+                                               namePolicy != ExtractNamePolicy.Reject
+                    ? new UnpackOptions
+                    {
+                        SkipExisting = skipExisting,
+                        ContinueOnError = continueOnError,
+                        MaxDegreeOfParallelism = perImageJobs,
+                        NamePolicy = namePolicy
+                    }
+                    : null;
+                int result = XisoReader.UnpackImage(xisoPath, destPath, cancellationToken: CollectionToken,
+                    skipSectors: skipSectors,
+                    options: unpackOptions);
+                return (result == 0 ? 0 : 1, result == 0 ? null : "unpack failed");
+            }
+            catch (ExtractErrorException ex) when (ex.ErrorCode == ExtractError.ErrIsoNoFiles)
+            {
+                return (0, null);
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "unpacking the image", xisoPath)}\n");
+                return (1, ex.Message);
+            }
+            catch (IOException ex)
+            {
+                Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "unpacking the image", xisoPath)}\n");
+                return (1, ex.Message);
+            }
+            catch (Exception ex)
+            {
+                Logger.LogErr($"failed to unpack xbox iso image {xisoPath}: {ex.Message}\n");
+                return (1, ex.Message);
+            }
         }
     }
 
@@ -5090,16 +5691,21 @@ internal static class Program
                     overwrite: true, jobs: jobs, fileTime: createFileTime)
                 : CisoWriter.CompressToCso(source, outPath, level, cisoSplitBytes, version, jobs,
                     fileTime: createFileTime);
-            if (compressRc != 0 || !validation.Requested)
+            int finalRc = compressRc;
+            if (compressRc == 0 && validation.Requested)
             {
-                return compressRc;
+                Logger.Log("\n");
+                finalRc = CliValidation.Run(validation, source, probePath);
             }
 
-            Logger.Log("\n");
-            return CliValidation.Run(validation, source, probePath);
+            BatchConversion.WriteSingleReport(batch, "compress", source, probePath,
+                finalRc == 0 ? 0 : finalRc == 2 ? 2 : 1,
+                finalRc == 0 ? null : finalRc == 2 ? "validation failed" : "failed");
+            return finalRc;
         }
         catch (Exception ex)
         {
+            BatchConversion.WriteSingleReport(batch, "compress", source, probePath, 1, ex.Message);
             Logger.LogErr($"Error compressing: {ex.Message}\n");
             return 1;
         }
@@ -5216,7 +5822,7 @@ internal static class Program
             "compress",
             batch,
             sources,
-            source => BatchConversion.OutputPath(source, batch.OutputName, format, appendExtension: true),
+            (source, index) => BatchConversion.OutputPath(source, batch.OutputName, format, appendExtension: true, index),
             (_, output) => split
                 ? ContainerSplitTargets(output, cci ? ".cci" : ".cso",
                     cci ? cciSplitBytes : cisoSplitBytes)
@@ -5506,16 +6112,21 @@ internal static class Program
                 : isCci
                     ? XisoCci.DecompressToIso(source, outIso, overwrite: true)
                     : CisoReader.DecompressToIso(source, outIso);
-            if (rc != 0 || !validation.Requested)
+            int finalRc = rc;
+            if (rc == 0 && validation.Requested)
             {
-                return rc;
+                Logger.Log("\n");
+                finalRc = CliValidation.Run(validation, source, probeIso);
             }
 
-            Logger.Log("\n");
-            return CliValidation.Run(validation, source, probeIso);
+            BatchConversion.WriteSingleReport(batch, "decompress", source, probeIso,
+                finalRc == 0 ? 0 : finalRc == 2 ? 2 : 1,
+                finalRc == 0 ? null : finalRc == 2 ? "validation failed" : "failed");
+            return finalRc;
         }
         catch (Exception ex)
         {
+            BatchConversion.WriteSingleReport(batch, "decompress", source, probeIso, 1, ex.Message);
             Logger.LogErr($"Error decompressing: {ex.Message}\n");
             return 1;
         }
@@ -5656,7 +6267,7 @@ internal static class Program
             "decompress",
             batch,
             sources,
-            source => BatchConversion.OutputPath(source, batch.OutputName, "iso", appendExtension: true),
+            (source, index) => BatchConversion.OutputPath(source, batch.OutputName, "iso", appendExtension: true, index),
             (_, output) => [output],
             (source, output) =>
             {
@@ -5810,33 +6421,24 @@ internal static class Program
     private static int RunChecksumMode(string[] args, int optind)
     {
         bool silent = false;
-        bool json = false;
-        int jobs = 1;
+        BatchOptions batch = new();
         List<string> positionals = new();
 
         for (int i = optind; i < args.Length; i++)
         {
             string a = args[i];
-            if (string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(a, "-s", StringComparison.OrdinalIgnoreCase))
+            if (BatchConversion.TryConsume(args, ref i, batch, out string? batchFlagError))
             {
-                silent = true;
-            }
-            else if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
-            {
-                json = true;
-            }
-            else if (string.Equals(a, "--jobs", StringComparison.OrdinalIgnoreCase))
-            {
-                if (i + 1 >= args.Length ||
-                    !int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out jobs) ||
-                    jobs < 1 || jobs > UnpackOptions.MaxParallelism)
+                if (batchFlagError != null)
                 {
-                    Logger.LogErr($"Error: --jobs requires an integer 1..{UnpackOptions.MaxParallelism}\n");
+                    Logger.LogErr($"Error: {batchFlagError}\n");
                     return 1;
                 }
-
-                i++;
+            }
+            else if (string.Equals(a, "--silent", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "-s", StringComparison.OrdinalIgnoreCase))
+            {
+                silent = true;
             }
             else if (string.Equals(a, "-q", StringComparison.Ordinal))
             {
@@ -5855,7 +6457,7 @@ internal static class Program
             else if (string.Equals(a, "-v", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--version", StringComparison.OrdinalIgnoreCase))
             {
-                if (json) WriteJsonVersion();
+                if (batch.Json) WriteJsonVersion();
                 else WriteVersionInfo();
                 return 0;
             }
@@ -5871,17 +6473,63 @@ internal static class Program
             }
         }
 
-        if (positionals.Count == 0)
+        string? batchError = BatchConversion.Validate(batch, allowJobsWithoutBatch: true);
+        if (batchError != null)
+        {
+            Logger.LogErr($"Error: {batchError}\n");
+            return 1;
+        }
+
+        if (batch.OutputName != null || batch.SkipExisting || batch.DeleteSource)
+        {
+            Logger.LogErr("Error: --output-name/--skip-existing/--delete-source are not supported with checksum\n");
+            return 1;
+        }
+
+        List<string> sources;
+        if (batch.Directory != null)
+        {
+            if (positionals.Count > 0)
+            {
+                Logger.LogErr("Error: --batch cannot be combined with explicit images\n");
+                return 1;
+            }
+
+            try
+            {
+                sources = BatchConversion.EnumerateSources(batch.Directory, batch.Recursive,
+                    includeFirstPart: true, BatchConversion.DefaultImageExtensions);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "scanning the batch directory", batch.Directory)}\n");
+                return 1;
+            }
+
+            if (sources.Count == 0)
+            {
+                Logger.LogErr($"Error: no supported image files found in {batch.Directory}\n");
+                return 1;
+            }
+        }
+        else
+        {
+            sources = positionals;
+        }
+
+        if (sources.Count == 0)
         {
             Logger.LogErr("Error: checksum requires at least one image\n");
             PrintUsage();
             return 1;
         }
 
+        int jobs = batch.JobsSpecified ? batch.Jobs : 1;
         int exit = 0;
-        List<JsonChecksum>? jsonChecksums = json ? [] : null;
+        List<JsonChecksum>? jsonChecksums = batch.Json || batch.ReportJson != null ? [] : null;
+        List<JsonReportItem>? checksumErrors = jsonChecksums != null ? [] : null;
         IReadOnlyList<CollectionJobResult<(string? Hex, string? Error)>> runs =
-            RunOrderedParallel<(string? Hex, string? Error)>(positionals, jobs, static (iso, _) =>
+            RunOrderedParallel<(string? Hex, string? Error)>(sources, jobs, static (iso, _) =>
             {
                 try
                 {
@@ -5898,14 +6546,21 @@ internal static class Program
                 }
             });
 
-        for (int index = 0; index < positionals.Count; index++)
+        for (int index = 0; index < sources.Count; index++)
         {
             CollectionJobResult<(string? Hex, string? Error)> run = runs[index];
             run.Replay();
-            string iso = positionals[index];
+            string iso = sources[index];
             if (run.Value.Error is not null)
             {
                 Logger.LogErr($"Error checksumming {iso}: {run.Value.Error}\n");
+                checksumErrors?.Add(new JsonReportItem(iso, null, "failed", 1, run.Value.Error));
+                if (batch.ProgressJson)
+                {
+                    WriteProgressEvent(new JsonProgressEvent(1, "checksum", "item", index + 1, sources.Count,
+                        iso, null, "failed", 1, run.Value.Error));
+                }
+
                 exit = 1;
                 continue;
             }
@@ -5916,11 +6571,23 @@ internal static class Program
             else
                 Logger.Log($"{hex}\t{iso}\n");
             jsonChecksums?.Add(new JsonChecksum(iso, "sha3-256", hex));
+            if (batch.ProgressJson)
+            {
+                WriteProgressEvent(new JsonProgressEvent(1, "checksum", "item", index + 1, sources.Count,
+                    iso, null, "ok", 0));
+            }
+        }
+
+        if (batch.ProgressJson)
+        {
+            WriteProgressEvent(new JsonProgressEvent(1, "checksum", "summary", sources.Count, sources.Count,
+                Status: exit == 0 ? "ok" : "failed", ExitCode: exit == 0 ? 0 : 1));
         }
 
         if (jsonChecksums != null)
         {
-            WriteJson(new JsonChecksums(1, "checksum", jsonChecksums));
+            WriteJsonReport(new JsonChecksums(1, "checksum", jsonChecksums,
+                checksumErrors is { Count: > 0 } ? checksumErrors : null), batch.Json, batch.ReportJson);
         }
 
         return exit;
@@ -5933,27 +6600,18 @@ internal static class Program
     /// </summary>
     private static int RunImageHashMode(string[] args, int optind)
     {
-        bool json = false;
-        int jobs = 1;
+        BatchOptions batch = new();
         List<string> positionals = new();
         for (int i = optind; i < args.Length; i++)
         {
             string a = args[i];
-            if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            if (BatchConversion.TryConsume(args, ref i, batch, out string? batchFlagError))
             {
-                json = true;
-            }
-            else if (string.Equals(a, "--jobs", StringComparison.OrdinalIgnoreCase))
-            {
-                if (i + 1 >= args.Length ||
-                    !int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out jobs) ||
-                    jobs < 1 || jobs > UnpackOptions.MaxParallelism)
+                if (batchFlagError != null)
                 {
-                    Logger.LogErr($"Error: --jobs requires an integer 1..{UnpackOptions.MaxParallelism}\n");
+                    Logger.LogErr($"Error: {batchFlagError}\n");
                     return 1;
                 }
-
-                i++;
             }
             else if (string.Equals(a, "-q", StringComparison.Ordinal))
             {
@@ -5972,7 +6630,7 @@ internal static class Program
             else if (string.Equals(a, "-v", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--version", StringComparison.OrdinalIgnoreCase))
             {
-                if (json) WriteJsonVersion();
+                if (batch.Json) WriteJsonVersion();
                 else WriteVersionInfo();
                 return 0;
             }
@@ -5988,17 +6646,63 @@ internal static class Program
             }
         }
 
-        if (positionals.Count == 0)
+        string? batchError = BatchConversion.Validate(batch, allowJobsWithoutBatch: true);
+        if (batchError != null)
+        {
+            Logger.LogErr($"Error: {batchError}\n");
+            return 1;
+        }
+
+        if (batch.OutputName != null || batch.SkipExisting || batch.DeleteSource)
+        {
+            Logger.LogErr("Error: --output-name/--skip-existing/--delete-source are not supported with hash\n");
+            return 1;
+        }
+
+        List<string> sources;
+        if (batch.Directory != null)
+        {
+            if (positionals.Count > 0)
+            {
+                Logger.LogErr("Error: --batch cannot be combined with explicit images\n");
+                return 1;
+            }
+
+            try
+            {
+                sources = BatchConversion.EnumerateSources(batch.Directory, batch.Recursive,
+                    includeFirstPart: true, BatchConversion.DefaultImageExtensions);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "scanning the batch directory", batch.Directory)}\n");
+                return 1;
+            }
+
+            if (sources.Count == 0)
+            {
+                Logger.LogErr($"Error: no supported image files found in {batch.Directory}\n");
+                return 1;
+            }
+        }
+        else
+        {
+            sources = positionals;
+        }
+
+        if (sources.Count == 0)
         {
             Logger.LogErr("Error: hash requires at least one image\n");
             PrintUsage();
             return 1;
         }
 
+        int jobs = batch.JobsSpecified ? batch.Jobs : 1;
         int exit = 0;
-        List<JsonImageHash>? payloads = json ? [] : null;
+        List<JsonImageHash>? payloads = batch.Json || batch.ReportJson != null ? [] : null;
+        List<JsonReportItem>? hashErrors = payloads != null ? [] : null;
         IReadOnlyList<CollectionJobResult<(XisoImageHashResult? Result, string? Error)>> runs =
-            RunOrderedParallel<(XisoImageHashResult? Result, string? Error)>(positionals, jobs, static (image, _) =>
+            RunOrderedParallel<(XisoImageHashResult? Result, string? Error)>(sources, jobs, static (image, _) =>
             {
                 try
                 {
@@ -6010,20 +6714,27 @@ internal static class Program
                 }
             });
 
-        for (int index = 0; index < positionals.Count; index++)
+        for (int index = 0; index < sources.Count; index++)
         {
             CollectionJobResult<(XisoImageHashResult? Result, string? Error)> run = runs[index];
             run.Replay();
-            string image = positionals[index];
+            string image = sources[index];
             if (run.Value.Error is not null)
             {
                 Logger.LogErr($"Error hashing {image}: {run.Value.Error}\n");
+                hashErrors?.Add(new JsonReportItem(image, null, "failed", 1, run.Value.Error));
+                if (batch.ProgressJson)
+                {
+                    WriteProgressEvent(new JsonProgressEvent(1, "hash", "item", index + 1, sources.Count,
+                        image, null, "failed", 1, run.Value.Error));
+                }
+
                 exit = 1;
                 continue;
             }
 
             XisoImageHashResult result = run.Value.Result!;
-            if (!json)
+            if (!batch.Json)
             {
                 Logger.Log($"{image}\n");
                 Logger.Log($"  CRC32     {result.Crc32}\n");
@@ -6036,28 +6747,42 @@ internal static class Program
 
             payloads?.Add(new JsonImageHash(image, result.TotalBytes, result.Crc32, result.Md5,
                 result.Sha1, result.Sha256, result.Sha3256));
+            if (batch.ProgressJson)
+            {
+                WriteProgressEvent(new JsonProgressEvent(1, "hash", "item", index + 1, sources.Count,
+                    image, null, "ok", 0));
+            }
+        }
+
+        if (batch.ProgressJson)
+        {
+            WriteProgressEvent(new JsonProgressEvent(1, "hash", "summary", sources.Count, sources.Count,
+                Status: exit == 0 ? "ok" : "failed", ExitCode: exit == 0 ? 0 : 1));
         }
 
         if (payloads is not null)
         {
-            WriteJson(new JsonImageHashes(1, "hash", payloads));
+            WriteJsonReport(new JsonImageHashes(1, "hash", payloads,
+                hashErrors is { Count: > 0 } ? hashErrors : null), batch.Json, batch.ReportJson);
         }
 
         return exit;
     }
 
     /// <summary>
-    /// <c>file-hashes &lt;image&gt; [-o &lt;file&gt;] [--algorithm sha1|sha256|md5] [--json]</c>:
+    /// <c>file-hashes &lt;image&gt;... [-o &lt;file&gt;] [--algorithm sha1|sha256|md5] [--json]</c>:
     /// generates the per-file hash sidecar <c>verify-hashes</c> consumes for any
-    /// supported container.
+    /// supported container. Multiple images, <c>--batch &lt;dir&gt;</c>,
+    /// <c>--output-name</c>, <c>--skip-existing</c>, <c>--continue-on-error</c>
+    /// and <c>--jobs</c> are supported for batch sidecar generation.
     /// </summary>
     private static int RunFileHashesMode(string[] args)
     {
-        bool json = false;
         bool assumeYes = false;
         bool assumeNo = false;
         string? output = null;
         HashAlgorithmName algorithm = HashAlgorithmName.SHA1;
+        BatchOptions batch = new();
         List<string> positionals = new();
         for (int i = 0; i < args.Length; i++)
         {
@@ -6091,9 +6816,13 @@ internal static class Program
 
                 i++;
             }
-            else if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            else if (BatchConversion.TryConsume(args, ref i, batch, out string? batchFlagError))
             {
-                json = true;
+                if (batchFlagError != null)
+                {
+                    Logger.LogErr($"Error: {batchFlagError}\n");
+                    return 1;
+                }
             }
             else if (string.Equals(a, "-y", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--yes", StringComparison.OrdinalIgnoreCase))
@@ -6104,6 +6833,21 @@ internal static class Program
                      string.Equals(a, "--no", StringComparison.OrdinalIgnoreCase))
             {
                 assumeNo = true;
+            }
+            else if (string.Equals(a, "-q", StringComparison.Ordinal))
+            {
+                Logger.Quiet = true;
+            }
+            else if (string.Equals(a, "-Q", StringComparison.OrdinalIgnoreCase))
+            {
+                Logger.Quiet = Logger.RealQuiet = true;
+            }
+            else if (string.Equals(a, "-v", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--version", StringComparison.OrdinalIgnoreCase))
+            {
+                if (batch.Json) WriteJsonVersion();
+                else WriteVersionInfo();
+                return 0;
             }
             else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
@@ -6123,26 +6867,153 @@ internal static class Program
             }
         }
 
-        if (positionals.Count != 1)
+        if (assumeYes && assumeNo)
         {
-            Logger.LogErr("Error: file-hashes requires exactly one image\n");
-            PrintUsage();
+            Logger.LogErr("[ERROR] Cannot use both --no (-n) and --yes (-y)\n");
             return 1;
         }
 
-        string source = positionals[0];
-        string? actualOutput = string.Equals(output, "-", StringComparison.Ordinal)
-            ? null
-            : output ?? XisoImageSource.StripImageSuffix(source) + ".hash";
+        if (batch.DeleteSource)
+        {
+            Logger.LogErr("Error: --delete-source is not supported with file-hashes\n");
+            return 1;
+        }
+
+        if (batch.Recursive && batch.Directory == null)
+        {
+            Logger.LogErr("Error: --batch-recursive requires --batch <directory>\n");
+            return 1;
+        }
+
+        if (batch.OutputName != null)
+        {
+            string? templateError = BatchConversion.ValidateTemplate(batch.OutputName);
+            if (templateError != null)
+            {
+                Logger.LogErr($"Error: {templateError}\n");
+                return 1;
+            }
+        }
+
+        List<string> sources;
+        if (batch.Directory != null)
+        {
+            if (positionals.Count > 0)
+            {
+                Logger.LogErr("Error: --batch cannot be combined with explicit images\n");
+                return 1;
+            }
+
+            try
+            {
+                sources = BatchConversion.EnumerateSources(batch.Directory, batch.Recursive,
+                    includeFirstPart: true, BatchConversion.DefaultImageExtensions);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "scanning the batch directory", batch.Directory)}\n");
+                return 1;
+            }
+
+            if (sources.Count == 0)
+            {
+                Logger.LogErr($"Error: no supported image files found in {batch.Directory}\n");
+                return 1;
+            }
+        }
+        else
+        {
+            if (positionals.Count == 0)
+            {
+                Logger.LogErr("Error: file-hashes requires at least one image\n");
+                PrintUsage();
+                return 1;
+            }
+
+            sources = positionals;
+        }
+
+        if (output != null && !string.Equals(output, "-", StringComparison.Ordinal) && sources.Count > 1)
+        {
+            Logger.LogErr("Error: -o <file> accepts one image; use --output-name or --batch for multiple images\n");
+            return 1;
+        }
+
+        bool batchMode = batch.Directory != null || sources.Count > 1;
+        int jobs = batch.JobsSpecified ? batch.Jobs : 1;
         string algorithmName = algorithm == HashAlgorithmName.MD5
             ? "md5"
             : algorithm == HashAlgorithmName.SHA256
                 ? "sha256"
                 : "sha1";
 
-        if (actualOutput is not null)
+        List<string?> outputPaths = new(sources.Count);
+        for (int index = 0; index < sources.Count; index++)
         {
-            foreach (string inputFile in BatchConversion.SourceFiles(source))
+            string source = sources[index];
+            string? actualOutput;
+            if (sources.Count == 1 && output != null)
+            {
+                actualOutput = string.Equals(output, "-", StringComparison.Ordinal) ? null : output;
+            }
+            else if (batch.OutputName != null)
+            {
+                actualOutput = BatchConversion.OutputPath(source, batch.OutputName, "hash",
+                    appendExtension: true, index + 1);
+            }
+            else if (string.Equals(output, "-", StringComparison.Ordinal))
+            {
+                actualOutput = null;
+            }
+            else
+            {
+                actualOutput = XisoImageSource.StripImageSuffix(source) + ".hash";
+            }
+
+            outputPaths.Add(actualOutput);
+        }
+
+        HashSet<string> seenOutputs = new(StringComparer.OrdinalIgnoreCase);
+        List<string> sourceFullPaths = [];
+        foreach (string source in sources)
+        {
+            try
+            {
+                sourceFullPaths.Add(Path.GetFullPath(source));
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or PathTooLongException)
+            {
+                // Let the per-image hash open report an invalid path.
+            }
+        }
+
+        for (int index = 0; index < sources.Count; index++)
+        {
+            string? actualOutput = outputPaths[index];
+            if (actualOutput == null)
+            {
+                continue;
+            }
+
+            string fullOutput;
+            try
+            {
+                fullOutput = Path.GetFullPath(actualOutput);
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException or PathTooLongException)
+            {
+                Logger.LogErr($"Error: invalid hash output path {actualOutput}: {ex.Message}\n");
+                return 1;
+            }
+
+            if (!seenOutputs.Add(fullOutput))
+            {
+                Logger.LogErr($"Error: file-hashes outputs collide on {actualOutput}; " +
+                              "use --output-name with {name} or {index} to keep them distinct\n");
+                return 1;
+            }
+
+            foreach (string inputFile in BatchConversion.SourceFiles(sources[index]))
             {
                 string? guardRefusal = CliOutputGuard.CheckImageOutput(inputFile, actualOutput);
                 if (guardRefusal != null)
@@ -6151,68 +7022,241 @@ internal static class Program
                     return 1;
                 }
             }
-        }
 
-        if (actualOutput is not null && !OverwritePrompt.ConfirmOverwrite(actualOutput, assumeYes, assumeNo))
-        {
-            return 1;
-        }
-
-        try
-        {
-            IReadOnlyList<FileHashEntry> entries =
-                XisoReader.ComputeFileHashSidecar(source, algorithm, CollectionToken);
-            if (actualOutput is not null)
+            foreach (string sourceFull in sourceFullPaths)
             {
-                string? directory = Path.GetDirectoryName(Path.GetFullPath(actualOutput));
-                if (!string.IsNullOrEmpty(directory))
+                if (XisoPaths.AreSamePath(sourceFull, fullOutput))
                 {
-                    Directory.CreateDirectory(directory);
-                }
-
-                using StreamWriter writer = new(actualOutput, false, new UTF8Encoding(false));
-                foreach (FileHashEntry entry in entries)
-                {
-                    writer.Write(entry.HashHex);
-                    writer.Write(' ');
-                    writer.WriteLine(entry.Path);
+                    Logger.LogErr($"Error: hash output {actualOutput} is also an input image; choose another name\n");
+                    return 1;
                 }
             }
+        }
 
-            if (json)
+        bool[] skip = new bool[sources.Count];
+        string?[] preError = new string?[sources.Count];
+        bool stopped = false;
+        for (int index = 0; index < sources.Count; index++)
+        {
+            if (stopped)
             {
-                WriteJson(new JsonFileHashes(
-                    1,
-                    "file-hashes",
-                    source,
-                    actualOutput,
-                    algorithmName,
-                    entries.Count,
-                    entries.Sum(static entry => entry.Size),
-                    entries.Select(static entry => new JsonFileHashEntry(
-                        entry.Path, entry.Size, entry.Algorithm, entry.HashHex)).ToList()));
+                preError[index] = "not processed";
+                continue;
             }
-            else if (actualOutput is null)
+
+            string? actualOutput = outputPaths[index];
+            if (actualOutput == null || !File.Exists(actualOutput))
             {
-                foreach (FileHashEntry entry in entries)
+                continue;
+            }
+
+            if (batch.SkipExisting)
+            {
+                skip[index] = true;
+                continue;
+            }
+
+            if (!OverwritePrompt.ConfirmOverwrite(actualOutput, assumeYes, assumeNo))
+            {
+                preError[index] = "output exists";
+                if (!batch.ContinueOnError)
                 {
-                    Logger.Log($"{entry.HashHex} {entry.Path}\n");
+                    stopped = true;
                 }
             }
-            else
+        }
+
+        (JsonFileHashes? Payload, JsonReportItem Report)[] outcomes =
+            new (JsonFileHashes?, JsonReportItem)[sources.Count];
+
+        (JsonFileHashes? Payload, JsonReportItem Report) ExecuteFileHash(int index)
+        {
+            string source = sources[index];
+            string? actualOutput = outputPaths[index];
+            if (skip[index])
             {
-                Logger.Log(
-                    $"Wrote {entries.Count} file hash(es) ({algorithmName}) to {actualOutput}\n");
+                return (
+                    new JsonFileHashes(1, "file-hashes", source, actualOutput, algorithmName, 0, 0, [],
+                        Skipped: true, Error: "output exists"),
+                    new JsonReportItem(source, actualOutput, "skipped", 0, "output exists"));
             }
 
-            return 0;
+            if (preError[index] != null)
+            {
+                bool notProcessed = string.Equals(preError[index], "not processed", StringComparison.Ordinal);
+                return (
+                    null,
+                    new JsonReportItem(source, actualOutput, notProcessed ? "not_run" : "failed",
+                        notProcessed ? 0 : 1, preError[index]));
+            }
+
+            try
+            {
+                IReadOnlyList<FileHashEntry> entries =
+                    XisoReader.ComputeFileHashSidecar(source, algorithm, CollectionToken);
+                if (actualOutput is not null)
+                {
+                    string? directory = Path.GetDirectoryName(Path.GetFullPath(actualOutput));
+                    if (!string.IsNullOrEmpty(directory))
+                    {
+                        Directory.CreateDirectory(directory);
+                    }
+
+                    using StreamWriter writer = new(actualOutput, false, new UTF8Encoding(false));
+                    foreach (FileHashEntry entry in entries)
+                    {
+                        writer.Write(entry.HashHex);
+                        writer.Write(' ');
+                        writer.WriteLine(entry.Path);
+                    }
+                }
+
+                if (!batch.Json)
+                {
+                    if (actualOutput is null)
+                    {
+                        foreach (FileHashEntry entry in entries)
+                        {
+                            Logger.Log($"{entry.HashHex} {entry.Path}\n");
+                        }
+                    }
+                    else
+                    {
+                        Logger.Log(
+                            $"Wrote {entries.Count} file hash(es) ({algorithmName}) to {actualOutput}\n");
+                    }
+                }
+
+                List<JsonFileHashEntry> jsonEntries = entries
+                    .Select(static entry => new JsonFileHashEntry(
+                        entry.Path, entry.Size, entry.Algorithm, entry.HashHex))
+                    .ToList();
+                long totalBytes = entries.Sum(static entry => entry.Size);
+                return (
+                    new JsonFileHashes(1, "file-hashes", source, actualOutput, algorithmName,
+                        entries.Count, totalBytes, jsonEntries),
+                    new JsonReportItem(source, actualOutput, "ok", 0));
+            }
+            catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or
+                                           NotSupportedException or ArgumentException)
+            {
+                Logger.LogErr($"Error hashing files in {source}: {ex.Message}\n");
+                return (
+                    new JsonFileHashes(1, "file-hashes", source, actualOutput, algorithmName, 0, 0, [],
+                        Error: ex.Message),
+                    new JsonReportItem(source, actualOutput, "failed", 1, ex.Message));
+            }
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or
-                                       NotSupportedException or ArgumentException)
+
+        if (jobs > 1 && sources.Count > 1)
         {
-            Logger.LogErr($"Error hashing files in {source}: {ex.Message}\n");
-            return 1;
+            IReadOnlyList<CollectionJobResult<(JsonFileHashes? Payload, JsonReportItem Report)>> runs =
+                RunOrderedParallel(sources, jobs, (_, index) => ExecuteFileHash(index));
+            for (int index = 0; index < runs.Count; index++)
+            {
+                runs[index].Replay();
+                outcomes[index] = runs[index].Value;
+            }
         }
+        else
+        {
+            for (int index = 0; index < sources.Count; index++)
+            {
+                outcomes[index] = ExecuteFileHash(index);
+                if (batchMode && !batch.ContinueOnError &&
+                    string.Equals(outcomes[index].Report.Status, "failed", StringComparison.Ordinal))
+                {
+                    for (int rest = index + 1; rest < sources.Count; rest++)
+                    {
+                        outcomes[rest] = (null, new JsonReportItem(sources[rest], outputPaths[rest],
+                            "not_run", 0, "not processed"));
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        int exit = 0;
+        int written = 0;
+        int skippedCount = 0;
+        int failed = 0;
+        List<JsonReportItem> reportItems = new(sources.Count);
+        List<JsonFileHashes> results = new(sources.Count);
+        List<JsonReportItem> errors = [];
+        int totalFileCount = 0;
+        long totalBytesAll = 0;
+        for (int index = 0; index < sources.Count; index++)
+        {
+            JsonReportItem reportItem = outcomes[index].Report;
+            reportItems.Add(reportItem);
+            if (outcomes[index].Payload is { } payload)
+            {
+                results.Add(payload);
+                if (!string.Equals(reportItem.Status, "skipped", StringComparison.Ordinal))
+                {
+                    totalFileCount += payload.FileCount;
+                    totalBytesAll += payload.TotalBytes;
+                }
+            }
+
+            if (string.Equals(reportItem.Status, "ok", StringComparison.Ordinal))
+            {
+                written++;
+            }
+            else if (string.Equals(reportItem.Status, "skipped", StringComparison.Ordinal))
+            {
+                skippedCount++;
+            }
+            else if (string.Equals(reportItem.Status, "failed", StringComparison.Ordinal))
+            {
+                failed++;
+                exit = 1;
+                errors.Add(reportItem);
+            }
+            else if (string.Equals(reportItem.Status, "not_run", StringComparison.Ordinal))
+            {
+                exit = 1;
+            }
+        }
+
+        if (batch.ProgressJson)
+        {
+            for (int index = 0; index < reportItems.Count; index++)
+            {
+                JsonReportItem item = reportItems[index];
+                WriteProgressEvent(new JsonProgressEvent(1, "file-hashes", "item", index + 1,
+                    reportItems.Count, item.Source, item.Output, item.Status, item.ExitCode, item.Error));
+            }
+
+            WriteProgressEvent(new JsonProgressEvent(1, "file-hashes", "summary",
+                reportItems.Count, reportItems.Count,
+                Status: exit == 0 ? "ok" : "failed", ExitCode: exit == 0 ? 0 : 1));
+        }
+
+        if (!batchMode)
+        {
+            if (batch.Json || batch.ReportJson != null)
+            {
+                JsonFileHashes payload = outcomes[0].Payload ?? new JsonFileHashes(
+                    1, "file-hashes", sources[0], outputPaths[0], algorithmName, 0, 0, [],
+                    Error: outcomes[0].Report.Error);
+                WriteJsonReport(payload, batch.Json, batch.ReportJson);
+            }
+        }
+        else
+        {
+            if (batch.Json || batch.ReportJson != null)
+            {
+                WriteJsonReport(new JsonFileHashesBatch(
+                    1, "file-hashes", failed == 0 && exit == 0, totalFileCount, totalBytesAll, results,
+                    errors.Count > 0 ? errors : null), batch.Json, batch.ReportJson);
+            }
+
+            Logger.Log($"batch file-hashes: {written} written, {skippedCount} skipped, {failed} failed\n");
+        }
+
+        return exit;
     }
 
     /// <summary>
@@ -6403,22 +7447,44 @@ internal static class Program
     /// compares every entry in a <c>--petrify</c>/XboxKit <c>.hash</c> sidecar
     /// with the image. Missing or mismatched files fail the command; extra image
     /// files are reported but can be ignored with <c>--ignore-extra</c>.
+    /// <c>--batch &lt;dir&gt;</c> verifies each discovered image against its
+    /// companion sidecar (default <c>&lt;stem&gt;.hash</c>, overridable with
+    /// <c>--output-name</c>).
     /// </summary>
     private static int RunVerifyHashesMode(string[] args, int optind)
     {
-        bool json = false;
         bool ignoreExtra = false;
+        BatchOptions batch = new();
         List<string> positionals = new();
         for (int i = optind; i < args.Length; i++)
         {
             string a = args[i];
-            if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            if (BatchConversion.TryConsume(args, ref i, batch, out string? batchFlagError))
             {
-                json = true;
+                if (batchFlagError != null)
+                {
+                    Logger.LogErr($"Error: {batchFlagError}\n");
+                    return 1;
+                }
             }
             else if (string.Equals(a, "--ignore-extra", StringComparison.OrdinalIgnoreCase))
             {
                 ignoreExtra = true;
+            }
+            else if (string.Equals(a, "-q", StringComparison.Ordinal))
+            {
+                Logger.Quiet = true;
+            }
+            else if (string.Equals(a, "-Q", StringComparison.OrdinalIgnoreCase))
+            {
+                Logger.Quiet = Logger.RealQuiet = true;
+            }
+            else if (string.Equals(a, "-v", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--version", StringComparison.OrdinalIgnoreCase))
+            {
+                if (batch.Json) WriteJsonVersion();
+                else WriteVersionInfo();
+                return 0;
             }
             else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
@@ -6438,81 +7504,361 @@ internal static class Program
             }
         }
 
-        if (positionals.Count != 2)
+        if (batch.DeleteSource)
         {
-            Logger.LogErr("Error: verify-hashes requires <image> <hash-file>\n");
-            PrintUsage();
+            Logger.LogErr("Error: --delete-source is not supported with verify-hashes\n");
             return 1;
         }
 
+        if (batch.OutputName != null)
+        {
+            string? templateError = BatchConversion.ValidateTemplate(batch.OutputName);
+            if (templateError != null)
+            {
+                Logger.LogErr($"Error: {templateError}\n");
+                return 1;
+            }
+
+            if (batch.Directory == null)
+            {
+                Logger.LogErr("Error: --output-name requires --batch <directory> with verify-hashes\n");
+                return 1;
+            }
+        }
+
+        if (batch.Directory == null)
+        {
+            if (batch.Recursive)
+            {
+                Logger.LogErr("Error: --batch-recursive requires --batch <directory>\n");
+                return 1;
+            }
+
+            if (batch.SkipExisting || batch.ContinueOnError)
+            {
+                Logger.LogErr("Error: --skip-existing/--continue-on-error require --batch <directory> with verify-hashes\n");
+                return 1;
+            }
+
+            if (positionals.Count != 2)
+            {
+                Logger.LogErr("Error: verify-hashes requires <image> <hash-file>\n");
+                PrintUsage();
+                return 1;
+            }
+
+            return VerifySingle(positionals[0], positionals[1]);
+        }
+
+        if (positionals.Count > 0)
+        {
+            Logger.LogErr("Error: --batch cannot be combined with explicit image/hash paths\n");
+            return 1;
+        }
+
+        List<string> sources;
         try
         {
-            HashVerificationResult result = XisoSkeleton.VerifyHashes(positionals[0], positionals[1]);
-            bool passed = result.Mismatched == 0 && result.Missing == 0 &&
-                          (ignoreExtra || result.Extra == 0);
+            sources = BatchConversion.EnumerateSources(batch.Directory, batch.Recursive,
+                includeFirstPart: true, BatchConversion.DefaultImageExtensions);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Logger.LogErr($"Error: {HostIoDiagnostics.Describe(ex, "scanning the batch directory", batch.Directory)}\n");
+            return 1;
+        }
 
-            if (!json)
+        if (sources.Count == 0)
+        {
+            Logger.LogErr($"Error: no supported image files found in {batch.Directory}\n");
+            return 1;
+        }
+
+        List<string> hashFiles = new(sources.Count);
+        for (int index = 0; index < sources.Count; index++)
+        {
+            string source = sources[index];
+            string hashFile;
+            if (batch.OutputName != null)
             {
-                Logger.Log($"verify-hashes {positionals[0]} against {positionals[1]}:\n");
-                Logger.Log($"  Checked:    {result.Checked}\n");
-                Logger.Log($"  Matched:    {result.Matched}\n");
-                Logger.Log($"  Mismatched: {result.Mismatched}\n");
-                Logger.Log($"  Missing:    {result.Missing}\n");
-                Logger.Log($"  Extra:      {result.Extra}\n");
-                foreach (HashVerificationEntry entry in result.Entries)
-                {
-                    if (entry.Status == HashVerificationStatus.Match)
-                    {
-                        continue;
-                    }
-
-                    Logger.Log($"  {entry.Status,-10} {entry.Algorithm,-6} {entry.Path} " +
-                               $"expected={entry.ExpectedSha1 ?? "-"} actual={entry.ActualSha1 ?? "-"}\n");
-                }
-
-                Logger.Log(passed ? "Result: PASS\n" : "Result: FAIL\n");
+                hashFile = BatchConversion.OutputPath(source, batch.OutputName, "hash",
+                    appendExtension: true, index + 1);
             }
             else
             {
+                hashFile = XisoImageSource.StripImageSuffix(source) + ".hash";
+            }
+
+            hashFiles.Add(hashFile);
+        }
+
+        return VerifyBatch(sources, hashFiles);
+
+        int VerifySingle(string source, string hashFile)
+        {
+            int rc = VerifyOne(source, hashFile, out JsonHashVerification? payload, out JsonReportItem reportItem);
+            if (batch.ProgressJson)
+            {
+                WriteProgressEvent(new JsonProgressEvent(1, "verify-hashes", "item", 1, 1,
+                    source, hashFile, reportItem.Status, reportItem.ExitCode, reportItem.Error));
+                WriteProgressEvent(new JsonProgressEvent(1, "verify-hashes", "summary", 1, 1,
+                    Status: rc == 0 ? "ok" : "failed", ExitCode: rc == 0 ? 0 : 1,
+                    Error: reportItem.Error));
+            }
+
+            if ((batch.Json || batch.ReportJson != null) && payload != null)
+            {
+                WriteJsonReport(payload, batch.Json, batch.ReportJson);
+            }
+
+            return rc;
+        }
+
+        int VerifyBatch(IReadOnlyList<string> batchSources, IReadOnlyList<string> batchHashFiles)
+        {
+            (JsonHashVerification? Payload, JsonReportItem Report)[] outcomes =
+                new (JsonHashVerification?, JsonReportItem)[batchSources.Count];
+            int jobs = batch.JobsSpecified ? batch.Jobs : 1;
+            if (jobs > 1 && batchSources.Count > 1)
+            {
+                IReadOnlyList<CollectionJobResult<(JsonHashVerification? Payload, JsonReportItem Report)>> runs =
+                    RunOrderedParallel(batchSources, jobs, (source, index) =>
+                    {
+                        VerifyOne(source, batchHashFiles[index], out JsonHashVerification? payload,
+                            out JsonReportItem item);
+                        return (payload, item);
+                    });
+                for (int index = 0; index < runs.Count; index++)
+                {
+                    runs[index].Replay();
+                    outcomes[index] = runs[index].Value;
+                }
+            }
+            else
+            {
+                bool stopped = false;
+                for (int index = 0; index < batchSources.Count; index++)
+                {
+                    if (stopped)
+                    {
+                        outcomes[index] = (null,
+                            new JsonReportItem(batchSources[index], batchHashFiles[index], "not_run", 0,
+                                "not processed"));
+                        continue;
+                    }
+
+                    VerifyOne(batchSources[index], batchHashFiles[index], out JsonHashVerification? payload,
+                        out JsonReportItem item);
+                    outcomes[index] = (payload, item);
+                    if (item.ExitCode != 0 &&
+                        !string.Equals(item.Status, "skipped", StringComparison.Ordinal) &&
+                        !batch.ContinueOnError)
+                    {
+                        stopped = true;
+                    }
+                }
+            }
+
+            int exit = 0;
+            int checkedTotal = 0;
+            int matchedTotal = 0;
+            int mismatchedTotal = 0;
+            int missingTotal = 0;
+            int extraTotal = 0;
+            int passedCount = 0;
+            int failedCount = 0;
+            int skippedCount = 0;
+            List<JsonReportItem> reportItems = new(batchSources.Count);
+            List<JsonHashVerification> results = new(batchSources.Count);
+            List<JsonReportItem> errors = [];
+            for (int index = 0; index < outcomes.Length; index++)
+            {
+                JsonReportItem item = outcomes[index].Report;
+                reportItems.Add(item);
+                if (outcomes[index].Payload is { } payload)
+                {
+                    results.Add(payload);
+                    checkedTotal += payload.Checked;
+                    matchedTotal += payload.Matched;
+                    mismatchedTotal += payload.Mismatched;
+                    missingTotal += payload.Missing;
+                    extraTotal += payload.Extra;
+                }
+
+                if (string.Equals(item.Status, "ok", StringComparison.Ordinal))
+                {
+                    passedCount++;
+                }
+                else if (string.Equals(item.Status, "skipped", StringComparison.Ordinal))
+                {
+                    skippedCount++;
+                }
+                else if (string.Equals(item.Status, "failed", StringComparison.Ordinal))
+                {
+                    failedCount++;
+                    exit = 1;
+                    errors.Add(item);
+                }
+                else if (string.Equals(item.Status, "not_run", StringComparison.Ordinal))
+                {
+                    exit = 1;
+                }
+            }
+
+            if (batch.ProgressJson)
+            {
+                // Emit deterministic per-item events followed by one summary.
+                for (int itemIndex = 0; itemIndex < reportItems.Count; itemIndex++)
+                {
+                    JsonReportItem item = reportItems[itemIndex];
+                    WriteProgressEvent(new JsonProgressEvent(1, "verify-hashes", "item", itemIndex + 1,
+                        reportItems.Count, item.Source, item.Output, item.Status, item.ExitCode, item.Error));
+                }
+
+                WriteProgressEvent(new JsonProgressEvent(1, "verify-hashes", "summary",
+                    reportItems.Count, reportItems.Count,
+                    Status: exit == 0 ? "ok" : "failed", ExitCode: exit == 0 ? 0 : 1));
+            }
+
+            bool success = failedCount == 0 && exit == 0;
+            if (batch.Json || batch.ReportJson != null)
+            {
+                WriteJsonReport(new JsonHashVerificationBatch(
+                    1, "verify-hashes", success,
+                    checkedTotal, matchedTotal, mismatchedTotal, missingTotal, extraTotal,
+                    results.Count, skippedCount, results, errors.Count > 0 ? errors : null),
+                    batch.Json, batch.ReportJson);
+            }
+
+            if (!batch.Json)
+            {
+                Logger.Log($"batch verify-hashes: {passedCount} passed, {failedCount} failed, " +
+                           $"{skippedCount} skipped\n");
+            }
+
+            return exit;
+        }
+
+        int VerifyOne(string source, string hashFile, out JsonHashVerification? payload,
+            out JsonReportItem reportItem)
+        {
+            payload = null;
+            if (!File.Exists(hashFile))
+            {
+                string message = $"Hash file not found: {hashFile}";
+                if (batch.SkipExisting)
+                {
+                    Logger.Log($"skip: {source} ({hashFile} missing)\n");
+                    payload = new JsonHashVerification(1, "verify-hashes", source, hashFile, false,
+                        0, 0, 0, 0, 0, [], Skipped: true, Error: message);
+                    reportItem = new JsonReportItem(source, hashFile, "skipped", 0, message);
+                    return 0;
+                }
+
+                Logger.LogErr($"Error verifying hashes for {source}: {message}\n");
+                payload = new JsonHashVerification(1, "verify-hashes", source, hashFile, false,
+                    0, 0, 0, 0, 0, [], Error: message);
+                reportItem = new JsonReportItem(source, hashFile, "failed", 1, message);
+                return 1;
+            }
+
+            try
+            {
+                HashVerificationResult result = XisoSkeleton.VerifyHashes(source, hashFile, CollectionToken);
+                bool passed = result.Mismatched == 0 && result.Missing == 0 &&
+                              (ignoreExtra || result.Extra == 0);
                 List<JsonHashEntry> entries = result.Entries
                     .Select(static entry => new JsonHashEntry(entry.Path, entry.Status.ToString(),
                         entry.ExpectedSha1, entry.ActualSha1, entry.Algorithm))
                     .ToList();
-                WriteJson(new JsonHashVerification(1, "verify-hashes", positionals[0], positionals[1], passed,
-                    result.Checked, result.Matched, result.Mismatched, result.Missing, result.Extra, entries));
-            }
+                payload = new JsonHashVerification(1, "verify-hashes", source, hashFile, passed,
+                    result.Checked, result.Matched, result.Mismatched, result.Missing, result.Extra, entries);
+                reportItem = new JsonReportItem(source, hashFile, passed ? "ok" : "failed",
+                    passed ? 0 : 1, passed ? null : "hash verification failed");
 
-            return passed ? 0 : 1;
-        }
-        catch (Exception ex)
-        {
-            Logger.LogErr($"Error verifying hashes for {positionals[0]}: {ex.Message}\n");
-            return 1;
+                if (!batch.Json)
+                {
+                    Logger.Log($"verify-hashes {source} against {hashFile}:\n");
+                    Logger.Log($"  Checked:    {result.Checked}\n");
+                    Logger.Log($"  Matched:    {result.Matched}\n");
+                    Logger.Log($"  Mismatched: {result.Mismatched}\n");
+                    Logger.Log($"  Missing:    {result.Missing}\n");
+                    Logger.Log($"  Extra:      {result.Extra}\n");
+                    foreach (HashVerificationEntry entry in result.Entries)
+                    {
+                        if (entry.Status == HashVerificationStatus.Match)
+                        {
+                            continue;
+                        }
+
+                        Logger.Log($"  {entry.Status,-10} {entry.Algorithm,-6} {entry.Path} " +
+                                   $"expected={entry.ExpectedSha1 ?? "-"} actual={entry.ActualSha1 ?? "-"}\n");
+                    }
+
+                    Logger.Log(passed ? "Result: PASS\n" : "Result: FAIL\n");
+                }
+
+                return passed ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                Logger.LogErr($"Error verifying hashes for {source}: {ex.Message}\n");
+                payload = new JsonHashVerification(1, "verify-hashes", source, hashFile, false,
+                    0, 0, 0, 0, 0, [], Error: ex.Message);
+                reportItem = new JsonReportItem(source, hashFile, "failed", 1, ex.Message);
+                return 1;
+            }
         }
     }
 
     /// <summary>
     /// <c>verify-dat &lt;dat&gt; &lt;image&gt;... [--json]</c>: matches images
     /// against a Redump-style XML DAT by full-image size/MD5/SHA-1/CRC32 and
-    /// reports verified, ambiguous and missing entries.
+    /// reports verified, ambiguous and missing entries. Supports directory
+    /// expansion (<c>--recursive</c>/legacy <c>--batch</c>), directory batch
+    /// mode (<c>--batch &lt;dir&gt;</c>), <c>--batch-recursive</c>, parallel
+    /// <c>--jobs</c> and <c>--continue-on-error</c>.
     /// </summary>
     private static int RunVerifyDatMode(string[] args, int optind)
     {
-        bool json = false;
         bool recursive = false;
+        BatchOptions batch = new();
         List<string> positionals = [];
         for (int i = optind; i < args.Length; i++)
         {
             string a = args[i];
-            if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(a, "--batch", StringComparison.OrdinalIgnoreCase))
             {
-                json = true;
+                // Preserve the historical boolean `--batch` alias for
+                // `--recursive` while accepting the common `--batch <dir>`
+                // directory form when the next token is an existing folder.
+                if (i + 1 < args.Length && !args[i + 1].StartsWith('-') &&
+                    Directory.Exists(args[i + 1]))
+                {
+                    batch.Directory = args[++i];
+                }
+                else
+                {
+                    recursive = true;
+                }
+            }
+            else if (string.Equals(a, "--batch-recursive", StringComparison.OrdinalIgnoreCase))
+            {
+                batch.Recursive = true;
+                recursive = true;
             }
             else if (string.Equals(a, "-r", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(a, "--recursive", StringComparison.OrdinalIgnoreCase) ||
-                     string.Equals(a, "--batch", StringComparison.OrdinalIgnoreCase))
+                     string.Equals(a, "--recursive", StringComparison.OrdinalIgnoreCase))
             {
                 recursive = true;
+            }
+            else if (BatchConversion.TryConsume(args, ref i, batch, out string? batchFlagError))
+            {
+                if (batchFlagError != null)
+                {
+                    Logger.LogErr($"Error: {batchFlagError}\n");
+                    return 1;
+                }
             }
             else if (string.Equals(a, "-q", StringComparison.Ordinal))
             {
@@ -6531,7 +7877,7 @@ internal static class Program
             else if (string.Equals(a, "-v", StringComparison.OrdinalIgnoreCase) ||
                      string.Equals(a, "--version", StringComparison.OrdinalIgnoreCase))
             {
-                if (json) WriteJsonVersion();
+                if (batch.Json) WriteJsonVersion();
                 else WriteVersionInfo();
                 return 0;
             }
@@ -6547,7 +7893,22 @@ internal static class Program
             }
         }
 
-        if (positionals.Count < 2)
+        if (batch.DeleteSource || batch.OutputName != null || batch.SkipExisting)
+        {
+            Logger.LogErr("Error: --output-name/--skip-existing/--delete-source are not supported with verify-dat\n");
+            return 1;
+        }
+
+        if (batch.Directory != null)
+        {
+            if (positionals.Count != 1)
+            {
+                Logger.LogErr("Error: verify-dat --batch <dir> requires exactly one <dat> argument\n");
+                PrintUsage();
+                return 1;
+            }
+        }
+        else if (positionals.Count < 2)
         {
             Logger.LogErr("Error: verify-dat requires <dat> <image>... (at least one image)\n");
             PrintUsage();
@@ -6558,7 +7919,15 @@ internal static class Program
         List<string> images;
         try
         {
-            images = XisoDat.ExpandImageInputs(positionals.Skip(1).ToList(), recursive).ToList();
+            if (batch.Directory != null)
+            {
+                images = BatchConversion.EnumerateSources(batch.Directory, batch.Recursive,
+                    includeFirstPart: true, BatchConversion.DefaultImageExtensions);
+            }
+            else
+            {
+                images = ExpandVerifyDatInputs(positionals.Skip(1).ToList(), recursive || batch.Recursive);
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
@@ -6574,14 +7943,87 @@ internal static class Program
 
         try
         {
-            DatVerificationResult result = XisoDat.Verify(datPath, images, CollectionToken);
-            if (json)
+            IReadOnlyList<DatRom> roms = XisoDat.Parse(datPath, CollectionToken);
+            int jobs = batch.JobsSpecified ? batch.Jobs : 1;
+            IReadOnlyList<CollectionJobResult<(DatImageMatch? Match, string? Error)>> runs =
+                RunOrderedParallel<(DatImageMatch? Match, string? Error)>(images, jobs, (image, _) =>
+                {
+                    try
+                    {
+                        DatVerificationResult single = XisoDat.Verify(roms, datPath, [image], CollectionToken);
+                        return (single.Images.Count > 0 ? single.Images[0] : null, null);
+                    }
+                    catch (Exception ex)
+                    {
+                        return (null, ex.Message);
+                    }
+                });
+
+            List<DatImageMatch> matches = new(images.Count);
+            List<JsonReportItem> errors = [];
+            for (int index = 0; index < images.Count; index++)
             {
-                WriteJson(new JsonDatVerification(
+                CollectionJobResult<(DatImageMatch? Match, string? Error)> run = runs[index];
+                run.Replay();
+                string image = images[index];
+                if (run.Value.Error is not null)
+                {
+                    Logger.LogErr($"Error verifying {image}: {run.Value.Error}\n");
+                    errors.Add(new JsonReportItem(image, null, "failed", 1, run.Value.Error));
+                    if (batch.ProgressJson)
+                    {
+                        WriteProgressEvent(new JsonProgressEvent(1, "verify-dat", "item", index + 1,
+                            images.Count, image, null, "failed", 1, run.Value.Error));
+                    }
+
+                    if (!batch.ContinueOnError)
+                    {
+                        // Without --continue-on-error the historical behavior
+                        // stops at the first unreadable image.
+                        break;
+                    }
+
+                    continue;
+                }
+
+                if (run.Value.Match is { } match)
+                {
+                    matches.Add(match);
+                }
+
+                if (batch.ProgressJson)
+                {
+                    WriteProgressEvent(new JsonProgressEvent(1, "verify-dat", "item", index + 1,
+                        images.Count, image, null, "ok", 0));
+                }
+            }
+
+            HashSet<DatRom> matchedRoms = [];
+            foreach (DatImageMatch match in matches)
+            {
+                foreach (DatRom rom in match.Matches)
+                {
+                    matchedRoms.Add(rom);
+                }
+            }
+
+            List<DatRom> missing = roms.Where(rom => !matchedRoms.Contains(rom)).ToList();
+            DatVerificationResult result = new(datPath, matches, missing);
+            int exit = errors.Count == 0 && result.Passed ? 0 : 1;
+
+            if (batch.ProgressJson)
+            {
+                WriteProgressEvent(new JsonProgressEvent(1, "verify-dat", "summary", images.Count,
+                    images.Count, Status: exit == 0 ? "ok" : "failed", ExitCode: exit));
+            }
+
+            if (batch.Json || batch.ReportJson != null)
+            {
+                WriteJsonReport(new JsonDatVerification(
                     1,
                     "verify-dat",
                     datPath,
-                    result.Passed,
+                    result.Passed && errors.Count == 0,
                     result.Verified,
                     result.Missing,
                     result.Ambiguous,
@@ -6598,7 +8040,8 @@ internal static class Program
                             rom.GameName, rom.Name, rom.Size, rom.Md5, rom.Sha1, rom.Crc)).ToList()))
                         .ToList(),
                     result.MissingRoms.Select(static rom => new JsonDatRom(
-                        rom.GameName, rom.Name, rom.Size, rom.Md5, rom.Sha1, rom.Crc)).ToList()));
+                        rom.GameName, rom.Name, rom.Size, rom.Md5, rom.Sha1, rom.Crc)).ToList(),
+                    errors.Count > 0 ? errors : null), batch.Json, batch.ReportJson);
             }
             else
             {
@@ -6628,10 +8071,10 @@ internal static class Program
                 Logger.Log(
                     $"  Summary:   {result.Verified} verified, {result.Ambiguous} ambiguous, " +
                     $"{result.NotInDat} not in DAT, {result.Missing} DAT entr(y/ies) missing\n");
-                Logger.Log(result.Passed ? "Result: PASS\n" : "Result: FAIL\n");
+                Logger.Log(exit == 0 ? "Result: PASS\n" : "Result: FAIL\n");
             }
 
-            return result.Passed ? 0 : 1;
+            return exit;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or
                                        ArgumentException or NotSupportedException or System.Xml.XmlException)
@@ -6639,6 +8082,50 @@ internal static class Program
             Logger.LogErr($"Error verifying DAT: {HostIoDiagnostics.Describe(ex, "reading the DAT", datPath)}\n");
             return 1;
         }
+    }
+
+    /// <summary>
+    /// Expands <c>verify-dat</c> image/directory inputs for legacy directory
+    /// scanning. Explicit files stay in order; GOD data directories remain one
+    /// image; other directories scan supported container extensions through
+    /// <see cref="BatchConversion.EnumerateSources"/> when <paramref name="recursive"/>
+    /// is set.
+    /// </summary>
+    private static List<string> ExpandVerifyDatInputs(IReadOnlyList<string> inputs, bool recursive)
+    {
+        List<string> expanded = [];
+        foreach (string input in inputs)
+        {
+            if (File.Exists(input))
+            {
+                expanded.Add(input);
+                continue;
+            }
+
+            if (!Directory.Exists(input))
+            {
+                // Preserve missing paths so verification reports the natural error.
+                expanded.Add(input);
+                continue;
+            }
+
+            if (!recursive)
+            {
+                throw new ArgumentException(
+                    $"'{input}' is a directory; pass --recursive/--batch to scan it.", nameof(inputs));
+            }
+
+            if (GodHeader.TryReadVolume(input, out _))
+            {
+                expanded.Add(input);
+                continue;
+            }
+
+            expanded.AddRange(BatchConversion.EnumerateSources(input, recursive: true,
+                includeFirstPart: true, BatchConversion.DefaultImageExtensions));
+        }
+
+        return expanded;
     }
 
     /// <summary>
@@ -8784,10 +10271,15 @@ internal static class Program
         {
             if (conversionRc != 0)
             {
+                BatchConversion.WriteSingleReport(batch, "convert", sourcePath, outputPath, 1, "conversion failed");
                 return 1;
             }
 
-            return validation.Requested ? CliValidation.Run(validation, sourcePath, outputPath) : 0;
+            int finalRc = validation.Requested ? CliValidation.Run(validation, sourcePath, outputPath) : 0;
+            BatchConversion.WriteSingleReport(batch, "convert", sourcePath, outputPath,
+                finalRc == 0 ? 0 : finalRc == 2 ? 2 : 1,
+                finalRc == 0 ? null : finalRc == 2 ? "validation failed" : "failed");
+            return finalRc;
         }
 
         try
@@ -8881,6 +10373,8 @@ internal static class Program
         }
         catch (Exception ex)
         {
+            if (positionals.Count >= 2)
+                BatchConversion.WriteSingleReport(batch, "convert", positionals[0], positionals[1], 1, ex.Message);
             Logger.LogErr($"Error converting: {ex.Message}\n");
             return 1;
         }
@@ -8920,7 +10414,7 @@ internal static class Program
             "convert",
             batch,
             sources,
-            source => BatchConversion.OutputPath(source, batch.OutputName, format, appendExtension: true),
+            (source, index) => BatchConversion.OutputPath(source, batch.OutputName, format, appendExtension: true, index),
             (_, output) => [output],
             (source, output) =>
             {
@@ -9094,6 +10588,7 @@ internal static class Program
         }
 
         int exit = 0;
+        List<JsonReportItem> splitReportItems = [];
         foreach (string iso in positionals)
         {
             try
@@ -9102,6 +10597,8 @@ internal static class Program
                 {
                     Logger.LogErr($"Error: cannot split STFS package '{iso}'; " +
                                   "convert it to ISO first (XISOSharp convert)\n");
+                    splitReportItems.Add(new JsonReportItem(iso, null, "failed", 1,
+                        "cannot split STFS package"));
                     exit = 1;
                     continue;
                 }
@@ -9112,6 +10609,8 @@ internal static class Program
                 {
                     Logger.LogErr($"Error: cannot split '{iso}' directly: input is not a plain .iso image; " +
                                   "decompress/convert it to ISO first\n");
+                    splitReportItems.Add(new JsonReportItem(iso, null, "failed", 1,
+                        "input is not a plain .iso image"));
                     exit = 1;
                     continue;
                 }
@@ -9164,21 +10663,31 @@ internal static class Program
                 }
 
                 if (refused)
+                {
+                    splitReportItems.Add(new JsonReportItem(iso, splitBase, "failed", 1, "output collision"));
                     continue;
+                }
 
                 IReadOnlyList<string> parts = halves
                     ? XisoReader.SplitXisoHalves(iso, splitBase)
                     : XisoReader.SplitXiso(iso, splitBase, partSize);
+                splitReportItems.Add(new JsonReportItem(iso, parts.Count > 0 ? parts[0] : splitBase, "ok", 0));
                 foreach (string part in parts)
                     Logger.Log($"split: {part}\n");
             }
             catch (Exception ex)
             {
+                splitReportItems.Add(new JsonReportItem(iso, null, "failed", 1, ex.Message));
                 Logger.LogErr($"Error splitting {iso}: {ex.Message}\n");
                 exit = 1;
             }
         }
 
+        BatchConversion.WriteReport(batch, "split", splitReportItems,
+            splitReportItems.Count(static item => string.Equals(item.Status, "ok", StringComparison.Ordinal)),
+            splitReportItems.Count(static item => string.Equals(item.Status, "skipped", StringComparison.Ordinal)),
+            splitReportItems.Count(static item => !string.Equals(item.Status, "ok", StringComparison.Ordinal)),
+            0, 0);
         return exit;
     }
 
@@ -9210,7 +10719,7 @@ internal static class Program
             "split",
             batch,
             sources,
-            source => BatchConversion.OutputPath(source, batch.OutputName, "iso", appendExtension: false),
+            (source, index) => BatchConversion.OutputPath(source, batch.OutputName, "iso", appendExtension: false, index),
             (source, output) => BatchConversion.SplitTargets(source, output, partSize, halves),
             (source, output) =>
             {
@@ -10241,7 +11750,9 @@ internal static class Program
         bool batchRecursive,
         string[] args,
         int optind,
-        string? packIsoFile)
+        string? packIsoFile,
+        string[] extensions,
+        bool includeFirstPart)
     {
         if (batchDir != null)
         {
@@ -10253,26 +11764,18 @@ internal static class Program
 
             try
             {
-                // Case-insensitive *.iso matching on every platform (the SearchOption
-                // overload would be case-sensitive on Linux/macOS).
-                EnumerationOptions options = new()
-                {
-                    MatchCasing = MatchCasing.CaseInsensitive,
-                    RecurseSubdirectories = batchRecursive,
-                    AttributesToSkip = FileAttributes.None // include hidden files, like the SearchOption overload
-                };
-                List<string> isoFiles = Directory.EnumerateFiles(batchDir, "*.iso", options)
-                    .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                    .ToList();
+                List<string> isoFiles = BatchConversion.EnumerateSources(
+                    batchDir, batchRecursive, includeFirstPart, extensions);
 
                 if (isoFiles.Count == 0)
                 {
-                    Logger.LogErr($"Error: no .iso files found in {batchDir}\n");
+                    string extensionList = string.Join("/", extensions);
+                    Logger.LogErr($"Error: no {extensionList} files found in {batchDir}\n");
                     return null;
                 }
 
                 Logger.Log(
-                    $"batch: processing {isoFiles.Count} ISO file(s) from {batchDir}{(batchRecursive ? " (recursive)" : "")}\n");
+                    $"batch: processing {isoFiles.Count} image file(s) from {batchDir}{(batchRecursive ? " (recursive)" : "")}\n");
                 return isoFiles;
             }
             catch (Exception ex) when (ex is DirectoryNotFoundException or UnauthorizedAccessException or IOException)
@@ -10654,9 +12157,14 @@ internal static class Program
                                                      god-info <header|.data> [--json]
                                                                            Report GOD/SVOD volume layout, data fragments
                                                                            and XContent title metadata.
-                                                     file-hashes <image> [-o <file>] [--algorithm sha1|sha256|md5] [--json]
-                                                                           Generate a per-file hash sidecar for any
+                                                     file-hashes [--batch <dir>] [--batch-recursive] [--output-name <t>]
+                                                                       <image>... [-o <file>] [--algorithm sha1|sha256|md5]
+                                                                       [--skip-existing] [--continue-on-error] [--jobs <n>]
+                                                                       [--json] [--progress-json] [--report-json <file>]
+                                                                           Generate per-file hash sidecars for any
                                                                            supported container; verified by verify-hashes.
+                                                                           --batch/--output-name generate one sidecar per
+                                                                           image; --skip-existing skips existing sidecars.
                                                      xrd <image> [-o <out.xrd>] [--json] [--validate]
                                                                            Generate SabreTools-compatible Xbox XRD
                                                                            metadata (XGD type/wave, ringcode, XBE/XEX
@@ -10699,10 +12207,14 @@ internal static class Program
                                                                             files follow the -y/-n convention).
                                                       --filetime <image>   Show FILETIME header field (ISO-8601 + raw u64, xdvdfs compatible; 0 = 1601-01-01).
                                                       --set-filetime <image> <value>  Set FILETIME field: value may be ISO-8601 (2023-08-26T15:00:00Z), decimal raw, 0x hex, 'now', or '0'.
-                                                      --batch <dir>        Process all .iso files in <dir> instead of
-                                                                           explicit filenames (extract, list, tree, rewrite
-                                                                           (-r), audit (-V)); on compress/decompress/convert/split,
-                                                                           the verb's own inputs.
+                                                      --batch <dir>        Process supported images in <dir> instead of
+                                                                           explicit filenames (extract, --unpack, list,
+                                                                           tree, rewrite (-r), audit (-V), checksum, hash,
+                                                                           file-hashes, verify-hashes, verify-dat); mixed
+                                                                           .iso/.xiso/.img/.cso/.cci/.zar/.stfs sources are
+                                                                           accepted, with split sets collapsed to part 1.
+                                                                           On compress/decompress/convert/split, the verb's
+                                                                           own inputs are scanned.
                                                      --batch-recursive    With --batch, search subdirectories recursively.
                                                      --pack <input> [name]  Pack a directory into an ISO (name defaults
                                                                            to the directory name; may include a path),
@@ -10715,8 +12227,13 @@ internal static class Program
                                                      -x                  Extract xiso(s) (the default mode if none is given).
                                                      --unpack <file> [dest]  Unpack the whole image to <dest>, or to a
                                                                            directory named after the ISO when omitted.
+                                                                           --batch <dir> [dest] unpacks multiple images;
+                                                                           with a shared dest each image gets its own
+                                                                           folder, or use --output-name <template>.
                                                                            --jobs 1..64 copies independent files
-                                                                           in parallel (output is byte-identical).
+                                                                           in parallel (output is byte-identical; ZAR
+                                                                           runs parallel jobs; STFS accepts the flag
+                                                                           and extracts sequentially).
                                                                            -l/-t/-x/--unpack/checksum accept .zar
                                                                            archives directly (ZArchive name tree) and
                                                                            XBLA/XBLIG STFS packages (STFS file table).
@@ -10800,18 +12317,29 @@ internal static class Program
                                                                             single files and split parts). GOD output is named
                                                                             after the header title when available.
                                                                             Aliases: uncso, decso, uncci.
-                                                       checksum <image> [images...] [--silent]  Compute SHA3-256 image checksum (xdvdfs-compatible:
+                                                       checksum [--batch <dir> [--batch-recursive]] [--jobs <n>]
+                                                                     <image> [images...] [--silent] [--json] [--progress-json] [--report-json <file>]
+                                                                             Compute SHA3-256 image checksum (xdvdfs-compatible:
                                                                              SHA3-256 over sorted path bytes + file data). Output: hex tab path.
-                                                       hash <image> [images...] [--json]  Full-image CRC32/MD5/SHA-1/SHA-256/SHA3-256 in one pass.
-                                                       verify-hashes <image> <hash-file> [--ignore-extra] [--json]
+                                                       hash [--batch <dir> [--batch-recursive]] [--jobs <n>]
+                                                                 <image> [images...] [--continue-on-error] [--json] [--progress-json] [--report-json <file>]
+                                                                             Full-image CRC32/MD5/SHA-1/SHA-256/SHA3-256 in one pass.
+                                                       verify-hashes <image> <hash-file> [--ignore-extra] [--json] [--progress-json] [--report-json <file>]
+                                                       verify-hashes --batch <dir> [--batch-recursive] [--output-name <t>]
+                                                                     [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]
                                                                              Verify a --petrify/XboxKit .hash sidecar against the image;
                                                                              MD5 (32), SHA-1 (40) and SHA-256 (64) line lengths are detected.
-                                                       verify-dat <dat> <image|dir>... [--recursive|--batch] [--json]
+                                                                             --batch verifies each image against its companion <stem>.hash
+                                                                             (or the --output-name template); --skip-existing skips images
+                                                                             whose sidecar is missing.
+                                                       verify-dat <dat> <image|dir>... [--recursive|--batch [<dir>] [--batch-recursive]] [--jobs <n>] [--continue-on-error] [--json]
                                                                              Match whole images against a Redump-style XML DAT
                                                                              (plain/gzip/zip; game/machine/software rom/disk/file
                                                                              entries; size + MD5/SHA-1/CRC32); report verified,
                                                                              ambiguous, not-in-DAT and missing entries. Directories
-                                                                             scan supported images deterministically with --recursive.
+                                                                             scan supported images deterministically with --recursive;
+                                                                             --batch <dir> scans a directory directly and --continue-on-error
+                                                                             reports unreadable image errors per item.
                                                        title-info <image> [--json]  Find the root default.xbe/default.xex (or a GOD/STFS package) and report title name, title ID, region, disc, version. GOD/STFS packages also merge embedded default.xex XDBF/XSRC publisher, developer, genre, description and thumbnail fields.
                                                        split <image> [images...] [--size <bytes|half>] [--output <base>] [--batch <dir>]  Split ISO into sector-aligned
                                                                              .1.iso/.2.iso… parts (default 0xFF000000 = 4 GiB − 16 MiB FATX cap; 'half' splits in two).
@@ -10821,21 +12349,35 @@ internal static class Program
                                                                              STFS package to ISO. Existing outputs follow -y/-n.
                                                                              --batch <dir> --format iso|zar converts a whole
                                                                              directory (default format: zar).
-                                                       Batch container verbs (compress/decompress/convert/split):
-                                                       --skip-existing      With --batch, skip sources whose output exists.
-                                                       --continue-on-error  With --batch, keep going after a failed file
-                                                                            and exit 1 after the summary.
+                                                       Batch/multi-image reporting and naming:
+                                                       --skip-existing      Extract/unpack/copy-out: skip files already on
+                                                                            disk with matching sizes. Batch verbs: skip sources
+                                                                            whose output exists; verify-hashes/file-hashes skip
+                                                                            generated/existing sidecars.
+                                                       --continue-on-error  Extract/unpack/copy-out: log per-file failures
+                                                                            and continue. Batch verbs: keep converting after a
+                                                                            failed item and exit 1 after the summary; verify-dat/
+                                                                            verify-hashes/file-hashes report per-item errors.
                                                        --delete-source      With --batch and -y, delete each source after a
                                                                             successful conversion (split sets: every part).
-                                                       --jobs <n>           With --batch, run up to <n> conversions in
-                                                                            parallel (1..64; default 1). On a single-file
-                                                                            CISO or CCI compress, compress sectors with <n>
-                                                                            workers (output is byte-identical).
-                                                       --output-name <t>    With --batch, name outputs from a template:
-                                                                            {name} (source stem, split marker stripped),
-                                                                            {ext} (source extension), {format} (output format).
-                                                                            Example: "{name}.xiso.{format}". A template
-                                                                            without an extension gets the format's extension.
+                                                       --jobs <n>           Explicitly persists 1..64 workers for multi-
+                                                                            image/collection/extract operations (extract, unpack,
+                                                                            copy-out, ZAR extraction, validator, checksum, hash,
+                                                                            file-hashes, verify-hashes, verify-dat, audit/list/tree/
+                                                                            rewrite). STFS extraction and copy-in accept --jobs and
+                                                                            run sequentially. Output stays ordered/byte-identical.
+                                                       --output-name <t>    Name multi-image outputs/folders from tokens
+                                                                            {name}/{stem} (source stem, split marker stripped),
+                                                                            {index} (1-based input index), {ext} (source
+                                                                            extension), {format} (output format; "tree" for
+                                                                            extract/unpack, "hash" for hash sidecars).
+                                                                            Extract/unpack, file-hashes and verify-hashes accept
+                                                                            the template; a relative template resolves against
+                                                                            -d/--unpack dest or the source directory for sidecars.
+                                                                            Example: "{name}.xiso.{format}"; extract/unpack
+                                                                            multi-image runs with a shared destination create one
+                                                                            per-image folder and reject colliding destinations
+                                                                            before writing.
                                                        --filetime <image>             Show FILETIME header field (human-readable + raw, supports --skip-sectors).
                                                        --set-filetime <image> <value> Set FILETIME header field (value: ISO-8601, decimal raw, 0x hex, 'now', '0').
                                                        --sector-layout <image>      Show the full sector map: volume summary, per-file extents, used/free ranges.
@@ -10914,7 +12456,10 @@ internal static class Program
                                                                           overwriting them. Re-run an interrupted
                                                                           unpack to resume it. Pairs with --batch so
                                                                           an interrupted bulk run resumes instead of
-                                                                          redoing completed files.
+                                                                          redoing completed files. Batch conversions
+                                                                          and file-hashes skip sources whose complete
+                                                                          output (all split parts/sidecar) exists;
+                                                                          verify-hashes batch skips missing sidecars.
                                                      --continue-on-error  In extract, --unpack, and --copy-out modes,
                                                                           log per-file failures (uncreatable output,
                                                                           truncated data) as "Error: Failed to
@@ -10922,7 +12467,10 @@ internal static class Program
                                                                           entry instead of aborting. An uncreatable
                                                                           directory skips its subtree. The run still
                                                                           ends with a "Failed to unpack image"
-                                                                          summary and a non-zero exit code.
+                                                                          summary and a non-zero exit code. Batch
+                                                                          conversions and file-hashes/verify-hashes/
+                                                                          verify-dat report failed items and continue
+                                                                          with the remaining images.
                                                      --name-policy <p>    Extract/--unpack: reject (default; named
                                                                           error), sanitize (replace unsafe host
                                                                           characters with '_' and add ~N on
@@ -10933,12 +12481,15 @@ internal static class Program
                                                                           sanitize (replace unsupported chars with
                                                                           '_' and truncate to 42), or auto-rename
                                                                           (sanitize and add ~N on collisions).
-                                                     --jobs <n>           In extract (-x) and --unpack modes, copy
-                                                                          independent ISO/CISO/CCI and ZArchive files with
-                                                                          up to <n> workers (1..64, default 1; output is
-                                                                          byte-identical and FileAdded progress stays in
-                                                                          entry order). Multi-image checksum/hash/-V and
-                                                                          batch extract/list/tree/rewrite also parallelize.
+                                                     --jobs <n>           In extract (-x), --unpack and --copy-out modes,
+                                                                          copy independent files with up to <n> workers
+                                                                          (1..64, default 1; output is byte-identical and
+                                                                          FileAdded progress stays in entry order). ZAR
+                                                                          extraction uses parallel jobs; STFS unpack and
+                                                                          --copy-in accept the flag and run sequentially.
+                                                                          Multi-image checksum/hash/file-hashes/verify-dat/
+                                                                          verify-hashes/-V and batch extract/list/tree/
+                                                                          rewrite/validate workflows also parallelize.
                                                      --symlink-mode <m>   Link policy for -c/--pack/--copy-in/
                                                                           build-image/apply-skeleton: follow (default),
                                                                           skip or reject.
@@ -10947,13 +12498,18 @@ internal static class Program
                                                     -s                  Skip $SystemUpdate folder.
                                                     -v, --version       Print version information (XISOSharp, CCISharp,
                                                                         ZArchiveSharp, runtime, commit) and exit.
-                                                    --json              Machine-readable output for read-only modes
-                                                                        (-i, -l, -t, --checksum, --sector-layout,
-                                                                        --ranges, --filetime, --xex-info, --xbe-info,
-                                                                        validate, -v/--version). JSON goes to stdout;
-                                                                        human logs go to stderr. List/tree output is
-                                                                        {"schemaVersion":1,"command":"list","images":[...]};
-                                                                        checksum output is a "checksums" array.
+                                                    --json              Versioned (schemaVersion 1) machine-readable output
+                                                                        for read-only modes and mutating/batch verbs (extract,
+                                                                        unpack, rewrite, create, copy-in/out, repair/salvage,
+                                                                        compress/decompress/convert/split, checksum, hash,
+                                                                        file-hashes, verify-hashes/verify-dat, validate,
+                                                                        audit, -v). JSON goes to stdout; human logs go to
+                                                                        stderr. Batch reports carry success/items/counts.
+                                                    --progress-json     Emit NDJSON progress events (schemaVersion 1,
+                                                                        command, event, index/total, source/output/status/
+                                                                        exitCode/error) on stdout; human logs go to stderr.
+                                                    --report-json <f>   Write the final versioned JSON report to <f>
+                                                                        (or '-' for stdout); human logs go to stderr.
 
                                                     Validation options (validate, -c/--pack, -r, convert, build-image,
                                                     compress, decompress, rebuild, --wipe, --trim, --zar):

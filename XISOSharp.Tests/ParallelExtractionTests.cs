@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using XISOSharp.Cli;
 using XISOSharp.Models;
+using XISOSharp.TestDataGenerator;
 
 namespace XISOSharp.Tests;
 
@@ -476,11 +477,25 @@ public sealed class ParallelExtractionTests : IDisposable
     }
 
     [Fact]
-    public void Cli_JobsWithCopyOut_IsRejected()
+    public void Cli_JobsWithCopyOut_IsAccepted()
     {
         int rc = Program.Main(["--copy-out", "--jobs", "2", "game.iso", "/a.txt", "out.txt"]);
 
         Assert.Equal(1, rc);
-        Assert.Contains("--jobs is only used with", _errCapture.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("--jobs is only used with", _errCapture.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Cli_UnpackJobs_WithStfsPackage_IsAccepted()
+    {
+        string work = CreateTempDir("xiso_parallel_stfs");
+        string package = Path.Combine(work, "package");
+        SyntheticStfsPackage.Create(package, [
+            new SyntheticStfsFile("readme.txt", [1, 2, 3, 4]),
+        ]);
+        string output = Path.Combine(work, "unpacked");
+
+        Assert.Equal(0, Program.Main(["--unpack", "--jobs", "4", package, output]));
+        Assert.Equal([1, 2, 3, 4], File.ReadAllBytes(Path.Combine(output, "readme.txt")));
     }
 }

@@ -43,6 +43,15 @@ internal sealed class BatchOptions
 
     /// <summary>Never overwrite existing outputs.</summary>
     internal bool AssumeNo { get; set; }
+
+    /// <summary>Emit the final versioned JSON report on stdout.</summary>
+    internal bool Json { get; set; }
+
+    /// <summary>Emit NDJSON progress/item events on stdout.</summary>
+    internal bool ProgressJson { get; set; }
+
+    /// <summary>Optional path receiving the final JSON report (<c>-</c> means stdout).</summary>
+    internal string? ReportJson { get; set; }
 }
 
 /// <summary>
@@ -54,6 +63,14 @@ internal static class BatchConversion
 {
     /// <summary>Maximum accepted <c>--jobs</c> value.</summary>
     internal const int MaxJobs = 64;
+
+    /// <summary>
+    /// Default file extensions scanned by read-only batch verbs (ISO, CISO,
+    /// CCI, ZArchive, STFS and raw .img containers; split sets enter through
+    /// their first part).
+    /// </summary>
+    internal static readonly string[] DefaultImageExtensions =
+        [".iso", ".xiso", ".img", ".cso", ".cci", ".zar", ".stfs"];
 
     /// <summary>
     /// Consumes one batch-related argument. Returns <c>true</c> when
@@ -130,6 +147,30 @@ internal static class BatchConversion
             return true;
         }
 
+        if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+        {
+            options.Json = true;
+            return true;
+        }
+
+        if (string.Equals(a, "--progress-json", StringComparison.OrdinalIgnoreCase))
+        {
+            options.ProgressJson = true;
+            return true;
+        }
+
+        if (string.Equals(a, "--report-json", StringComparison.OrdinalIgnoreCase))
+        {
+            if (i + 1 >= args.Length)
+            {
+                error = "--report-json requires a file path or '-'";
+                return true;
+            }
+
+            options.ReportJson = args[++i];
+            return true;
+        }
+
         return false;
     }
 
@@ -175,8 +216,8 @@ internal static class BatchConversion
 
     /// <summary>
     /// Returns the first unknown <c>{token}</c> in an output-name template, or
-    /// <c>null</c> when every token is one of <c>{name}</c>, <c>{ext}</c> or
-    /// <c>{format}</c>.
+    /// <c>null</c> when every token is one of <c>{name}</c>, <c>{stem}</c>,
+    /// <c>{index}</c>, <c>{ext}</c> or <c>{format}</c>.
     /// </summary>
     internal static string? ValidateTemplate(string template)
     {
@@ -194,11 +235,13 @@ internal static class BatchConversion
 
             string token = template[(i + 1)..end];
             if (!token.Equals("name", StringComparison.OrdinalIgnoreCase) &&
+                !token.Equals("stem", StringComparison.OrdinalIgnoreCase) &&
+                !token.Equals("index", StringComparison.OrdinalIgnoreCase) &&
                 !token.Equals("ext", StringComparison.OrdinalIgnoreCase) &&
                 !token.Equals("format", StringComparison.OrdinalIgnoreCase))
             {
                 return $"--output-name has unknown placeholder '{{{token}}}' " +
-                       "(supported: {name}, {ext}, {format})";
+                       "(supported: {name}, {stem}, {index}, {ext}, {format})";
             }
 
             i = end;
@@ -208,15 +251,19 @@ internal static class BatchConversion
     }
 
     /// <summary>
-    /// Expands <c>{name}</c> (source stem with a <c>.1</c> split marker and
-    /// container extension stripped), <c>{ext}</c> (source extension without
-    /// the dot) and <c>{format}</c> (output extension).
+    /// Expands <c>{name}</c>/<c>{stem}</c> (source stem with a <c>.1</c> split
+    /// marker and container extension stripped), <c>{index}</c> (1-based input
+    /// index), <c>{ext}</c> (source extension without the dot) and
+    /// <c>{format}</c> (output format extension).
     /// </summary>
-    internal static string ExpandTemplate(string template, string sourcePath, string format)
+    internal static string ExpandTemplate(string template, string sourcePath, string format, int index = 1)
     {
         string extension = Path.GetExtension(sourcePath).TrimStart('.');
+        string stem = BaseName(sourcePath);
         return template
-            .Replace("{name}", BaseName(sourcePath), StringComparison.OrdinalIgnoreCase)
+            .Replace("{name}", stem, StringComparison.OrdinalIgnoreCase)
+            .Replace("{stem}", stem, StringComparison.OrdinalIgnoreCase)
+            .Replace("{index}", index.ToString(CultureInfo.InvariantCulture), StringComparison.OrdinalIgnoreCase)
             .Replace("{ext}", extension, StringComparison.OrdinalIgnoreCase)
             .Replace("{format}", format, StringComparison.OrdinalIgnoreCase);
     }
@@ -227,7 +274,8 @@ internal static class BatchConversion
     /// gets <c>.<paramref name="format"/></c> when
     /// <paramref name="appendExtension"/> is set.
     /// </summary>
-    internal static string OutputPath(string sourcePath, string? template, string format, bool appendExtension)
+    internal static string OutputPath(string sourcePath, string? template, string format, bool appendExtension,
+        int index = 1)
     {
         string directory = Path.GetDirectoryName(sourcePath) ?? string.Empty;
         string name;
@@ -239,7 +287,7 @@ internal static class BatchConversion
         }
         else
         {
-            name = ExpandTemplate(template, sourcePath, format);
+            name = ExpandTemplate(template, sourcePath, format, index);
             if (appendExtension && string.IsNullOrEmpty(Path.GetExtension(name)))
                 name += "." + format;
         }
@@ -439,7 +487,7 @@ internal static class BatchConversion
         string verb,
         BatchOptions options,
         IReadOnlyList<string> sources,
-        Func<string, string> outputFor,
+        Func<string, int, string> outputFor,
         Func<string, string, IReadOnlyList<string>> targetsFor,
         Func<string, string, int> worker,
         Func<string, string, string?>? guard = null,
@@ -459,9 +507,10 @@ internal static class BatchConversion
         HashSet<string> targetSet = new(StringComparer.OrdinalIgnoreCase);
         List<BatchItem> plan = new(sources.Count);
 
-        foreach (string source in sources)
+        for (int sourceIndex = 0; sourceIndex < sources.Count; sourceIndex++)
         {
-            string output = outputFor(source);
+            string source = sources[sourceIndex];
+            string output = outputFor(source, sourceIndex + 1);
 
             string? refusal = guard?.Invoke(source, output);
             if (refusal != null)
@@ -495,7 +544,7 @@ internal static class BatchConversion
                 targetSet.Add(Path.GetFullPath(target));
             }
 
-            plan.Add(new BatchItem(source, output));
+            plan.Add(new BatchItem(sourceIndex, source, output));
         }
 
         if (options.DeleteSource)
@@ -521,7 +570,9 @@ internal static class BatchConversion
         int failed = 0;
         int failedValidation = 0;
         int deleted = 0;
+        bool cancelled = false;
         List<BatchItem> ready = new(plan.Count);
+        JsonReportItem?[] itemReports = new JsonReportItem?[plan.Count];
 
         foreach (BatchItem item in plan)
         {
@@ -537,6 +588,7 @@ internal static class BatchConversion
             if (complete && options.SkipExisting)
             {
                 skipped++;
+                itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "skipped", 0, "output exists");
                 Logger.Log($"{verb}: {Path.GetFileName(item.Source)} -> " +
                            $"{Path.GetFileName(item.Output)} [SKIP] output exists\n");
                 continue;
@@ -547,6 +599,7 @@ internal static class BatchConversion
                 if (options.AssumeNo)
                 {
                     skipped++;
+                    itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "skipped", 0, "output exists");
                     Logger.Log($"{verb}: {Path.GetFileName(item.Source)} -> " +
                                $"{Path.GetFileName(item.Output)} [SKIP] output exists\n");
                     continue;
@@ -565,6 +618,8 @@ internal static class BatchConversion
                 if (!confirmed)
                 {
                     failed++;
+                    itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "failed", 1,
+                        "output exists");
                     Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} [FAIL] output exists\n");
                     if (!options.ContinueOnError)
                         break;
@@ -579,6 +634,7 @@ internal static class BatchConversion
         {
             int parallelConverted = 0;
             int parallelFailed = 0;
+            int abortedOnFailure = 0;
             using CancellationTokenSource cancellation = new();
             try
             {
@@ -600,16 +656,23 @@ internal static class BatchConversion
                             }
 
                             if (!options.ContinueOnError)
+                            {
                                 // Parallel.ForEach returns only after every iteration
                                 // finishes, so the CTS is still alive here.
+                                // ReSharper disable once AccessToModifiedClosure
+                                Volatile.Write(ref abortedOnFailure, 1);
                                 // ReSharper disable once AccessToDisposedClosure
                                 cancellation.Cancel();
+                            }
                         }
                     });
             }
             catch (OperationCanceledException)
             {
-                // First failure without --continue-on-error stopped the run.
+                // A failure without --continue-on-error cancels the loop; that
+                // is not a user cancellation and must be reported as a failed
+                // run with not_run items instead of a cancelled run.
+                cancelled = Volatile.Read(ref abortedOnFailure) == 0;
             }
 
             converted += parallelConverted;
@@ -632,16 +695,79 @@ internal static class BatchConversion
                         failedValidation++;
                     }
 
+                    if (string.Equals(itemReports[item.Index]?.Status, "cancelled", StringComparison.Ordinal))
+                    {
+                        cancelled = true;
+                        break;
+                    }
+
                     if (!options.ContinueOnError)
                         break;
                 }
             }
         }
 
+        List<JsonReportItem> reportItems = new(plan.Count);
+        for (int index = 0; index < plan.Count; index++)
+        {
+            BatchItem item = plan[index];
+            reportItems.Add(itemReports[item.Index] ??
+                            new JsonReportItem(item.Source, item.Output, cancelled ? "cancelled" : "not_run",
+                                cancelled ? 1 : 0, cancelled ? "canceled" : "not processed"));
+        }
+
+        bool success = failed == 0 && !cancelled;
+        JsonBatchReport report = new(
+            1,
+            verb,
+            success,
+            cancelled,
+            cancelled ? "canceled" : null,
+            plan.Count,
+            converted,
+            skipped,
+            failed,
+            failedValidation,
+            deleted,
+            reportItems);
+
+        if (options.ProgressJson)
+        {
+            for (int index = 0; index < reportItems.Count; index++)
+            {
+                JsonReportItem item = reportItems[index];
+                Program.WriteProgressEvent(new JsonProgressEvent(
+                    1,
+                    verb,
+                    "item",
+                    index + 1,
+                    reportItems.Count,
+                    item.Source,
+                    item.Output,
+                    item.Status,
+                    item.ExitCode,
+                    item.Error));
+            }
+
+            Program.WriteProgressEvent(new JsonProgressEvent(
+                1,
+                verb,
+                "summary",
+                reportItems.Count,
+                reportItems.Count,
+                Status: success ? "ok" : "failed",
+                ExitCode: success ? 0 : 1,
+                Error: cancelled ? "canceled" : null));
+        }
+
+        Program.WriteJsonReport(report, options.Json, options.ReportJson);
+
         string summary = $"batch {verb}: {converted} converted, {skipped} skipped, {failed} failed";
         if (options.DeleteSource)
             summary += $", {deleted} deleted";
         Logger.Log(summary + "\n");
+        if (cancelled)
+            return 1;
         return failed == 0 ? 0 : failedValidation == failed ? 2 : 1;
 
         int Execute(BatchItem item)
@@ -655,6 +781,8 @@ internal static class BatchConversion
                 int rc = worker(item.Source, item.Output);
                 if (rc != 0)
                 {
+                    itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "failed", 1,
+                        $"exit code {rc}");
                     Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} [FAIL] exit code {rc}\n");
                     DeleteFailedOutputs(item);
                     return 1;
@@ -665,26 +793,39 @@ internal static class BatchConversion
                     int validationRc = validate(item.Source, item.Output);
                     if (validationRc != 0)
                     {
+                        int normalizedRc = validationRc == 2 ? 2 : 1;
+                        itemReports[item.Index] = new JsonReportItem(item.Source, item.Output,
+                            "validation_failed", normalizedRc, "validation failed");
                         Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} -> " +
                                       $"{Path.GetFileName(item.Output)} [FAIL] validation failed\n");
                         DeleteFailedOutputs(item);
-                        return validationRc == 2 ? 2 : 1;
+                        return normalizedRc;
                     }
                 }
 
                 if (options.DeleteSource && !TryDeleteSource(item.Source, out string? deleteError))
                 {
-                    Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} [FAIL] converted but " +
-                                  $"could not delete source: {deleteError}\n");
+                    string deleteMessage = $"converted but could not delete source: {deleteError}";
+                    itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "failed", 1,
+                        deleteMessage);
+                    Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} [FAIL] {deleteMessage}\n");
                     return 1;
                 }
 
+                itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "ok", 0);
                 Logger.Log($"{verb}: {Path.GetFileName(item.Source)} -> " +
                            $"{Path.GetFileName(item.Output)} [OK]\n");
                 return 0;
             }
+            catch (OperationCanceledException)
+            {
+                itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "cancelled", 1,
+                    "canceled");
+                return 1;
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                itemReports[item.Index] = new JsonReportItem(item.Source, item.Output, "failed", 1, ex.Message);
                 Logger.LogErr($"{verb}: {Path.GetFileName(item.Source)} [FAIL] {ex.Message}\n");
                 DeleteFailedOutputs(item);
                 return 1;
@@ -745,6 +886,73 @@ internal static class BatchConversion
         }
     }
 
+    /// <summary>
+    /// Emits a versioned single-operation report for non-batch mutating verbs.
+    /// </summary>
+    internal static void WriteSingleReport(BatchOptions options, string verb, string? source, string? output,
+        int exitCode, string? error = null)
+    {
+        bool success = exitCode == 0;
+        string status = success ? "ok" : exitCode == 2 ? "validation_failed" : "failed";
+        WriteReport(options, verb,
+            [new JsonReportItem(source ?? string.Empty, output, status, exitCode, success ? null : error)],
+            success ? 1 : 0, 0, success ? 0 : 1, !success && exitCode == 2 ? 1 : 0, 0, false,
+            success ? null : error);
+    }
+
+    internal static void WriteReport(BatchOptions options, string verb, IReadOnlyList<JsonReportItem> items,
+        int converted, int skipped, int failed, int failedValidation, int deleted, bool cancelled = false,
+        string? error = null)
+    {
+        if (!options.Json && !options.ProgressJson && options.ReportJson is null)
+            return;
+
+        bool success = failed == 0 && !cancelled && error is null;
+        JsonBatchReport report = new(
+            1,
+            verb,
+            success,
+            cancelled,
+            error,
+            items.Count,
+            converted,
+            skipped,
+            failed,
+            failedValidation,
+            deleted,
+            [.. items]);
+        if (options.ProgressJson)
+        {
+            for (int index = 0; index < items.Count; index++)
+            {
+                JsonReportItem item = items[index];
+                Program.WriteProgressEvent(new JsonProgressEvent(
+                    1,
+                    verb,
+                    "item",
+                    index + 1,
+                    items.Count,
+                    item.Source,
+                    item.Output,
+                    item.Status,
+                    item.ExitCode,
+                    item.Error));
+            }
+
+            Program.WriteProgressEvent(new JsonProgressEvent(
+                1,
+                verb,
+                "summary",
+                items.Count,
+                items.Count,
+                Status: success ? "ok" : "failed",
+                ExitCode: success ? 0 : 1,
+                Error: error));
+        }
+
+        Program.WriteJsonReport(report, options.Json, options.ReportJson);
+    }
+
     /// <summary>One source/output pair in a batch plan.</summary>
-    private readonly record struct BatchItem(string Source, string Output);
+    private readonly record struct BatchItem(int Index, string Source, string Output);
 }

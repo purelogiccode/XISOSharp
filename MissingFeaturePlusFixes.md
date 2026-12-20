@@ -827,7 +827,9 @@ implementation is needed**.
 - **`STF-02`:** CLI STFS extraction currently passes `progress: null` to
   `ExtractTo` and rejects `--continue-on-error`; wire `StfsProgress` into
   `IProgress<ProgressInfo>`, verify cancellation throughout `ExtractTo` and
-  document or close `--continue-on-error`/`--jobs` gaps (`CLI-03`). Note
+  document or close `--continue-on-error`/`--jobs` gaps (`CLI-03`: `--jobs` is
+  now accepted by CLI extract/unpack and runs sequentially; `--continue-on-error`
+  remains rejected). Note
   `ExtractTo` is whole-call and throws on the first unsafe/truncated entry;
   per-entry recovery or parallel extraction would require upstream StfsSharp
   support (do not fake it in XISOSharp).
@@ -967,7 +969,16 @@ schema examples. This helps archival users repair missing/malformed sidecars.
 | `CLI-06` | `--file-time`/`--deterministic` on directory `compress` and batch-equivalent controls | Partial | P2 |
 | `CLI-07` | Optional compatibility alias/policy flags (`-o[ffset]` style, charset, progress verbosity) | Enhancement | P3 |
 
-### `CLI-01` — Multi-image extract/unpack naming
+### `CLI-01` - Multi-image extract/unpack naming
+
+- **Status (2026-12-20): Implemented.** `--output-name <template>` is accepted
+  by extract and `--unpack` with `{name}`/`{stem}`, `{index}`, `{ext}` and
+  `{format}` (`tree` for extraction folders). Multiple images sharing a `-d` or
+  `--unpack` destination default to one `<dest>/<stem>` folder per image;
+  duplicate, nested, existing-file and input-colliding destinations are rejected
+  before writing. Single-image extraction keeps writing directly into the
+  explicit destination, and `--unpack --batch <dir> [dest]` supports multi-image
+  unpacking (including ZAR/STFS containers).
 
 Currently an explicit single destination cannot safely extract multiple images
 without collision risk. Add `--output-name <template>` support for
@@ -976,7 +987,18 @@ extract/`--unpack` (and possibly list/tree/hash outputs) with tokens such as
 per-image folders. Validate collisions before writing and preserve existing
 single-image behavior.
 
-### `CLI-02` — Machine-readable output for all operations
+### `CLI-02` - Machine-readable output for all operations
+
+- **Status (2026-12-20): Implemented.** Added versioned (`schemaVersion: 1`)
+  JSON reports and NDJSON progress events via `--json`, `--progress-json` and
+  `--report-json <file|->` across batch container verbs (single and batch),
+  extract/unpack/rewrite/create/copy/mutation/repair/salvage/audit, validate,
+  checksum/hash/file-hashes/verify-hashes/verify-dat and the existing read-only
+  metadata verbs. Reports include per-item status/error/skip/cancellation fields,
+  batch conversion skips/failures/validation counts and `errors` arrays for
+  collection verbs; human logs, prompts and errors stay on stderr. Schema
+  versioning and golden contract tests were added (`CliBatchReportingTests.cs`,
+  docs/cli.md JSON output).
 
 `--json` currently applies only to read-only modes; mutating/batch verbs reject
 it. Add versioned JSON/NDJSON reporting (`--json`, `--progress-json`, or
@@ -984,7 +1006,16 @@ it. Add versioned JSON/NDJSON reporting (`--json`, `--progress-json`, or
 validation reports, checksums and container conversions, while keeping human
 logs on stderr. Document schema versioning and golden tests.
 
-### `CLI-03` — Parallelism gaps
+### `CLI-03` - Parallelism gaps
+
+- **Status (2026-12-20): Implemented.** ZArchive extraction already honors
+  parallel file jobs; STFS extraction now accepts `--jobs 1..64` (sequential,
+  because upstream `StfsPackage.ExtractTo` is whole-call) and `--copy-out`
+  accepts `--jobs` for parallel directory copies. `--jobs` is exposed
+  consistently for extract/unpack/copy-out/ZAR extraction/STFS/copy-in,
+  checksum/hash/file-hashes/verify-dat/verify-hashes and validation workflows,
+  with ordered byte-identical output. `--continue-on-error` for STFS remains
+  documented as an upstream all-or-nothing limitation (not faked).
 
 `--jobs` is rejected for ZArchive extraction and STFS extraction, and directory
 copy-in/other new paths have no parallel/progress story. Add safe parallel
@@ -992,7 +1023,19 @@ copy/extract support where independent (with deterministic output/log order),
 and expose `--jobs 1..64` consistently across extract, unpack, copy-in/copy-out,
 ZAR extraction, STFS extraction and hash/validate workflows.
 
-### `CLI-04` — Batch coverage
+### `CLI-04` - Batch coverage
+
+- **Status (2026-12-20): Implemented.** Batch/mixed-container discovery now
+  scans `.iso`/`.xiso`/`.img`/`.cso`/`.cci`/`.zar`/`.stfs` deterministically
+  (split sets collapse to `.1`; `.N.zar` stays ordinary) for verify-dat,
+  verify-hashes, file-hashes, hash, checksum, main extract/unpack/list/tree/
+  rewrite/audit and container verbs. `verify-hashes --batch <dir>` verifies
+  companion sidecars with `--output-name`/`--skip-existing`/`--continue-on-error`
+  and `--jobs`; `file-hashes` adds multi-image/batch mode, output templates,
+  skip-existing, continue-on-error and jobs; `verify-dat` adds `--batch <dir>`,
+  `--batch-recursive`, `--jobs` and per-image error reporting; checksum/hash add
+  recursive batch scanning, jobs and JSON `errors`. Exact extension and
+  offset-rule behavior is documented in `docs/cli.md`.
 
 Extend batch discovery/recursive processing and input filtering to
 `verify-dat`, `verify-hashes`, `file-hashes`, `hash`, `checksum`, and mixed
@@ -1152,6 +1195,16 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-20 (tenth): `CLI-01` multi-image extract/unpack
+  destination policy and `--output-name` tokens (`{name}`/`{stem}`/`{index}`/
+  `{ext}`/`{format}`) with pre-write collision checks; `CLI-02` versioned
+  JSON/NDJSON reporting (`--json`, `--progress-json`, `--report-json`) for
+  batch/mutating/collection/validation operations with stderr-only human logs
+  and schema versioning docs/golden tests; `CLI-03` STFS `--jobs` acceptance,
+  parallel copy-out, and consistent jobs coverage; `CLI-04` mixed-container
+  batch discovery plus batch/output-name/skip/continue/jobs support for
+  checksum, hash, file-hashes, verify-hashes and verify-dat. Tests:
+  `CliBatchReportingTests.cs` plus updated CLI docs/help/man/completions.
 - Backlog pass 2026-12-19 (ninth): `API-01` stream/device overload matrix
   (writer/rewrite/skeleton/splitter/redump/ZAR/patcher/checksum/DAT/disc/
   validator helpers), `API-02` `VirtualXisoBlockDevice` in-memory virtual XISO

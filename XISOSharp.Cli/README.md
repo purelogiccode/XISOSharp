@@ -124,11 +124,12 @@ XISOSharp compress|cso|cci <sourceDir|image> [output] [--format cso|cci]
     [--ciso-level 0..9] [--ciso-version 1|2|auto] [--ciso-split bytes]
     [--cci-level 0..12] [--cci-split bytes] [--batch <dir>] [--jobs <n>]
 XISOSharp decompress|uncso|decso|uncci <cso|cci|god> [output.iso] [--batch <dir>]
-XISOSharp checksum [--silent] <image> [images...]
-XISOSharp hash <image> [images...] [--json]
+XISOSharp checksum [--batch <dir> [--batch-recursive]] [--jobs <n>] [--silent] <image> [images...]
+XISOSharp hash [--batch <dir> [--batch-recursive]] [--jobs <n>] [--continue-on-error] <image> [images...] [--json]
 XISOSharp verify-hashes <image> <hash-file> [--ignore-extra] [--json]
-XISOSharp verify-dat <dat> <image> [images...] [--json]
-XISOSharp file-hashes <image> [-o <file>] [--algorithm sha1|sha256|md5] [--json]
+XISOSharp verify-hashes --batch <dir> [--batch-recursive] [--output-name <template>] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]
+XISOSharp verify-dat <dat> <image|dir>... [--recursive|--batch [<dir>]] [--jobs <n>] [--continue-on-error] [--json]
+XISOSharp file-hashes [--batch <dir>] [--output-name <template>] <image>... [-o <file>] [--algorithm sha1|sha256|md5] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]
 XISOSharp xrd <image> [-o <out.xrd>] [--json] [--validate]
 XISOSharp disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--skip-sectors <n>]
 XISOSharp dmi-info <file>... [--json] [--recursive]
@@ -157,7 +158,7 @@ printed and the tool exits 1.
 | `-c <dir> [name]` | Create an ISO from `<dir>` (optional `name` overrides output, may include a path; repeatable) |
 | `--pack <input> [name]` | Pack a directory into an ISO, or repack an existing ISO in place (rewrite) |
 | `-x` | Extract xiso(s) (explicit; the default mode) |
-| `--unpack <file> [dest]` | Unpack the whole image (auto-named `./<game>/` when dest omitted). XBLA/XBLIG STFS packages unpack through their file table |
+| `--unpack <file> [dest]` | Unpack the whole image (auto-named `./<game>/` when dest omitted). Supports `--batch <dir> [dest]` and `--output-name <template>` for multi-image unpacking. XBLA/XBLIG STFS packages unpack through their file table (`--jobs` accepted, sequential) |
 | `-l` | List top-level entries (non-recursive); also `.zar` and XBLA/XBLIG STFS packages |
 | `-t` | Tree — recursive listing with full paths, sizes, totals (ISO, `.zar`, STFS) |
 | `-i <file> [path]` | Volume info + directory entry metadata (sector, size, attributes) |
@@ -178,8 +179,8 @@ printed and the tool exits 1.
 | `-r` | Rewrite as optimized ISO (byte-identical to `extract-xiso -r`) |
 | `validate <src> <out>` | Validate conversion between two trees (+ `--validate*` flags; mismatch exits 2). Both sides accept ISO, CISO/CCI (single or split), split ISO sets, GOD, STFS packages, `.zar` and host directories |
 | `checksum [images...]` / `--checksum` | SHA3-256 deterministic image checksum (`--silent` → hex only); ISO/ZAR/STFS tree hashes compare equal |
-| `verify-dat <dat> <image\|dir>... [--recursive\|--batch]` | Plain/gzip/zip Redump/No-Intro/Logiqx XML DAT verification (`rom`/`disk`/`file`, namespaces, size + MD5/SHA-1/CRC32); reports verified/ambiguous/not-in-DAT/missing entries, `--json`; directories scan supported images deterministically |
-| `file-hashes <image>` | Generate a per-file sidecar for ISO/split/CISO/CCI/GOD/STFS/ZAR (`--algorithm sha1\|sha256\|md5`, `-o <file>`, `--json`) |
+| `verify-dat <dat> <image\|dir>... [--recursive\|--batch [<dir>]]` | Plain/gzip/zip Redump/No-Intro/Logiqx XML DAT verification (`rom`/`disk`/`file`, namespaces, size + MD5/SHA-1/CRC32); reports verified/ambiguous/not-in-DAT/missing entries, `--json`; directories scan supported images deterministically; `--batch <dir>`, `--jobs` and `--continue-on-error` report per-image errors |
+| `file-hashes <image>...` | Generate per-file sidecars for ISO/split/CISO/CCI/GOD/STFS/ZAR (`--algorithm sha1\|sha256\|md5`, `-o <file>`, `--json`); `--batch <dir>`, `--output-name <template>`, `--skip-existing`, `--continue-on-error`, `--jobs` |
 | `xrd <image> [-o <out.xrd>]` | Generate SabreTools-compatible XRD archival metadata (XGD type/wave, ringcode, XBE/XEX certificate, image/file/directory hashes and tables; `--validate`, `--json`; flag form `--xrd <out.xrd> <image>`) |
 | `disc-info <image>` | XGD/Redump layout inspector: XGD type/wave, video/game partitions, PFI layer break, security sectors, DMI/SS sidecar parsing and cross-validation warnings (`--json`, `--sectors`, `--dmi`, `--ss`, `--skip-sectors`) |
 | `dmi-info <file>` / `ss-info <file>` | Parse DMI or full security-sector metadata (`--json`, `--recursive`; `ss-info --sectors-out <file>` exports `sectors.txt`) |
@@ -191,13 +192,13 @@ printed and the tool exits 1.
 | `title-info <image> [--json]` | Root `default.xbe`, `default.xex` or `default_mp.xbe` title metadata (name, ID, region, disc, version); Xbox 360 XDBF adds publisher/developer/genre/description/thumbnail presence. A GOD header or its `.data` folder, or a single-file XBLA/XBLIG STFS package, reports `XContent` name/ID/disc metadata |
 | `stfs-info <package> [--validate] [--json]` | STFS package layout (`StfsPackageInfo`: blocks, file table, read-only format, file/directory counts, total size), XContent title fields and optional structured `StfsValidationReport` |
 | `god-info <header\|.data> [--json]` | GOD/SVOD volume layout (`GodVolumeInfo`: header/data paths, data files/blocks, starting block, enhanced GDF, length, parts) plus XContent title metadata |
-| `verify-hashes <image> <hash-file>` | Verify `--petrify`/`file-hashes` sidecars; MD5 (32), SHA-1 (40) and SHA-256 (64) digests are auto-detected |
+| `verify-hashes <image> <hash-file>` | Verify `--petrify`/`file-hashes` sidecars; MD5 (32), SHA-1 (40) and SHA-256 (64) digests are auto-detected. `--batch <dir> [--output-name <template>]` verifies companion sidecars; `--skip-existing` treats missing sidecars as skipped; `--continue-on-error`/`--jobs` supported |
 | `split` / `join` (`joinsplit`) | Split into `<base>.1.iso`… parts / reassemble (`--size`, `--output`, `--batch`; default size `0xFF000000`, 4 GiB − 16 MiB) |
 | `--filetime <image>` / `--set-filetime <image> <value>` | Show / set the FILETIME volume field |
 | `--sector-layout <image>` | Full sector map: volume summary, per-file extents, used/free ranges |
 | `--ranges <image>` | System (bone) vs file sector ranges (inclusive spans) |
 | `--is-optimized <image>` | Print whether the image carries the optimized tag (supports `--skip-sectors`) |
-| `--batch <dir>` (+ `--batch-recursive`) | Process all `.iso` in `<dir>` (extract/list/tree/rewrite/audit), or the verb's inputs (`compress`/`decompress`/`convert`/`split`) |
+| `--batch <dir>` (+ `--batch-recursive`) | Process supported images (`.iso`/`.xiso`/`.img`/`.cso`/`.cci`/`.zar`/`.stfs`, split sets collapsed to `.1`) for extract/`--unpack`/list/tree/rewrite/audit/checksum/hash/file-hashes/verify-hashes/verify-dat, or the verb's inputs (`compress`/`decompress`/`convert`/`split`) |
 | `compress` (`cso`, `cci`) / `decompress` (`uncso`, `decso`, `uncci`) | CISO v2 LZ4 (default) / v1 DEFLATE, CCI LZ4 and GOD/SVOD round-trip (`--format`, `--ciso-*`, `--cci-*`, `--batch`) |
 | `convert` | ZArchive to ISO / ISO to ZArchive / GOD to ISO, CCI or CISO (`--batch --format iso\|zar` for whole directories) |
 | `build-image` / `image-spec` | xdvdfs-parity ordered packing from globs / TOML spec generation |
@@ -220,18 +221,18 @@ printed and the tool exits 1.
 | `-s` | Skip `$SystemUpdate` folder (create: implies `-X "**/$SystemUpdate/**"`) |
 | `-v`, `--version` | Print the version banner plus XISOSharp/CCISharp/ZArchiveSharp/runtime/commit details and exit |
 | `-X <glob>` | Create mode only: exclude files/dirs by glob (repeatable; `/` separator, case-insensitive) |
-| `--skip-sectors N` | Filesystem starts N sectors into the file (Redump video partition); extract/list/tree/rewrite/unpack/filetime |
+| `--skip-sectors N` | Filesystem starts N sectors into the file (Redump video partition); extract/list/tree/rewrite/unpack/filetime; not checksum/hash/file-hashes/verify-hashes/verify-dat/container conversions |
 | `--prepend-sectors N` | Write N empty sectors before the filesystem (create/rewrite) |
 | `--layout <file>` | Create/`--pack`/`build-image`: pack at fixed sectors from a `--sector-layout --json` file or a `path=sector` text spec; unlisted entries are first-fit |
 | `--preserve-attrs` | Rewrite: keep source RO/HID/SYS/NOR bits instead of DIR/ARC defaults |
 | `--file-time <value>` | Fixed volume FILETIME on create/pack/build-image and directory `compress` (ISO-8601, decimal, `0x` hex, `now`, `0` = deterministic) |
 | `--deterministic` | Alias for `--file-time 0`; accepted for create, `--pack`, rewrite, directory `compress` and `build-image` |
 | `--strict-names` | Fail before writing when a component exceeds the Xbox 42-character limit or is outside Latin-1 (default warns). Conflicts with create `--name-policy sanitize\|auto-rename` |
-| `--skip-existing` | Extract/unpack/copy-out: skip files already on disk with matching sizes (resume). Batch verbs: skip sources whose output exists |
-| `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure |
+| `--skip-existing` | Extract/unpack/copy-out: skip files already on disk with matching sizes (resume). Batch conversions/file-hashes: skip sources whose complete output/sidecar exists; verify-hashes batch skips missing sidecars |
+| `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure; file-hashes/verify-hashes/verify-dat report per-item errors |
 | `--name-policy <p>` | Extract/unpack: `reject` (default), `sanitize` (collision-safe `~N`), `skip` (omit unsafe entry/subtree). Create/pack/copy-in: `warn` (default), `sanitize` (replace unsupported chars with `_`, truncate to 42 preserving extension), `auto-rename` (sanitize + collision-safe `~N`). |
 | `--delete-source` | Batch verbs only: delete each source after a successful conversion (requires `-y`; refused with `-n`; split sets delete every part) |
-| `--output-name <template>` | Batch verbs only: name outputs from `{name}`, `{ext}` and `{format}` (e.g. `"{name}.xiso.{format}"`) |
+| `--output-name <template>` | Name multi-image outputs/folders from `{name}`/`{stem}`, `{index}`, `{ext}` and `{format}` (`tree` for extract/unpack, `hash` for sidecars, output extension for conversions; e.g. `"{name}.xiso.{format}"`). Extract/unpack multi-image runs with a shared destination create one per-image folder and reject colliding destinations before writing |
 | `--no-backup` | Skip the `<iso>.old` backup (copy-in, mutation verbs, repair) |
 | `--dry-run` | Preview `--repair` fixes or validate `--copy-in`/mutation verbs without changing anything |
 | `--allow-grow` / `--grow` | With `--copy-in` or mutation verbs, append sectors when data/tables do not fit free ranges and update volume descriptors |
@@ -240,12 +241,14 @@ printed and the tool exits 1.
 | `--validate` / `--validate-checksums` / `--validate-strict` / `--validate-report <file>` | Inline conversion validation (works with `validate`, `-r`, `-c`/`--pack`, `convert`, `build-image`, `compress`, `decompress`, `rebuild`, and `--wipe`/`--trim`/`--zar`); mismatch exits 2 |
 | `--ciso-level 0..9` / `--ciso-version 1\|2\|auto` / `--ciso-split <bytes>` | CISO codec options (compress only) |
 | `--format cso\|cci` / `--cci-level 0..12` / `--cci-split <bytes>` | CCI output and codec options (compress only): `0` stores raw, `1..9` use fast LZ4, `10..12` use managed LZ4-HC. |
-| `--jobs <n>` / `--policy <skip\|overwrite\|auto-rename>` | Parallel + overwrite handling for `--zar`; batch verbs accept `--jobs 1..64`; single-file CISO/CCI `compress` accepts `--jobs 1..64` for sector compression (byte-identical output); extract (`-x`) and `--unpack` accept `--jobs 1..64` to copy independent files in parallel (byte-identical, ordered `FileAdded` progress); multi-image `checksum`, `hash`, `-V`, `-l`, `-t` and `-r` process images in parallel with identical output |
+| `--jobs <n>` / `--policy <skip\|overwrite\|auto-rename>` | Parallel + overwrite handling for `--zar`; batch verbs accept `--jobs 1..64`; single-file CISO/CCI `compress` accepts `--jobs 1..64` for sector compression (byte-identical output); extract (`-x`), `--unpack` and `--copy-out` accept `--jobs 1..64` to copy independent files in parallel (ZAR parallel; STFS unpack/--copy-in sequential); multi-image `checksum`, `hash`, `file-hashes`, `verify-dat`, `verify-hashes`, `-V`, `-l`, `-t`, `-r` and `validate` workflows process images in parallel with identical output |
 | `--symlink-mode <follow\|skip\|reject>` | Link policy for `-c`, `--pack`, `--copy-in`, `build-image` and `apply-skeleton` (`follow` is the historical behavior) |
 | `--zar-level <1..22>` | zstd level for `--zar`, `--compress` and `convert --format zar` (default 6 stays byte-identical) |
 | `--security-sectors <file>` (`--sectors`) | Rebuild-only security-sector range override |
 | `-f <toml>` / `-m "host:image"` (`--map`) / `-O <out>` (`--output`) | `build-image`/`image-spec` inputs |
-| `--json` | Machine-readable output for read-only verbs (`-i`, `-l`, `-t`, `checksum`, `hash`, `verify-hashes`, `verify-dat`, `file-hashes`, `disc-info`, `title-info`, `stfs-info`, `god-info`, `xrd`, `--sector-layout`, `--ranges`, `--filetime`, `--xex-info`, `--xbe-info`, `validate`, `-v`). JSON on stdout, human logs on stderr |
+| `--json` | Versioned (`schemaVersion: 1`) machine-readable output for read-only verbs, validation, checksums/hashes, container conversions, batch operations, and mutating main verbs (extract/unpack, rewrite, create, copy-in/out, repair/salvage, audit). JSON on stdout, human logs on stderr |
+| `--progress-json` | NDJSON progress events (`schemaVersion: 1`, `command`, `event` `item`/`summary`, `index`, `total`, `source`/`output`/`status`/`exitCode`/`error`) on stdout; human logs on stderr |
+| `--report-json <file>` | Write the final versioned JSON report to `<file>` (`-` = stdout), keeping stdout free for `--progress-json`; human logs on stderr |
 | `--deep` / `--verify-data` | With `-V` audit: read every file extent, detect sector overlaps/truncation and print per-file SHA-256 hashes |
 | `--petrify-hash <sha1\|sha256\|md5>` | Sidecar hash algorithm for `--petrify` (alias `--petrify-algorithm`; default `sha1`) |
 
@@ -337,11 +340,19 @@ XISOSharp split --batch ./isos --size half -y
 XISOSharp compress --batch ./isos --output-name "{name}.xiso.{format}" --jobs 4 -y
 XISOSharp compress --batch ./isos --delete-source -y   # delete sources after success
 
+# Multi-image extract / unpack naming (per-image folders under a shared -d)
+XISOSharp -x -d ./out --output-name "{index}-{name}" ./isos/a.iso ./isos/b.iso
+XISOSharp --unpack --batch ./isos --output-name "{name}" ./out
+
 # Machine-readable output (stdout JSON, stderr logs)
 XISOSharp -i --json game.iso
 XISOSharp -l --json game.iso | ConvertFrom-Json
 XISOSharp checksum --json game.iso game.cci
+XISOSharp checksum --batch ./isos --json --jobs 2
+XISOSharp file-hashes --batch ./isos --output-name "{name}.{format}" --json
+XISOSharp verify-hashes --batch ./isos --output-name "{name}.{format}" --skip-existing --json
 XISOSharp validate --json game.iso rewritten.iso
+XISOSharp compress game.iso game.cso --progress-json --report-json report.json
 XISOSharp -v --json
 ```
 

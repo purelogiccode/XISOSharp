@@ -84,7 +84,8 @@ internal sealed record JsonChecksum(
 internal sealed record JsonChecksums(
     int SchemaVersion,
     string Command,
-    List<JsonChecksum> Checksums);
+    List<JsonChecksum> Checksums,
+    List<JsonReportItem>? Errors = null);
 
 /// <summary>One extent in a sector layout.</summary>
 internal sealed record JsonExtent(
@@ -232,7 +233,8 @@ internal sealed record JsonImageHash(
 internal sealed record JsonImageHashes(
     int SchemaVersion,
     string Command,
-    List<JsonImageHash> Hashes);
+    List<JsonImageHash> Hashes,
+    List<JsonReportItem>? Errors = null);
 
 /// <summary>One entry in a <c>verify-hashes</c> report.</summary>
 internal sealed record JsonHashEntry(
@@ -258,7 +260,9 @@ internal sealed record JsonFileHashes(
     string Algorithm,
     int FileCount,
     long TotalBytes,
-    List<JsonFileHashEntry> Entries);
+    List<JsonFileHashEntry> Entries,
+    bool? Skipped = null,
+    string? Error = null);
 
 /// <summary><c>verify-hashes</c> command payload.</summary>
 internal sealed record JsonHashVerification(
@@ -272,7 +276,9 @@ internal sealed record JsonHashVerification(
     int Mismatched,
     int Missing,
     int Extra,
-    List<JsonHashEntry> Entries);
+    List<JsonHashEntry> Entries,
+    bool? Skipped = null,
+    string? Error = null);
 
 /// <summary>One disc-layout partition range.</summary>
 internal sealed record JsonDiscRange(
@@ -618,7 +624,69 @@ internal sealed record JsonDatVerification(
     int NotInDat,
     int Images,
     List<JsonDatImage> Results,
-    List<JsonDatRom> MissingRoms);
+    List<JsonDatRom> MissingRoms,
+    List<JsonReportItem>? Errors = null);
+
+/// <summary>One item in a generic mutating/batch operation report.</summary>
+internal sealed record JsonReportItem(
+    string Source,
+    string? Output,
+    string Status,
+    int ExitCode,
+    string? Error = null);
+
+/// <summary>Versioned report payload for mutating and batch operations.</summary>
+internal sealed record JsonBatchReport(
+    int SchemaVersion,
+    string Command,
+    bool Success,
+    bool Cancelled,
+    string? Error,
+    int Total,
+    int Converted,
+    int Skipped,
+    int Failed,
+    int FailedValidation,
+    int Deleted,
+    List<JsonReportItem> Items);
+
+/// <summary>One NDJSON progress record emitted by <c>--progress-json</c>.</summary>
+internal sealed record JsonProgressEvent(
+    int SchemaVersion,
+    string Command,
+    string Event,
+    int Index,
+    int Total,
+    string? Source = null,
+    string? Output = null,
+    string? Status = null,
+    int? ExitCode = null,
+    string? Error = null);
+
+/// <summary><c>file-hashes --batch</c> command payload.</summary>
+internal sealed record JsonFileHashesBatch(
+    int SchemaVersion,
+    string Command,
+    bool Success,
+    int FileCount,
+    long TotalBytes,
+    List<JsonFileHashes> Results,
+    List<JsonReportItem>? Errors = null);
+
+/// <summary><c>verify-hashes --batch</c> command payload.</summary>
+internal sealed record JsonHashVerificationBatch(
+    int SchemaVersion,
+    string Command,
+    bool Success,
+    int Checked,
+    int Matched,
+    int Mismatched,
+    int Missing,
+    int Extra,
+    int Images,
+    int Skipped,
+    List<JsonHashVerification> Results,
+    List<JsonReportItem>? Errors = null);
 
 /// <summary>
 /// Trim/AOT-safe source-generation context for every <c>--json</c> payload.
@@ -650,4 +718,9 @@ internal sealed record JsonDatVerification(
 [JsonSerializable(typeof(JsonGodInfo))]
 [JsonSerializable(typeof(JsonXrd))]
 [JsonSerializable(typeof(JsonDatVerification))]
+[JsonSerializable(typeof(JsonBatchReport))]
+[JsonSerializable(typeof(JsonReportItem))]
+[JsonSerializable(typeof(JsonProgressEvent))]
+[JsonSerializable(typeof(JsonFileHashesBatch))]
+[JsonSerializable(typeof(JsonHashVerificationBatch))]
 internal sealed partial class JsonOutputContext : JsonSerializerContext;
