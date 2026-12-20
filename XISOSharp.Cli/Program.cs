@@ -3310,7 +3310,7 @@ internal static class Program
                 {
                     if (StfsPackage.IsStfsPackage(xisoPath))
                     {
-                        using StfsPackage package = StfsPackage.Open(xisoPath);
+                        using StfsPackage package = StfsSharp.StfsFile.OpenPackage(xisoPath);
                         StfsValidationReport report = package.Validate();
                         Logger.Log($"Auditing {xisoPath}:\n\n");
                         Logger.Log($"  Files checked:  {report.FilesChecked}\n");
@@ -3690,7 +3690,7 @@ internal static class Program
             {
                 try
                 {
-                    using StfsPackage package = StfsPackage.Open(xisoPath);
+                    using StfsPackage package = StfsSharp.StfsFile.OpenPackage(xisoPath);
                     if (rewrite)
                     {
                         Logger.LogErr($"Error: cannot rewrite STFS package '{xisoPath}' in place; " +
@@ -4698,7 +4698,7 @@ internal static class Program
                         return (1, "--continue-on-error is not supported for STFS packages");
                     }
 
-                    using StfsPackage package = StfsPackage.Open(xisoPath);
+                    using StfsPackage package = StfsSharp.StfsFile.OpenPackage(xisoPath);
                     ExtractStfsPackage(package, xisoPath,
                         destPath ?? DeriveStfsExtractDirectory(xisoPath), namePolicy, skipExisting);
                     return (0, null);
@@ -6534,15 +6534,12 @@ internal static class Program
             return $"'{path}' is a ZArchive; convert it to ISO first (XISOSharp convert).";
         }
 
-        if (StfsPackage.IsStfsPackage(path))
+        if (StfsSharp.StfsFile.IsContainer(path))
         {
-            return $"'{path}' is an STFS package; convert it to ISO first (XISOSharp convert) " +
-                   "or extract it (XISOSharp -x).";
-        }
-
-        if (GodHeader.IsGodContainer(path))
-        {
-            return $"'{path}' is a GOD container; decompress it to ISO first (XISOSharp decompress).";
+            return StfsPackage.IsStfsPackage(path)
+                ? $"'{path}' is an STFS package; convert it to ISO first (XISOSharp convert) " +
+                  "or extract it (XISOSharp -x)."
+                : $"'{path}' is a GOD container; decompress it to ISO first (XISOSharp decompress).";
         }
 
         if (XisoImageSource.IsCompressedContainerPath(path))
@@ -8660,7 +8657,7 @@ internal static class Program
                 return 1;
             }
 
-            using StfsPackage package = StfsPackage.Open(source);
+            using StfsPackage package = StfsSharp.StfsFile.OpenPackage(source);
             StfsPackageInfo info = package.Info;
             StfsValidationReport? report = validate ? package.Validate(CollectionToken) : null;
             string kind = info.Kind == StfsPackageKind.Xbla ? "xbla" : "xblig";
@@ -9067,7 +9064,7 @@ internal static class Program
     {
         try
         {
-            using StfsPackage package = StfsPackage.Open(path);
+            using StfsPackage package = StfsSharp.StfsFile.OpenPackage(path);
             StfsEntry? entry = package.Find("default.xex");
             if (entry is null || entry.IsDirectory)
             {

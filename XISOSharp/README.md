@@ -78,11 +78,17 @@ XISOSharp is part of a small Xbox image toolchain:
 - **[ZArchiveSharp](https://github.com/purelogiccode/ZArchiveSharp)** — ZArchive/zstd reader/writer consumed by this package.
 
 SimpleXisoDrive uses `XISOSharp` for mounting and XDVDFS reads and references
-`StfsSharp` directly for GOD/SVOD header, `.data` and parent-folder resolution.
-XISO Studio uses `XISOSharp` for exploring/reading the filesystem, `StfsSharp`
-directly for GOD header/title metadata, and `CCISharp` directly for CCI
-container validation. The packages remain standalone NuGet dependencies, so
-neither app depends on the XISOSharp compatibility facades removed in 1.9.0.
+`StfsSharp` directly for GOD/SVOD header, `.data` and parent-folder resolution;
+GOD containers can be mounted as an `IBlockDevice` through
+`XisoImageSource.OpenBlockDevice`, `XisoImageSource.OpenGodBlockDevice`, or
+`new GodVolumeBlockDevice(path)`/`GodVolumeBlockDevice.FromVolume(volume)`, or
+read as a seekable stream with `GodVolume.OpenStream()`. XISO Studio uses
+`XISOSharp` for exploring/reading the filesystem, `StfsSharp` directly for GOD
+header/title metadata, and `CCISharp` directly for CCI container validation.
+Shared container detection/opening uses `StfsSharp.StfsFile.IsContainer`,
+`OpenGodVolume` and `OpenPackage`. The packages remain standalone NuGet
+dependencies, so neither app depends on the XISOSharp compatibility facades
+removed in 1.9.0.
 
 Full documentation (getting started, CLI reference, archival workflows, library API) lives in the [docs folder on GitHub](https://github.com/purelogiccode/XISOSharp/tree/master/docs).
 
@@ -172,7 +178,7 @@ accepts these sources through `XisoReader.OpenImageStream`:
 | `game.1.iso` … | Split plain ISO, concatenated and seekable; a missing middle part throws. |
 | `.cso`, `.1.cso` | CISO v1/v2, single or split, decompressed on demand (`CisoBlockDevice`); missing middle/higher parts and non-increasing split part lengths are rejected during detection. |
 | `.cci`, `.N.cci` | CCI/CCIM via [CCISharp](https://github.com/purelogiccode/CCISharp), single or split (`CciBlockDevice`); reader discovery accepts multi-digit parts such as `.10.cci`, and gaps or mixed/invalid part headers report the offending part. |
-| GOD header or `<header>.data` | GOD/SVOD sector input: `DataNNNN` fragments are mapped to the logical image through `StfsSharp.GodVolume` (read-only). |
+| GOD header or `<header>.data` | GOD/SVOD sector input: `DataNNNN` fragments are mapped to the logical image through `StfsSharp.GodVolume` (read-only), exposed as the public `GodVolumeBlockDevice`/`XisoImageSource.OpenGodBlockDevice` adapter and as a seekable `GodVolume.OpenStream()` stream. |
 | `.zar` | ZArchive name tree: list/extract/checksum/validate/convert (`XisoZarchive`), random-access entry streams (`XisoZarchive.Open`/`OpenEntryStream`), and a virtual XISO sector view (`ZarBlockDevice`, `XisoImageSource.OpenRead`/`OpenBlockDevice`, `XisoImage.Open`). |
 
 Detection is extension-led with a `CISO`/`CCIM` magic sniff fallback, so renamed
@@ -496,16 +502,22 @@ references it directly; there are no 1.x compatibility facades in 1.9.0.
 ```csharp
 using StfsSharp;
 using StfsSharp.Models;
+using XISOSharp.BlockDevice;
 
 GodTitleInfo? title = GodHeader.ReadTitle(@"C:\games\4D5307E6");
-using GodVolume volume = GodVolume.Open(@"C:\games\4D5307E6"); // header or .data folder
-using StfsPackage package = StfsPackage.Open(@"C:\games\XBLA-title");
+using GodVolume volume = StfsFile.OpenGodVolume(@"C:\games\4D5307E6"); // header or .data folder
+using GodVolumeStream stream = volume.OpenStream(); // seekable read-only stream
+using GodVolumeBlockDevice device = GodVolumeBlockDevice.FromVolume(volume); // IBlockDevice adapter
+using StfsPackage package = StfsFile.OpenPackage(@"C:\games\XBLA-title");
 ```
 
 `StfsSharp.GodHeader` reads the plaintext `XContent` title fields without mounting the
 container; names are sanitised for FATX and fall back to the hex title ID.
 `GodVolume` parses the SVOD descriptor and fragment list and exposes the sector
-mapping as a seekable reader. XISOSharp's `XisoImageSource` detects a GOD
+mapping as a seekable reader; `GodVolume.OpenStream()` gives the same data as a
+`Stream`, while the public `GodVolumeBlockDevice` adapter (also created by
+`XisoImageSource.OpenGodBlockDevice` or `OpenBlockDevice(GodVolume)`) exposes
+random-access `IBlockDevice` reads. XISOSharp's `XisoImageSource` detects a GOD
 header or its `.data` folder internally, so every read verb accepts a GOD
 container. In-place `Repair`, `CopyIntoImage`, structural `XisoPatcher`
 mutations, `SetFileTime`, rewrite and split refuse GOD and ask for `decompress`
@@ -523,7 +535,7 @@ hash-tree validation:
 using StfsSharp;
 using StfsSharp.Models;
 
-using StfsPackage package = StfsPackage.Open(@"C:\games\XBLA-title");
+using StfsPackage package = StfsFile.OpenPackage(@"C:\games\XBLA-title");
 foreach (StfsEntry entry in package.Entries)
     Console.WriteLine($"{entry.Path} {entry.Size}");
 

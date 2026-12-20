@@ -99,13 +99,13 @@ in `XISOSharp.DataStructures`.
 | `SymlinkMode` | `Follow` (default), `Skip` or `Reject` policy for create/pack/remap/Apply source walks |
 | `XisoSkeleton.Apply` | Skeleton overlay: restore original file data into a petrified skeleton (path, stream or block-device sources/targets), optionally verifying the `.hash`; the exact inverse of `Petrify` |
 | `XbeAssets` | XBE logo / `$$XTIMAGE` / `$$XSIMAGE` extraction with BCL-only PNG and DDS output |
-| `XisoImageSource` / `XisoImageFormat` / `XisoImageSourceInfo` | Unified detection and open (`TryDetect`, `OpenRead`, `OpenBlockDevice`, `StripImageSuffix`) for ISO, split ISO, CISO, CCI, GOD/SVOD, split variants, ZAR and STFS packages |
+| `XisoImageSource` / `XisoImageFormat` / `XisoImageSourceInfo` | Unified detection and open (`TryDetect`, `OpenRead`, `OpenBlockDevice`, `OpenGodBlockDevice`, `StripImageSuffix`) for ISO, split ISO, CISO, CCI, GOD/SVOD, split variants, ZAR and STFS packages; GOD also opens directly from a `StfsSharp.GodVolume` |
 | `XisoConverter` / `XisoConversionOptions` / `XisoConversionFormat` | Direct streaming conversion matrix (`ISO/CISO/CCI/GOD/ZAR/STFS` → `ISO/CISO/CCI/ZAR`) with `SkipSectors`, `PrependSectors`, `RemoveSystemUpdate`, `FileTime`, CISO/CCI codec options, progress/cancellation and bounded temp only where container writers need a seekable rewritten stream |
 | `XisoCci` / `CciBlockDevice` | CCI/CCIM compression, extraction, stream APIs (`CompressStream`/`DecompressStream`), level capability profiles, default names and random access (CCISharp-backed) |
 | `XisoZarchive` / `ZarBlockDevice` | ZAR creation/listing/extraction/conversion from paths, streams, `IBlockDevice` views and `ISourceFilesystem` targets/sources; nested `$SystemUpdate` filtering, `IProgress` reports, cancellation, parallel extraction and virtual XISO view |
 | `VirtualXisoBlockDevice` | In-memory virtual XISO sector source over an `ISourceFilesystem` (or `FromDirectory`), with cached metadata, lazy file extents, `OpenRead` stream view and `WriteTo` materialization |
 | `XisoZarchive` (read APIs) | `ListZar`, `ExtractZar`, `ConvertZarToIso` alongside the existing `CreateZar` |
-| `StfsSharp.StfsPackage` / `StfsEntry` / `StfsPackageInfo` | Read-only XBLA/XBLIG single-file STFS package (from the `StfsSharp` package): file table, hash-chain block lists, `Find`, `ReadAllBytes`, `CopyTo`, `ExtractTo`, `Validate` hash-tree verification and volume/title metadata |
+| `StfsSharp.StfsPackage` / `StfsEntry` / `StfsPackageInfo` | Read-only XBLA/XBLIG single-file STFS package (from the `StfsSharp` package): file table, hash-chain block lists, `Find`, `ReadAllBytes`, `CopyTo`, `ExtractTo`, `Validate` hash-tree verification and volume/title metadata; `StfsFile.IsContainer`/`OpenGodVolume`/`OpenPackage` are the shared container detection/opening helpers used throughout XISOSharp |
 | [`XisoExplorer`](api-utilities.md#xisoexplorer--xisoattributes) / [`XisoAttributes`](api-utilities.md#xisoexplorer--xisoattributes) | In-place exploration implementing `IXisoExplorer` (`List`/`ListChildren`/`ListFlat`/`ReadFile`/get/copy/hash/XEX/XBE, bounded `OpenReadStream`, keep-open VFS mode) + Windows attribute mapping |
 | [`XisoWriter`](api-xisowriter.md) | Create and rewrite images (including direct `Stream`/`IBlockDevice` output) + `build-image` remap (`CreateFromRemapTree`) |
 | [`XisoPatcher`](api-xisoreader.md#copyin) / [`DirectoryEntryTableWriter`](api-xisowriter.md#directoryentrytablewriter) | Transactional in-place file/directory patching (host, `ISourceFilesystem` and stream sources; path, stream and device targets; container repack via `CopyIntoNewImage`; bounded 64 KiB streaming copy-in, non-seekable stream temp spool and incremental `.xbe` media-enable scan) and structural mutations (undo-journal rollback on failure/cancel, growable, progress) + single-table build/serialize primitive |
@@ -121,7 +121,7 @@ in `XISOSharp.DataStructures`.
 | [`XisoRanges`/`XisoSkeleton`/`XgdTables`/`XboxPrng`/`SecuritySectors`](api-utilities.md) | Redump archival: ranges, skeleton/SHA-1, wave tables, PRNG seed, `sectors.txt` |
 | [`XisoRedump`/`XisoOperations`/`XisoZarchive`](api-utilities.md) | Video/filler/wipe/trim/petrify/update/ZAR/rebuild |
 | [`XisoChecksum` / `CisoWriter`/`CisoReader`](api-utilities.md) | SHA3-256 image checksum + CISO compress/decompress |
-| [`BlockDevice/*`](api-utilities.md#blockdevice) | `IBlockDevice` + `File`/`Memory`/`Offset`/`Stream`/`Ciso`/`Cci` devices (GOD/SVOD is mapped through `StfsSharp.GodVolume` by an internal adapter) |
+| [`BlockDevice/*`](api-utilities.md#blockdevice) | `IBlockDevice` + `File`/`Memory`/`Offset`/`Stream`/`Ciso`/`Cci`/`GodVolumeBlockDevice` devices (the public GOD/SVOD adapter wraps `StfsSharp.GodVolume` and is constructible from a path or an open volume; `GodVolume.OpenStream()` remains the seekable `Stream` path) |
 | [`RemapFilesystem`](api-utilities.md) | Ordered `host→image` remapping, `xdvdfs.toml`, `GenerateSpecText`, `DryRunRemap` |
 | Records/enums | `VolumeInfo`, `EntryInfo`, `AuditResult`, `ValidationResult`, `XexInfo`, `XexTitleInfo`, `XbeInfo`, `XbeImage`, `TitleInfo`/`TitleKind`, `RemapRule`, `XisoLayoutSpec`, `XisoLayoutEntry`, `ProgressInfo`, `ExtractMode`, … |
 | Exceptions | `XisoFormatException`, `XisoPathNotFoundException` (`IOException`, `InternalPath`; new adapters), `XisoPathErrors.IsPathNotFound` (classifies legacy `InvalidDataException` metadata and the typed exception), `XisoEmptyException`, `XisoFileTooLargeException`, `ExtractErrorException` |
@@ -131,6 +131,9 @@ in `XISOSharp.DataStructures`.
 Use `XisoImageSource` when you need the same format coverage as the CLI:
 
 ```csharp
+using StfsSharp;               // StfsFile, GodVolume, StfsPackage
+using XISOSharp.BlockDevice;   // GodVolumeBlockDevice
+
 if (XisoImageSource.TryDetect(path, out XisoImageSourceInfo? info) && info is not null)
 {
     Console.WriteLine($"{info.Format}: {info.Length} bytes, {info.Parts.Count} part(s)");
@@ -138,7 +141,13 @@ if (XisoImageSource.TryDetect(path, out XisoImageSourceInfo? info) && info is no
 
 using Stream image = XisoImageSource.OpenRead(@"C:\games\game.1.cci");
 using IBlockDevice dev = XisoImageSource.OpenBlockDevice(@"C:\games\game.1.iso");
-using IBlockDevice god = XisoImageSource.OpenBlockDevice(@"C:\games\4D5307E6"); // or its .data folder
+using GodVolumeBlockDevice god = XisoImageSource.OpenBlockDevice(@"C:\games\4D5307E6"); // or .data folder
+using GodVolumeBlockDevice godTyped = XisoImageSource.OpenGodBlockDevice(@"C:\games\4D5307E6");
+using GodVolume volume = StfsFile.OpenGodVolume(@"C:\games\4D5307E6");
+using GodVolumeStream stream = volume.OpenStream();          // seekable read-only stream
+using GodVolumeBlockDevice wrapped =
+    GodVolumeBlockDevice.FromVolume(StfsFile.OpenGodVolume(@"C:\games\4D5307E6"));
+using StfsPackage package = StfsFile.OpenPackage(@"C:\games\XBLA-title");
 
 // Direct container transforms without extracting a host directory:
 XisoConverter.Convert(@"C:\games\4D5307E6", @"C:\games\game.cci",
@@ -230,7 +239,7 @@ hashing, extraction and validation. For direct package access use the
 using StfsSharp;
 using StfsSharp.Models;
 
-using StfsPackage package = StfsPackage.Open(@"C:\games\4D5307E6");
+using StfsPackage package = StfsFile.OpenPackage(@"C:\games\4D5307E6");
 Console.WriteLine($"{package.Info.TitleName} ({package.Info.Kind})");
 
 foreach (StfsEntry entry in package.Entries)

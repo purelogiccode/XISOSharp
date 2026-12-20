@@ -223,7 +223,7 @@ public static class XisoConverter
     private static void ConvertStfs(string packagePath, string tempOutputPath,
         XisoConversionFormat outputFormat, XisoConversionOptions options)
     {
-        using StfsPackage package = StfsPackage.Open(packagePath);
+        using StfsPackage package = StfsSharp.StfsFile.OpenPackage(packagePath);
         StfsSourceFilesystem source = new(package);
 
         if (outputFormat == XisoConversionFormat.Zar)

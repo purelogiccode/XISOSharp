@@ -1970,7 +1970,7 @@ public static class XisoReader
         try
         {
             Directory.CreateDirectory(tempDirectory);
-            using (StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(packagePath, FileShare.ReadWrite))
+            using (StfsSharp.StfsPackage package = StfsSharp.StfsFile.OpenPackage(packagePath, FileShare.ReadWrite))
             {
                 // Sanitize keeps hostile package names from escaping the temp
                 // directory; the writer then validates the XISO name rules.
@@ -2520,16 +2520,16 @@ public static class XisoReader
         XisoLogOptions? log = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (mode == ExtractMode.Rewrite && StfsSharp.GodHeader.IsGodContainer(xisoPath))
+        if (mode == ExtractMode.Rewrite && StfsSharp.StfsFile.IsContainer(xisoPath))
         {
+            if (StfsSharp.StfsPackage.IsStfsPackage(xisoPath))
+            {
+                return RewriteStfsPackage(xisoPath, outputPath, out outIsoPath, cancellationToken,
+                    outputName, skipSectors, prependSectors, progress, fileTime: null, log);
+            }
+
             throw new NotSupportedException(
                 $"Cannot rewrite GOD container '{xisoPath}' in place; decompress it to ISO first.");
-        }
-
-        if (mode == ExtractMode.Rewrite && StfsSharp.StfsPackage.IsStfsPackage(xisoPath))
-        {
-            return RewriteStfsPackage(xisoPath, outputPath, out outIsoPath, cancellationToken,
-                outputName, skipSectors, prependSectors, progress, fileTime: null, log);
         }
 
         using Stream fs = OpenImageStream(xisoPath);
@@ -2574,16 +2574,16 @@ public static class XisoReader
         XisoLogOptions? log = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (mode == ExtractMode.Rewrite && StfsSharp.GodHeader.IsGodContainer(xisoPath))
+        if (mode == ExtractMode.Rewrite && StfsSharp.StfsFile.IsContainer(xisoPath))
         {
+            if (StfsSharp.StfsPackage.IsStfsPackage(xisoPath))
+            {
+                return RewriteStfsPackage(xisoPath, outputPath, out outIsoPath, cancellationToken,
+                    outputName, skipSectors, prependSectors, progress, fileTime, log);
+            }
+
             throw new NotSupportedException(
                 $"Cannot rewrite GOD container '{xisoPath}' in place; decompress it to ISO first.");
-        }
-
-        if (mode == ExtractMode.Rewrite && StfsSharp.StfsPackage.IsStfsPackage(xisoPath))
-        {
-            return RewriteStfsPackage(xisoPath, outputPath, out outIsoPath, cancellationToken,
-                outputName, skipSectors, prependSectors, progress, fileTime, log);
         }
 
         using Stream fs = OpenImageStream(xisoPath);
@@ -3348,16 +3348,16 @@ public static class XisoReader
                 $"Cannot set the FILETIME of a compressed image: {isoPath}; decompress it first");
         }
 
-        if (StfsSharp.GodHeader.IsGodContainer(isoPath))
+        if (StfsSharp.StfsFile.IsContainer(isoPath))
         {
+            if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
+            {
+                throw new IOException(
+                    $"Cannot set the FILETIME of an STFS package in place: {isoPath}; extract it first");
+            }
+
             throw new IOException(
                 $"Cannot set the FILETIME of a GOD container in place: {isoPath}; decompress it to ISO first");
-        }
-
-        if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
-        {
-            throw new IOException(
-                $"Cannot set the FILETIME of an STFS package in place: {isoPath}; extract it first");
         }
 
         using FileStream fs = new(
@@ -5407,7 +5407,7 @@ public static class XisoReader
 
         if (StfsSharp.StfsPackage.IsStfsPackage(imagePath))
         {
-            using StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(imagePath);
+            using StfsSharp.StfsPackage package = StfsSharp.StfsFile.OpenPackage(imagePath);
             foreach (StfsSharp.Models.StfsEntry entry in package.Entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();

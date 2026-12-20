@@ -1,7 +1,7 @@
 # XISOSharp.Tests
 
 [![CI](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml/badge.svg)](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-2548-brightgreen)
+![Tests](https://img.shields.io/badge/tests-2572-brightgreen)
 [![.NET](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010%20%7C%2011-512BD4)](https://dotnet.microsoft.com/)
 [![xUnit](https://img.shields.io/badge/xUnit-2.9.3-blueviolet)](https://xunit.net/)
 [![Test SDK](https://img.shields.io/badge/test--sdk-18.13.0-blueviolet)](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk)
@@ -86,6 +86,7 @@ Unit tests for the XISOSharp.Core library. Uses xUnit to verify the correctness 
 - **GUI services** (net11.0) - screenshot file naming/folder resolution/collision suffixes and update-check version comparison/release-URL fallback
 - **GUI Xbox 360 tab** (net11.0) - GOD/STFS extraction argv parity with the direct CLI, title-info JSON formatting, and asset-builder contracts
 - **GUI Explorer and tool panels** (net11.0) - `ExplorerViewModel` ISO/ZAR/STFS tree, metadata, bounded previews, per-file/full-image hashes, validation and copy-out through `XisoImageFactory.Open`; Split/Join, Copy-in, Verify hashes/DAT, Disc info and XEX/XBE builders plus synthetic CLI round-trips (`GuiPanelsTests.cs`)
+- **GUI in-process conversion backend** (net11.0) - `InProcessRunner` typed progress/cancellation for Create/Rewrite/Rebuild/Compress/Decompress/ZAR/Convert/Split/Join, overwrite/policy rules, no-CLI `MainViewModel` runs and self-test in-process compress/decompress/cancel checks (`GuiInProcessTests.cs`)
 - **GUI folder picker** (net11.0) - classification of Avalonia's missing-directory exception so a deleted or inaccessible selection is treated as a cancelled picker action, not an application error
 - **Source filesystem packing** - `ISourceFilesystem`/`MemoryFilesystem` source parity with host packs, empty roots, exclude patterns, oversized/duplicate rejection, and concurrent CWD-free creates
 - **Per-call logging** - isolated concurrent sinks, nested scopes, static fallback, `UnpackOptions.Log`, and throwing-sink resilience
@@ -98,7 +99,7 @@ Unit tests for the XISOSharp.Core library. Uses xUnit to verify the correctness 
 - **Xbox 360 metadata** - embedded `default.xex` XDBF/XSRC fields for GOD/STFS, thumbnail export and loose `.xex`/`.xbe` parsing
 - **Parallel collection verbs** - `--jobs 1..64` output/JSON parity for checksum/hash/file-hashes/verify-hashes/verify-dat/audit/batch extract/list/tree/rewrite; parallel copy-out directories and STFS `--jobs` acceptance
 - **Name/link/determinism policy** - 42-character Latin-1 rules, `--strict-names`, symlink follow/skip/reject, host-I/O diagnostics and deterministic rewrite FILETIME
-- **Counts** - 2548 passed / 4 skipped on `net11.0`; 2450 / 4 on each of `net8.0`/`net9.0`/`net10.0`
+- **Counts** - 2572 passed / 4 skipped on `net11.0`; 2464 / 4 on each of `net8.0`/`net9.0`/`net10.0`
 
 ## Running Tests
 

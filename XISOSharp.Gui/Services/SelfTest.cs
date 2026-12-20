@@ -1,14 +1,16 @@
 namespace XISOSharp.Gui.Services;
 
 using Serilog;
+using XISOSharp.Logging;
+using XISOSharp.Models;
 
 /// <summary>
 /// Headless verification for <c>--self-test</c>: asserts every
 /// <see cref="CliCommands"/> builder emits the exact argv the CLI parsers
-/// expect (flags before positionals, explicit <c>-y</c>/<c>-n</c>).
-/// With a CLI path argument it additionally runs the real CLI <c>-v</c>
-/// through <see cref="CliRunner"/>, i.e. the exact spawn/stream path the
-/// GUI uses for every operation.
+/// expect (flags before positionals, explicit <c>-y</c>/<c>-n</c>), exercises
+/// the in-process conversion runner (including progress/cancellation), and
+/// with a CLI path argument runs the real CLI <c>-v</c> through
+/// <see cref="CliRunner"/>, i.e. the fallback spawn/stream path.
 /// </summary>
 internal static class SelfTest
 {
@@ -180,6 +182,8 @@ internal static class SelfTest
             Check("xex-info", CliCommands.XexInfo("a.iso", "/default.xex", json: true),
                 ["--json", "--xex-info", "a.iso", "/default.xex"]);
 
+            CheckInProcessRunner(log, ref failures);
+
             log(failures == 0 ? "SELF-TEST: all passed" : $"SELF-TEST: {failures} failure(s)");
             if (failures != 0)
             {
@@ -228,6 +232,92 @@ internal static class SelfTest
             return 1;
         }
 
+        void CheckInProcessRunner(Action<string> emit, ref int failed)
+        {
+            string? tempDir = null;
+            try
+            {
+                tempDir = Path.Combine(Path.GetTempPath(), $"xiso_gui_selftest_{Guid.NewGuid():N}");
+                string source = Path.Combine(tempDir, "src");
+                Directory.CreateDirectory(source);
+                File.WriteAllText(Path.Combine(source, "readme.txt"), "gui self-test\n");
+                string iso = Path.Combine(tempDir, "game.iso");
+                int pack = XisoWriter.PackFromDirectory(source, iso, fileTime: 0,
+                    log: new XisoLogOptions { Quiet = true });
+                string cso = Path.Combine(tempDir, "game.cso");
+                CountingProgress progress = new();
+                int compress = pack == 0
+                    ? InProcessRunner.Run(
+                        new CompressJob(iso, cso, Cci: false, Level: 1, CisoWriter.VersionLz4, Split: "0",
+                            Overwrite: false, Jobs: 1, Deterministic: false, FileTime: null),
+                        null, progress)
+                    : -1;
+                bool compressOk = pack == 0 && compress == 0 && File.Exists(cso) && progress.Count > 0;
+                emit($"{(compressOk ? "PASS" : "FAIL")} in-process-compress " +
+                     $"(progress events {progress.Count})");
+                if (!compressOk)
+                {
+                    failed++;
+                }
+
+                string restored = Path.Combine(tempDir, "restored.iso");
+                int decompress = compressOk
+                    ? InProcessRunner.Run(new DecompressJob(cso, restored, Overwrite: false))
+                    : -1;
+                bool decompressOk = decompress == 0 && File.Exists(restored) &&
+                                    XisoReader.GetVolumeInfo(restored).IsValid;
+                emit($"{(decompressOk ? "PASS" : "FAIL")} in-process-decompress");
+                if (!decompressOk)
+                {
+                    failed++;
+                }
+
+                using CancellationTokenSource cts = new();
+                cts.Cancel();
+                bool cancelled = false;
+                try
+                {
+                    InProcessRunner.Run(
+                        new CompressJob(iso, Path.Combine(tempDir, "cancel.cso"), Cci: false, Level: 1,
+                            CisoWriter.VersionLz4, Split: "0", Overwrite: false, Jobs: 1,
+                            Deterministic: false, FileTime: null),
+                        cancellationToken: cts.Token);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                }
+
+                emit($"{(cancelled ? "PASS" : "FAIL")} in-process-cancel");
+                if (!cancelled)
+                {
+                    failed++;
+                }
+            }
+            catch (Exception ex)
+            {
+                emit($"FAIL in-process-runner ({ex.Message})");
+                failed++;
+            }
+            finally
+            {
+                if (tempDir is not null)
+                {
+                    try
+                    {
+                        if (Directory.Exists(tempDir))
+                        {
+                            Directory.Delete(tempDir, recursive: true);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // Best effort temp cleanup.
+                    }
+                }
+            }
+        }
+
         void Check(string name, string[] actual, string[] expected)
         {
             bool ok = actual.Length == expected.Length;
@@ -261,5 +351,12 @@ internal static class SelfTest
                 failures++;
             }
         }
+    }
+
+    private sealed class CountingProgress : IProgress<ProgressInfo>
+    {
+        internal int Count { get; private set; }
+
+        public void Report(ProgressInfo value) => Count++;
     }
 }

@@ -12,9 +12,11 @@ using XISOSharp.Gui.Services;
 namespace XISOSharp.Gui.ViewModels;
 
 /// <summary>
-/// Single view-model behind every GUI tab. Each action builds an argv via
-/// <see cref="CliCommands"/> and runs it through <see cref="CliRunner"/>,
-/// streaming CLI output into <see cref="LogText"/>.
+/// Single view-model behind every GUI tab. Conversion verbs run in-process
+/// through <see cref="InProcessRunner"/> with structured progress/cancellation;
+/// the remaining verbs build an argv via <see cref="CliCommands"/> and run it
+/// through <see cref="CliRunner"/> as the CLI fallback, streaming output into
+/// <see cref="LogText"/>.
 /// </summary>
 internal sealed partial class MainViewModel : ObservableObject
 {
@@ -944,9 +946,15 @@ internal sealed partial class MainViewModel : ObservableObject
                     "Strict names cannot be combined with the sanitize or auto-rename name policy.");
             }
 
-            return RunJobAsync("create", CliCommands.Create(source, NullIfEmpty(CrName), excludes,
-                CrSkipSystemUpdate, CrDisableXbePatch, OverwriteExisting, CrStrictNames, CrDeterministic,
-                SymlinkModeArgument(CrSymlinkMode), NullIfEmpty(CrLayout), fileTime, namePolicy));
+            string? name = NullIfEmpty(CrName);
+            string? layout = NullIfEmpty(CrLayout);
+            string? symlinkMode = SymlinkModeArgument(CrSymlinkMode);
+            string[] args = CliCommands.Create(source, name, excludes, CrSkipSystemUpdate,
+                CrDisableXbePatch, OverwriteExisting, CrStrictNames, CrDeterministic, symlinkMode, layout,
+                fileTime, namePolicy);
+            return RunJobAsync("create", args,
+                inProcess: new CreateJob(source, name, excludes, CrSkipSystemUpdate, CrDisableXbePatch,
+                    CrStrictNames, CrDeterministic, CrSymlinkMode, layout, fileTime, CrNamePolicy));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunRewrite))]
@@ -954,10 +962,16 @@ internal sealed partial class MainViewModel : ObservableObject
         GuardedAsync(() =>
         {
             List<string> images = RequireLines(RwImages, "image");
-            ThrowIfRewriteCollision(NullIfEmpty(RwOutput), images);
-            return RunJobAsync("rewrite", CliCommands.Rewrite(images, NullIfEmpty(RwOutput), NullIfEmpty(RwWorkDir),
-                RwDeleteOld, RwDisableXbePatch, RwValidate, RwChecksums, RwStrict, NullIfEmpty(RwReport),
-                OverwriteExisting, RwDeterministic));
+            string? output = NullIfEmpty(RwOutput);
+            string? workDir = NullIfEmpty(RwWorkDir);
+            string? report = NullIfEmpty(RwReport);
+            ThrowIfRewriteCollision(output, images);
+            string[] args = CliCommands.Rewrite(images, output, workDir,
+                RwDeleteOld, RwDisableXbePatch, RwValidate, RwChecksums, RwStrict, report,
+                OverwriteExisting, RwDeterministic);
+            return RunJobAsync("rewrite", args,
+                inProcess: new RewriteJob(images, output, workDir, RwDeleteOld, RwDisableXbePatch,
+                    RwValidate, RwChecksums, RwStrict, report, OverwriteExisting, RwDeterministic));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunWipe))]
@@ -986,10 +1000,12 @@ internal sealed partial class MainViewModel : ObservableObject
         {
             List<string> parts = RequireLines(RbParts, "component");
             string output = RequireValue(RbOutput, "output Redump ISO");
-            ThrowIfSameOutput(output, string.IsNullOrWhiteSpace(RbSectors) ? parts : [.. parts, RbSectors.Trim()],
+            string? securitySectors = NullIfEmpty(RbSectors);
+            ThrowIfSameOutput(output, securitySectors is null ? parts : [.. parts, securitySectors],
                 "Rebuild output");
             return RunJobAsync("rebuild",
-                CliCommands.Rebuild(parts, output, NullIfEmpty(RbSectors), OverwriteExisting));
+                CliCommands.Rebuild(parts, output, securitySectors, OverwriteExisting),
+                inProcess: new RebuildJob(parts, output, securitySectors, OverwriteExisting));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunCompress))]
@@ -1001,10 +1017,14 @@ internal sealed partial class MainViewModel : ObservableObject
             string? fileTime = NullIfEmpty(CpFileTime);
             ValidateDeterministicAndFileTime(CpDeterministic, fileTime, "compress");
             ThrowIfCompressCollision(source, NullIfEmpty(CpOutput), NullIfEmpty(CpSplit), cci);
+            int level = Math.Clamp(CpLevel, 0, cci ? 12 : 9);
+            int version = string.Equals(CpVersion, "1", StringComparison.Ordinal) ? 1 : 2;
             return RunJobAsync("compress", CliCommands.Compress(source, NullIfEmpty(CpOutput),
-                Math.Clamp(CpLevel, 0, cci ? 12 : 9),
-                string.Equals(CpVersion, "1", StringComparison.Ordinal) ? 1 : 2,
-                NullIfEmpty(CpSplit), OverwriteExisting, cci ? "cci" : "cso", CpJobs, CpDeterministic, fileTime));
+                level, version, NullIfEmpty(CpSplit), OverwriteExisting, cci ? "cci" : "cso", CpJobs,
+                CpDeterministic, fileTime),
+                inProcess: new CompressJob(source, NullIfEmpty(CpOutput), cci, level, (byte)version,
+                    NullIfEmpty(CpSplit), OverwriteExisting, CpJobs > 1 ? CpJobs : 1, CpDeterministic,
+                    fileTime));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunZar))]
@@ -1024,7 +1044,8 @@ internal sealed partial class MainViewModel : ObservableObject
                 }
 
                 ThrowIfSameOutput(output, [source], "ISO output");
-                return RunJobAsync("convert", CliCommands.Convert(source, output, OverwriteExisting));
+                return RunJobAsync("convert", CliCommands.Convert(source, output, OverwriteExisting),
+                    inProcess: new ConvertJob(source, output, OverwriteExisting));
             }
 
             if (output is not null)
@@ -1038,7 +1059,8 @@ internal sealed partial class MainViewModel : ObservableObject
                 "Auto-rename" => "auto-rename",
                 _ => "overwrite",
             };
-            return RunJobAsync("zar", CliCommands.Zar(source, output, policy));
+            return RunJobAsync("zar", CliCommands.Zar(source, output, policy),
+                inProcess: new ZarJob(source, output, policy));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunDecompress))]
@@ -1046,9 +1068,11 @@ internal sealed partial class MainViewModel : ObservableObject
         GuardedAsync(() =>
         {
             string cso = RequireValue(DcCso, "CSO file");
-            ThrowIfDecompressCollision(cso, NullIfEmpty(DcOutput));
+            string? output = NullIfEmpty(DcOutput);
+            ThrowIfDecompressCollision(cso, output);
             return RunJobAsync("decompress",
-                CliCommands.Decompress(cso, NullIfEmpty(DcOutput), OverwriteExisting));
+                CliCommands.Decompress(cso, output, OverwriteExisting),
+                inProcess: new DecompressJob(cso, output, OverwriteExisting));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunValidate))]
@@ -1100,8 +1124,11 @@ internal sealed partial class MainViewModel : ObservableObject
         GuardedAsync(() =>
         {
             string image = RequireValue(SpImage, "plain ISO image");
+            string? outputBase = NullIfEmpty(SpOutput);
+            string? size = NullIfEmpty(SpSize);
             return RunJobAsync("split",
-                CliCommands.Split(image, NullIfEmpty(SpOutput), NullIfEmpty(SpSize), OverwriteExisting));
+                CliCommands.Split(image, outputBase, size, OverwriteExisting),
+                inProcess: new SplitJob(image, outputBase, size, OverwriteExisting));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunJoin))]
@@ -1109,8 +1136,10 @@ internal sealed partial class MainViewModel : ObservableObject
         GuardedAsync(() =>
         {
             string firstPart = RequireValue(JpPart, "first split part (*.1.iso)");
+            string? output = NullIfEmpty(JpOutput);
             return RunJobAsync("join",
-                CliCommands.Join(firstPart, NullIfEmpty(JpOutput), OverwriteExisting));
+                CliCommands.Join(firstPart, output, OverwriteExisting),
+                inProcess: new JoinJob(firstPart, output, OverwriteExisting));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunCopyIn))]
@@ -1278,7 +1307,8 @@ internal sealed partial class MainViewModel : ObservableObject
             }
 
             return RunJobAsync("xbox-decompress",
-                CliCommands.Decompress(source, null, OverwriteExisting));
+                CliCommands.Decompress(source, null, OverwriteExisting),
+                inProcess: new DecompressJob(source, null, OverwriteExisting));
         });
 
     [RelayCommand(CanExecute = nameof(CanRunXboxPreview))]
@@ -1689,32 +1719,37 @@ internal sealed partial class MainViewModel : ObservableObject
         await RunJobAsync(title, args).ConfigureAwait(false);
     }
 
-    private async Task<int> RunJobAsync(string title, string[] args, Action<string>? onLine = null)
+    private async Task<int> RunJobAsync(string title, string[] args, Action<string>? onLine = null,
+        InProcessJob? inProcess = null)
     {
         if (IsRunning)
         {
             return -1;
         }
 
-        string? cli;
-        try
+        bool runInProcess = InProcessRunner.Supports(inProcess);
+        string? cli = null;
+        if (!runInProcess)
         {
-            cli = CliLocator.Resolve(string.IsNullOrWhiteSpace(CliPath) ? null : CliPath);
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "CLI resolve failed for job {Title}", title);
-            AppendLog($"[GUI] CLI resolve failed: {ex.Message}");
-            return -1;
-        }
+            try
+            {
+                cli = CliLocator.Resolve(string.IsNullOrWhiteSpace(CliPath) ? null : CliPath);
+            }
+            catch (Exception ex)
+            {
+                Log.Error(ex, "CLI resolve failed for job {Title}", title);
+                AppendLog($"[GUI] CLI resolve failed: {ex.Message}");
+                return -1;
+            }
 
-        if (cli is null)
-        {
-            Log.ForContext(BugReportSink.NoBugReportProperty, true)
-                .Warning("Run {Title} refused: CLI {CliFile} not found", title, CliLocator.CliFileName);
-            AppendLog(
-                $"[GUI] XISOSharp CLI ({CliLocator.CliFileName}) not found — set the CLI path on the Settings tab.");
-            return -1;
+            if (cli is null)
+            {
+                Log.ForContext(BugReportSink.NoBugReportProperty, true)
+                    .Warning("Run {Title} refused: CLI {CliFile} not found", title, CliLocator.CliFileName);
+                AppendLog(
+                    $"[GUI] XISOSharp CLI ({CliLocator.CliFileName}) not found — set the CLI path on the Settings tab.");
+                return -1;
+            }
         }
 
         IsRunning = true;
@@ -1726,17 +1761,43 @@ internal sealed partial class MainViewModel : ObservableObject
         }
 
         int exit = -1;
+        CancellationToken cancelToken = cts.Token;
         try
         {
             AppendLog($"$ XISOSharp {Quote(args)}");
-            Log.Information("Starting {Title}: XISOSharp {Args}", title, Quote(args));
-            exit = await CliRunner.RunAsync(cli, args,
-                    line =>
+            if (runInProcess)
+            {
+                Log.Information("Starting {Title} in-process: XISOSharp {Args}", title, Quote(args));
+                AppendLog($"[GUI] Running {title} in-process.");
+                try
+                {
+                    InProcessJob job = inProcess!;
+                    exit = await Task.Run(() => InProcessRunner.Run(job, line =>
                     {
                         AppendLog(line);
                         onLine?.Invoke(line);
-                    }, cts.Token)
-                .ConfigureAwait(false);
+                    }, cancellationToken: cancelToken), cancelToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    Log.Information("In-process run cancelled: {Title}", title);
+                    AppendLog("[GUI] In-process run cancelled.");
+                    exit = -1;
+                }
+            }
+            else
+            {
+                Log.Information("Starting {Title}: XISOSharp {Args}", title, Quote(args));
+                string cliPath = cli!;
+                exit = await CliRunner.RunAsync(cliPath, args,
+                        line =>
+                        {
+                            AppendLog(line);
+                            onLine?.Invoke(line);
+                        }, cancelToken)
+                    .ConfigureAwait(false);
+            }
+
             string exitText = $"Exit code: {exit}";
             SetOnUi(() => LastExit = exitText);
             AppendLog($"[GUI] {title} finished with exit code {exit}.");

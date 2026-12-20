@@ -419,6 +419,34 @@ public static class XisoImageSource
     }
 
     /// <summary>
+    /// Opens a known GOD/SVOD container directly as a read-only
+    /// <see cref="GodVolumeBlockDevice"/> without running format detection.
+    /// </summary>
+    /// <param name="path">GOD header file or matching <c>.data</c> directory.</param>
+    /// <param name="share">File sharing mode for the header and fragment files.</param>
+    /// <returns>A read-only block device over the logical GOD image.</returns>
+    public static GodVolumeBlockDevice OpenGodBlockDevice(string path, FileShare share = FileShare.Read) =>
+        new(path, share);
+
+    /// <summary>
+    /// Wraps an already-open <see cref="StfsSharp.GodVolume"/> as a read-only
+    /// block device. The returned device owns and disposes the volume.
+    /// </summary>
+    /// <param name="volume">Open GOD volume.</param>
+    /// <returns>A read-only block device over the logical GOD image.</returns>
+    public static GodVolumeBlockDevice OpenGodBlockDevice(StfsSharp.GodVolume volume) =>
+        GodVolumeBlockDevice.FromVolume(volume);
+
+    /// <summary>
+    /// Wraps an already-open <see cref="StfsSharp.GodVolume"/> as an
+    /// <see cref="IBlockDevice"/>. The returned device owns and disposes the volume.
+    /// </summary>
+    /// <param name="volume">Open GOD volume.</param>
+    /// <returns>A read-only block device over the logical GOD image.</returns>
+    public static GodVolumeBlockDevice OpenBlockDevice(StfsSharp.GodVolume volume) =>
+        GodVolumeBlockDevice.FromVolume(volume);
+
+    /// <summary>
     /// Returns true when <paramref name="name"/> ends with a recognized image
     /// container extension (<c>.iso</c>, <c>.xiso</c>, <c>.img</c>, <c>.cso</c>,
     /// <c>.cci</c>).

@@ -289,7 +289,7 @@ public static class XisoPatcher
         MemoryFilesystem target = new();
         if (StfsSharp.StfsPackage.IsStfsPackage(sourceImagePath))
         {
-            using StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(sourceImagePath);
+            using StfsSharp.StfsPackage package = StfsSharp.StfsFile.OpenPackage(sourceImagePath);
             foreach (StfsSharp.Models.StfsEntry entry in package.Entries)
             {
                 options.CancellationToken.ThrowIfCancellationRequested();
@@ -1046,16 +1046,16 @@ public static class XisoPatcher
                 $"Cannot patch compressed container '{isoPath}' in place (compressed bytes are not patch-stable); decompress it first.");
         }
 
-        if (StfsSharp.GodHeader.IsGodContainer(isoPath))
+        if (StfsSharp.StfsFile.IsContainer(isoPath))
         {
+            if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
+            {
+                throw new InvalidDataException(
+                    $"Cannot patch STFS package '{isoPath}' in place; extract it first.");
+            }
+
             throw new InvalidDataException(
                 $"Cannot patch GOD container '{isoPath}' in place; decompress it to ISO first.");
-        }
-
-        if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
-        {
-            throw new InvalidDataException(
-                $"Cannot patch STFS package '{isoPath}' in place; extract it first.");
         }
 
         if (XisoSplitter.IsSplitPath(isoPath) || SplitIsoFile.IsSplitPath(isoPath))

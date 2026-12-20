@@ -72,7 +72,7 @@ internal sealed class Program
             if (string.Equals(args[0], "--help", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(args[0], "-h", StringComparison.OrdinalIgnoreCase))
             {
-                Console.WriteLine("XISOSharp.Gui — dark desktop front-end that drives the XISOSharp CLI.");
+                Console.WriteLine("XISOSharp.Gui - dark desktop front-end with in-process conversions and CLI fallback.");
                 Console.WriteLine();
                 Console.WriteLine("Usage:");
                 Console.WriteLine("  XISOSharp.Gui [--probe-cli [cliPath]] [--self-test [cliPath]]");

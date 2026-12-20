@@ -95,7 +95,7 @@ public sealed class StfsImage : IXisoImage
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         XisoImageOptions opts = options ?? new XisoImageOptions();
-        return new StfsImage(path, StfsPackage.Open(path, opts.Share));
+        return new StfsImage(path, StfsSharp.StfsFile.OpenPackage(path, opts.Share));
     }
 
     /// <inheritdoc />

@@ -40,7 +40,7 @@ The solution contains:
 |---|---|---|
 | `XISOSharp` | net8.0, net9.0, net10.0, net11.0 (C# 15) | `XISOSharp.dll` + NuGet package |
 | `XISOSharp.Cli` | net8.0, net9.0, net10.0, net11.0 (ships: net11.0) | `XISOSharp` executable + `XISOSharp.Cli` dotnet tool |
-| `XISOSharp.Gui` | net11.0 | Avalonia GUI (shippable, shells out to the CLI) |
+| `XISOSharp.Gui` | net11.0 | Avalonia GUI (shippable; in-process conversion backend with CLI fallback) |
 | `XISOSharp.Tests` | net8.0, net9.0, net10.0, net11.0 | xUnit test assembly (engine + CLI) |
 | `ZArchiveSharp` (`ZArchiveSharp.Tests` / `ZArchiveSharp.Benchmarks` / `ZArchiveSharp.Cli`) | — | Lives in the sibling `../CSharp_ZArchiveSharp` repo (own solution); consumed here as NuGet package `ZArchiveSharp` 1.5.0 (`ZArchiveSharp.Cli` is a `dotnet tool`, not a library reference) |
 | `XISOSharp.Benchmarks` | net11.0 | BenchmarkDotNet harness |
@@ -48,9 +48,11 @@ The solution contains:
 
 > [!NOTE]
 > Two GUI stacks, different jobs: `XISOSharp.Gui` (Avalonia, cross-platform) is
-> the shippable GUI — it shells out to the CLI and publishes per-RID via
-> `publish-gui.ps1`. `XISOSharpTester` (WPF, Windows-only) is the in-process
-> regression rig for engine + reference-tool interop (see [Testing](testing.md#the-gui-regression-tester));
+> the shippable GUI - conversion verbs run in-process against the library with
+> structured progress/cancellation while the remaining verbs fall back to the
+> CLI; it publishes per-RID via `publish-gui.ps1`. `XISOSharpTester` (WPF,
+> Windows-only) is the in-process regression rig for engine + reference-tool
+> interop (see [Testing](testing.md#the-gui-regression-tester));
 > it runs from its build output (`dotnet run --project XISOSharpTester`) and is
 > intentionally not published single-file. Both (plus the battle harness) share
 > the single `XISOSharp.ProcessRunner` + `XISOSharp.ToolLocator`

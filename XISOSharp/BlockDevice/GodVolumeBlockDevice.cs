@@ -5,38 +5,64 @@ using XISOSharp.Interfaces;
 namespace XISOSharp.BlockDevice;
 
 /// <summary>
-/// Internal <see cref="IBlockDevice"/> adapter over a Games-on-Demand
-/// (GOD/SVOD) container. The public consumer surface is
-/// <see cref="StfsSharp.GodVolume"/>; this type only lets the XISOSharp
-/// detection layer treat a GOD container like every other sector source.
+/// Read-only <see cref="IBlockDevice"/> adapter over a Games-on-Demand
+/// (GOD/SVOD) container. Consumers that need random-access sector reads can
+/// use this type directly or open through
+/// <see cref="XisoImageSource.OpenGodBlockDevice(string, FileShare)"/>; for a
+/// sequential seekable stream over the same logical image use
+/// <see cref="GodVolume.OpenStream"/>.
 /// </summary>
-internal sealed class GodVolumeBlockDevice : IBlockDevice
+public sealed class GodVolumeBlockDevice : IBlockDevice
 {
     private readonly GodVolume _volume;
 
     /// <summary>Opens a GOD container (header file or its <c>.data</c> directory).</summary>
-    internal GodVolumeBlockDevice(string path) : this(path, FileShare.Read)
+    /// <param name="path">GOD header file or matching <c>.data</c> directory.</param>
+    public GodVolumeBlockDevice(string path) : this(path, FileShare.Read)
     {
     }
 
     /// <summary>Opens a GOD container (header file or its <c>.data</c> directory).</summary>
-    internal GodVolumeBlockDevice(string path, FileShare share)
+    /// <param name="path">GOD header file or matching <c>.data</c> directory.</param>
+    /// <param name="share">File sharing mode for the header and fragment files.</param>
+    public GodVolumeBlockDevice(string path, FileShare share)
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
-        _volume = GodVolume.Open(path, share);
+        _volume = StfsFile.OpenGodVolume(path, share);
         Info = _volume.Info;
     }
 
-    /// <summary>Parsed header and fragment metadata.</summary>
-    internal GodVolumeInfo Info { get; }
+    /// <summary>
+    /// Wraps an already-open <see cref="GodVolume"/> as an <see cref="IBlockDevice"/>.
+    /// The adapter takes ownership of <paramref name="volume"/>: disposing the
+    /// device disposes the volume.
+    /// </summary>
+    /// <param name="volume">Open GOD volume.</param>
+    public GodVolumeBlockDevice(GodVolume volume)
+    {
+        ArgumentNullException.ThrowIfNull(volume);
+        _volume = volume;
+        Info = volume.Info;
+    }
 
-    /// <summary>Full path of the GOD header file.</summary>
-    internal string HeaderPath => Info.HeaderPath;
+    /// <summary>Creates an <see cref="IBlockDevice"/> adapter around an already-open GOD volume.</summary>
+    /// <param name="volume">Open GOD volume; the returned adapter owns and disposes it.</param>
+    /// <returns>A read-only block device over the logical GOD image.</returns>
+    public static GodVolumeBlockDevice FromVolume(GodVolume volume) => new(volume);
 
-    /// <summary>Full path of the matching <c>.data</c> directory.</summary>
-    internal string DataDirectory => Info.DataDirectory;
+    /// <summary>Gets the parsed header and fragment metadata.</summary>
+    public GodVolumeInfo Info { get; }
 
-    /// <summary>Logical uncompressed image length in bytes.</summary>
+    /// <summary>Gets the full path of the GOD header file.</summary>
+    public string HeaderPath => Info.HeaderPath;
+
+    /// <summary>Gets the full path of the matching <c>.data</c> directory.</summary>
+    public string DataDirectory => Info.DataDirectory;
+
+    /// <summary>Gets the underlying open GOD volume.</summary>
+    public GodVolume Volume => _volume;
+
+    /// <summary>Gets the logical uncompressed image length in bytes.</summary>
     public long Length => _volume.Length;
 
     /// <inheritdoc/>

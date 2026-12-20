@@ -531,16 +531,16 @@ public static class XisoSplitter
             throw new ArgumentException("Image path must not be empty.", nameof(isoPath));
         if (!File.Exists(isoPath))
             throw new FileNotFoundException($"Image not found: {isoPath}", isoPath);
-        if (StfsSharp.GodHeader.IsGodContainer(isoPath))
+        if (StfsSharp.StfsFile.IsContainer(isoPath))
         {
+            if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
+            {
+                throw new NotSupportedException(
+                    $"Cannot split STFS package '{isoPath}' directly; extract it first.");
+            }
+
             throw new NotSupportedException(
                 $"Cannot split GOD container '{isoPath}' directly; decompress it to ISO first.");
-        }
-
-        if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
-        {
-            throw new NotSupportedException(
-                $"Cannot split STFS package '{isoPath}' directly; extract it first.");
         }
 
         if (!XisoImageSource.TryDetect(isoPath, out XisoImageSourceInfo? info) || info is null)

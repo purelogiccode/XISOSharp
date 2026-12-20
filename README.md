@@ -84,7 +84,7 @@ neither app depends on the XISOSharp compatibility facades removed in 1.9.0.
 |---|---|
 | [XISOSharp.Core](XISOSharp/) | Core library (`NuGet: XISOSharp`) - full read/write engine, `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15, strong-named |
 | [XISOSharp.Cli](XISOSharp.Cli/) | CLI/dotnet tool (`NuGet: XISOSharp.Cli`, command `xisosharp`; release bundle binary `XISOSharp(.exe)`) - extract-xiso-compatible flags + 35+ extra modes |
-| [XISOSharp.Tests](XISOSharp.Tests/) | xUnit suite (2548 passed / 4 skipped on net11.0; 2450 / 4 on net8/9/10) - snapshot `test_fixture.iso` + corruption resilience + in-place repair + salvage rebuild + XBE/XEX parsing + XDBF/XSRC 360 title metadata + XBE logo/title/save images + disc-format identity + `MemoryBlockDevice` + `xdvdfs-cli` split-CSO interop + CCI/libCCI interop + split-ISO input + ZAR input + GOD/SVOD read-only input + XBLA/XBLIG STFS package listing/extraction + STFS-to-ISO conversion + SHA-1 hash-tree validation + StfsSharp integration + pathological TOC chains (list/tree/extract/rewrite/audit/ranges/repair/salvage/ZAR) + batch container conversion + JSON output/preallocation + explicit sector-layout packing + parallel extraction (ISO/CISO/split, resume, continue-on-error, CLI `--jobs`) + concurrent creation and extraction (independent overlapping creates, CWD-free writer and reader) + safe-extract name policy (reject/sanitize/skip) + GOD and XBLA/XBLIG header title metadata + disc/DAT/hash-sidecar/skeleton-overlay/name-rule/symlink/host-I/O suites + reference extract-xiso legacy-layout interop + unpack-resume/output-guard/`-d`-edge-case/stream-API/filesystem-destination/explorer/split-join/robustness/remap-escape/symlink coverage + direct conversion pipeline (`XisoConverter`) matrix/transform/validation coverage + unified image interfaces/typed path misses/streaming copy-in/XboxKit regression fixtures + GUI Explorer/tool-panel view-model/CLI parity + process-runner/update-checker/overwrite-prompt/bug-report/internals/GUI-command/folder-picker coverage |
+| [XISOSharp.Tests](XISOSharp.Tests/) | xUnit suite (2572 passed / 4 skipped on net11.0; 2464 / 4 on net8/9/10) - snapshot `test_fixture.iso` + corruption resilience + in-place repair + salvage rebuild + XBE/XEX parsing + XDBF/XSRC 360 title metadata + XBE logo/title/save images + disc-format identity + `MemoryBlockDevice` + `xdvdfs-cli` split-CSO interop + CCI/libCCI interop + split-ISO input + ZAR input + GOD/SVOD read-only input + XBLA/XBLIG STFS package listing/extraction + STFS-to-ISO conversion + SHA-1 hash-tree validation + StfsSharp integration + pathological TOC chains (list/tree/extract/rewrite/audit/ranges/repair/salvage/ZAR) + batch container conversion + JSON output/preallocation + explicit sector-layout packing + parallel extraction (ISO/CISO/split, resume, continue-on-error, CLI `--jobs`) + concurrent creation and extraction (independent overlapping creates, CWD-free writer and reader) + safe-extract name policy (reject/sanitize/skip) + GOD and XBLA/XBLIG header title metadata + disc/DAT/hash-sidecar/skeleton-overlay/name-rule/symlink/host-I/O suites + reference extract-xiso legacy-layout interop + unpack-resume/output-guard/`-d`-edge-case/stream-API/filesystem-destination/explorer/split-join/robustness/remap-escape/symlink coverage + direct conversion pipeline (`XisoConverter`) matrix/transform/validation coverage + unified image interfaces/typed path misses/streaming copy-in/XboxKit regression fixtures + GUI Explorer/tool-panel view-model/CLI parity + GUI in-process conversion runner progress/cancel/no-CLI coverage + public GOD adapter factories (`GodVolumeBlockDevice`, `StfsFile` helpers) + process-runner/update-checker/overwrite-prompt/bug-report/internals/GUI-command/folder-picker coverage |
 | [XISOSharp.Benchmarks](XISOSharp.Benchmarks/) | BenchmarkDotNet (AVL, Boyer-Moore, sector math) |
 | [XISOSharpTester](XISOSharpTester/) | WPF GUI — batch regression vs `extract-xiso.exe` |
 | [XISOSharp.BattleTests](XISOSharp.BattleTests/) | CLI-vs-reference battle harness over a random sample of real ISOs (default 1 of `H:\XBOXTest`, seeded): `extract-xiso.exe` (reference build `202609111233`; `list`/`extract`/`rewrite`), `xdvdfs.exe` 0.8.3 (`checksum`/`md5`/`unpack`/`pack`/`cso` round-trip), `xboxkit.exe` 0.7 (`petrify`/`video`/`random`/`seed`/`trim`/`wipe`/`zar`/`rebuild`) — outputs compared byte-for-byte, per-exe timings reported |
@@ -191,13 +191,16 @@ dotnet publish XISOSharp.Cli -c Release -r linux-x64 --self-contained
 ```
 
 `XISOSharp.Gui` is a modern dark-theme front-end (left navigation rail, card layout,
-green accent) that drives the `XISOSharp` CLI as a child
-process via the shared core `ProcessRunner` + `ToolLocator` (override → sibling →
-`PATH` + `-v` probe; extract/create/rewrite/rebuild/compress (CISO or CCI)/zar/decompress/validate/batch plus
-list/tree/info/unpack/copy-out/checksum/file-hashes, live log, cancel, overwrite `-y`/`-n`
-switch, and `--jobs 1..64` for extraction/CISO/CCI/checksum/file-hashes). The
-**Explorer** tab is in-process through `XisoImageFactory.Open`/`IXisoImage`: one
-tree across ISO/split/CISO/CCI/GOD/ZAR/STFS with metadata, bounded 4 KiB
+green accent). Conversion verbs - Create, Rewrite, Rebuild, Compress (CISO or
+CCI), Decompress (CISO/CCI/GOD), ZAR/Convert, Split and Join - run **in-process**
+against the library with typed `ProgressInfo`/`ZarProgress` events and
+cooperative cancellation; the remaining verbs fall back to the `XISOSharp` CLI
+as a child process via the shared core `ProcessRunner` + `ToolLocator` (override
+→ sibling → `PATH` + `-v` probe; extract/validate/batch plus
+list/tree/info/unpack/copy-out/checksum/file-hashes, live log, cancel, overwrite
+`-y`/`-n` switch, and `--jobs 1..64` for extraction/CISO/CCI/checksum/file-hashes).
+The **Explorer** tab is in-process through `XisoImageFactory.Open`/`IXisoImage`:
+one tree across ISO/split/CISO/CCI/GOD/ZAR/STFS with metadata, bounded 4 KiB
 text/hex + XBE/XEX previews, per-file/full-image hashes, validation and copy-out.
 Additional tabs cover **Split / Join**, **Copy-in** (dry-run/grow/no-backup/name
 and symlink policies), **Verify** (`verify-hashes` single/batch and `verify-dat`),

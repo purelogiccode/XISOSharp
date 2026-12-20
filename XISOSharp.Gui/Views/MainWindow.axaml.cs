@@ -627,7 +627,7 @@ public partial class MainWindow : Window
         {
             if (File.Exists(path))
             {
-                return StfsSharp.GodHeader.IsGodContainer(path) || StfsSharp.StfsPackage.IsStfsPackage(path);
+                return StfsSharp.StfsFile.IsContainer(path);
             }
 
             if (!Directory.Exists(path))
@@ -635,13 +635,12 @@ public partial class MainWindow : Window
                 return false;
             }
 
-            if (StfsSharp.GodHeader.IsGodContainer(path))
+            if (StfsSharp.StfsFile.IsContainer(path))
             {
                 return true;
             }
 
-            return Directory.EnumerateFiles(path).Any(static file =>
-                StfsSharp.GodHeader.IsGodContainer(file) || StfsSharp.StfsPackage.IsStfsPackage(file));
+            return Directory.EnumerateFiles(path).Any(static file => StfsSharp.StfsFile.IsContainer(file));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                        or ArgumentException or NotSupportedException)

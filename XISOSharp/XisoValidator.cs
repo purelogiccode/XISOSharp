@@ -940,7 +940,7 @@ public static class XisoValidator
         private static ValidationSide CreateStfsSide(string packagePath, XisoValidationOptions options)
         {
             List<FileTreeEntry> entries = [];
-            using (StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(packagePath))
+            using (StfsSharp.StfsPackage package = StfsSharp.StfsFile.OpenPackage(packagePath))
             {
                 foreach (StfsSharp.Models.StfsEntry entry in package.Entries)
                 {
@@ -1219,7 +1219,7 @@ public static class XisoValidator
 
     private static byte[]? ComputeStfsFileHash(string packagePath, string internalPath, bool patched)
     {
-        using StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(packagePath);
+        using StfsSharp.StfsPackage package = StfsSharp.StfsFile.OpenPackage(packagePath);
         StfsSharp.Models.StfsEntry? entry = package.Find(internalPath);
         if (entry is null)
         {

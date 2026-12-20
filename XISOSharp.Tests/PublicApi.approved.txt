@@ -8,6 +8,9 @@ C:XISOSharp.BlockDevice.CisoBlockDevice(System.String)
 C:XISOSharp.BlockDevice.CisoBlockDevice(System.String,System.IO.FileShare)
 C:XISOSharp.BlockDevice.FileBlockDevice(System.IO.FileStream,System.Boolean)
 C:XISOSharp.BlockDevice.FileBlockDevice(System.String,System.IO.FileMode,System.IO.FileAccess,System.IO.FileShare,System.Int32)
+C:XISOSharp.BlockDevice.GodVolumeBlockDevice(StfsSharp.GodVolume)
+C:XISOSharp.BlockDevice.GodVolumeBlockDevice(System.String)
+C:XISOSharp.BlockDevice.GodVolumeBlockDevice(System.String,System.IO.FileShare)
 C:XISOSharp.BlockDevice.MemoryBlockDevice()
 C:XISOSharp.BlockDevice.MemoryBlockDevice(System.Int64)
 C:XISOSharp.BlockDevice.MemoryBlockDevice(System.ReadOnlySpan<System.Byte>)
@@ -376,6 +379,10 @@ M:XISOSharp.BlockDevice.CisoBlockDevice.Write(System.Int64,System.ReadOnlySpan<S
 M:XISOSharp.BlockDevice.FileBlockDevice.Dispose()->System.Void
 M:XISOSharp.BlockDevice.FileBlockDevice.Read(System.Int64,System.Span<System.Byte>)->System.Int32
 M:XISOSharp.BlockDevice.FileBlockDevice.Write(System.Int64,System.ReadOnlySpan<System.Byte>)->System.Void
+M:XISOSharp.BlockDevice.GodVolumeBlockDevice.Dispose()->System.Void
+M:XISOSharp.BlockDevice.GodVolumeBlockDevice.FromVolume(StfsSharp.GodVolume)->XISOSharp.BlockDevice.GodVolumeBlockDevice
+M:XISOSharp.BlockDevice.GodVolumeBlockDevice.Read(System.Int64,System.Span<System.Byte>)->System.Int32
+M:XISOSharp.BlockDevice.GodVolumeBlockDevice.Write(System.Int64,System.ReadOnlySpan<System.Byte>)->System.Void
 M:XISOSharp.BlockDevice.MemoryBlockDevice.AsSpan()->System.ReadOnlySpan<System.Byte>
 M:XISOSharp.BlockDevice.MemoryBlockDevice.Dispose()->System.Void
 M:XISOSharp.BlockDevice.MemoryBlockDevice.Read(System.Int64,System.Span<System.Byte>)->System.Int32
@@ -1051,7 +1058,10 @@ M:XISOSharp.XisoImageSource.IsCompressedContainerPath(System.String)->System.Boo
 M:XISOSharp.XisoImageSource.IsCompressedImage(System.String)->System.Boolean
 M:XISOSharp.XisoImageSource.IsGodImage(System.String)->System.Boolean
 M:XISOSharp.XisoImageSource.IsSupportedImage(System.String)->System.Boolean
+M:XISOSharp.XisoImageSource.OpenBlockDevice(StfsSharp.GodVolume)->XISOSharp.BlockDevice.GodVolumeBlockDevice
 M:XISOSharp.XisoImageSource.OpenBlockDevice(System.String,System.IO.FileShare)->XISOSharp.Interfaces.IBlockDevice
+M:XISOSharp.XisoImageSource.OpenGodBlockDevice(StfsSharp.GodVolume)->XISOSharp.BlockDevice.GodVolumeBlockDevice
+M:XISOSharp.XisoImageSource.OpenGodBlockDevice(System.String,System.IO.FileShare)->XISOSharp.BlockDevice.GodVolumeBlockDevice
 M:XISOSharp.XisoImageSource.OpenRead(System.String,System.IO.FileShare)->System.IO.Stream
 M:XISOSharp.XisoImageSource.StripImageSuffix(System.String)->System.String
 M:XISOSharp.XisoImageSource.TryDetect(System.String,System.IO.FileShare,out XISOSharp.XisoImageSourceInfo)->System.Boolean
@@ -1347,6 +1357,11 @@ P:XISOSharp.BlockDevice.CciBlockDevice.Length:System.Int64:get;
 P:XISOSharp.BlockDevice.CisoBlockDevice.Length:System.Int64:get;
 P:XISOSharp.BlockDevice.FileBlockDevice.BaseStream:System.IO.FileStream:get;
 P:XISOSharp.BlockDevice.FileBlockDevice.Length:System.Int64:get;
+P:XISOSharp.BlockDevice.GodVolumeBlockDevice.DataDirectory:System.String:get;
+P:XISOSharp.BlockDevice.GodVolumeBlockDevice.HeaderPath:System.String:get;
+P:XISOSharp.BlockDevice.GodVolumeBlockDevice.Info:StfsSharp.Models.GodVolumeInfo:get;
+P:XISOSharp.BlockDevice.GodVolumeBlockDevice.Length:System.Int64:get;
+P:XISOSharp.BlockDevice.GodVolumeBlockDevice.Volume:StfsSharp.GodVolume:get;
 P:XISOSharp.BlockDevice.MemoryBlockDevice.Length:System.Int64:get;set;
 P:XISOSharp.BlockDevice.OffsetBlockDevice.Inner:XISOSharp.Interfaces.IBlockDevice:get;
 P:XISOSharp.BlockDevice.OffsetBlockDevice.Length:System.Int64:get;
@@ -2010,6 +2025,7 @@ T:XISOSharp.BlockDevice.BlockDeviceStream
 T:XISOSharp.BlockDevice.CciBlockDevice
 T:XISOSharp.BlockDevice.CisoBlockDevice
 T:XISOSharp.BlockDevice.FileBlockDevice
+T:XISOSharp.BlockDevice.GodVolumeBlockDevice
 T:XISOSharp.BlockDevice.MemoryBlockDevice
 T:XISOSharp.BlockDevice.OffsetBlockDevice
 T:XISOSharp.BlockDevice.StreamBlockDevice

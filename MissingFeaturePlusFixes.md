@@ -838,7 +838,7 @@ implementation is needed**.
 | `STF-01` | Expose `StfsPackageInfo`/`GodVolumeInfo` layout and `Validate` reports in CLI/JSON | Enhancement | P2 |
 | `STF-02` | STFS/GOD progress/cancellation and extraction option parity | Implemented | P2 |
 | `STF-03` | Direct STFS/GOD streaming pipelines to ISO/CISO/CCI/ZAR (`INP-05`: implemented) | Implemented | P2 |
-| `STF-04` | Detection/factory/adapter reuse and public GOD adapter docs | Enhancement | P3 |
+| `STF-04` | Detection/factory/adapter reuse and public GOD adapter docs | Implemented | P3 |
 | `STF-05` | Sibling integration-doc drift and XISOSharp contract docs | Enhancement | P3 |
 
 - **`STF-01`:** **Status (2026-12-19): Implemented.** Added `stfs-info` (with
@@ -881,7 +881,17 @@ implementation is needed**.
   (keeping bounded temp files only where the target format needs random
   access). Share naming, deterministic file time, skip-sectors and validation
   policy with `INP-05`.
-- **`STF-04`:** `GodVolumeBlockDevice` is internal, while
+- **`STF-04`:** **Status (2026-12-20): Implemented.** `XISOSharp.BlockDevice.GodVolumeBlockDevice`
+  is now a public read-only `IBlockDevice` adapter with path/`FileShare` and
+  `GodVolume` constructors, `FromVolume`, metadata properties and
+  `XisoImageSource.OpenGodBlockDevice`/`OpenBlockDevice(GodVolume)` factories;
+  docs cover those paths plus `GodVolume.OpenStream()` for consumers such as
+  SimpleXisoDrive/XISOStudio. XISOSharp, CLI, GUI and tests now open GOD/STFS
+  through `StfsSharp.StfsFile.IsContainer`/`OpenGodVolume`/`OpenPackage`, and
+  the paired `GodHeader.IsGodContainer` + `StfsPackage.IsStfsPackage` guards in
+  reader/patcher/repairer/splitter/CLI/GUI use the shared container helper.
+  Public API baseline, README/library/API/testing docs and tests updated.
+- **`STF-04` detail (historical):** `GodVolumeBlockDevice` is internal, while
   `XisoImageSource.OpenBlockDevice` already returns an `IBlockDevice` over GOD
   and `GodVolume.OpenStream()` provides a seekable `Stream`. Document those
   public paths for consumers (SimpleXisoDrive/XISOStudio) or expose a direct
@@ -1133,7 +1143,7 @@ of two directions explicitly:
 | `GUI-01` | Expose existing CLI safety/policy options in tabs (resume, continue-on-error, name-policy, jobs, symlink-mode, strict-names, deterministic, layout/file-time) | Enhancement | P2 |
 | `GUI-02` | Add Explorer/browser tab with tree, metadata, per-file copy-out, hashes and previews (reuse `XisoExplorer`/`XisoImage`) | Implemented | P2 |
 | `GUI-03` | Add missing verbs/panels (Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE info) | Implemented | P2 |
-| `GUI-04` | In-process library backend instead of shelling out to CLI, with structured progress/cancel | Enhancement | P3 |
+| `GUI-04` | In-process library backend instead of shelling out to CLI, with structured progress/cancel | Implemented | P3 |
 
 - **Status (2026-12-20): `GUI-01` implemented.** Extract/Unpack expose
   `--skip-existing`, `--continue-on-error`, `--name-policy` and `--jobs`;
@@ -1164,11 +1174,23 @@ of two directions explicitly:
   should remain standalone, implement a basic explorer using
   `XisoImage`/`XisoExplorer`, or explicitly link to XISOStudio for advanced
   workflows. Coordinate so features are not duplicated unnecessarily.
-- `GUI-04`: currently the GUI stages/invokes the CLI process for conversion
-  verbs; direct library calls would remove process startup/CLI parsing overhead
-  and give typed progress/errors, but keep CLI fallback for compatibility and
-  headless smoke tests. The Explorer tab is already in-process through
-  `IXisoImage`/`IXisoExplorer`.
+- **Status (2026-12-20): `GUI-04` implemented.** Added `InProcessRunner` and
+  typed job records so Create, Rewrite, Rebuild, Compress (CISO/CCI), ZAR pack,
+  Convert, Decompress (CISO/CCI/GOD), Split and Join execute directly against
+  the library with `IProgress<ProgressInfo>`/`IProgress<ZarProgress>` events,
+  cancellation tokens and scoped `XisoLogOptions` log forwarding;
+  `MainViewModel.RunJobAsync` routes supported conversion jobs in-process
+  without requiring a CLI binary and keeps `CliCommands`/`CliRunner` as the
+  fallback for the remaining verbs. `SelfTest` now checks in-process
+  compress/decompress/cancel alongside the argv contracts; `GuiInProcessTests`
+  covers CISO/CCI/GOD/ZAR/convert/split/join/create/rewrite progress,
+  overwrite/policy rules, cancellation cleanup and no-CLI view-model runs.
+  Docs and backlog updated; no public library API change for this item.
+- `GUI-04` detail (historical): currently the GUI stages/invokes the CLI
+  process for conversion verbs; direct library calls would remove process
+  startup/CLI parsing overhead and give typed progress/errors, but keep CLI
+  fallback for compatibility and headless smoke tests. The Explorer tab is
+  already in-process through `IXisoImage`/`IXisoExplorer`.
 
 ---
 
@@ -1309,6 +1331,17 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-20 (fourteenth): `GUI-04` in-process conversion backend
+  (`InProcessRunner`/typed jobs for Create/Rewrite/Rebuild/Compress/Decompress/
+  ZAR/Convert/Split/Join with `ProgressInfo`/`ZarProgress`, cancellation and
+  scoped log forwarding; `MainViewModel` no-CLI routing with CLI fallback;
+  `SelfTest` in-process checks; `GuiInProcessTests.cs`) and `STF-04` public
+  `GodVolumeBlockDevice` adapter/factories (`FromVolume`,
+  `XisoImageSource.OpenGodBlockDevice`/`OpenBlockDevice(GodVolume)`) plus
+  `StfsFile` container-helper reuse across library/CLI/GUI
+  (`StfsContainerHelpersTests.cs`); suite 2572/4 on net11 and 2464/4 on each of
+  net8/net9/net10; build 0 warnings; InspectCode 0; format/docs/completions/GUI
+  self-test clean.
 - Backlog pass 2026-12-20 (thirteenth): `GUI-02` standalone Explorer tab backed
   by `XisoImageFactory.Open` (`ExplorerViewModel`/`ExplorerTreeNode`) with
   tree, metadata, bounded previews, copy-out, per-file/full-image hashes,

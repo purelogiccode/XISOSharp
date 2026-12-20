@@ -229,7 +229,7 @@ public static class XisoChecksum
         ArgumentException.ThrowIfNullOrEmpty(packagePath);
         ct.ThrowIfCancellationRequested();
 
-        using StfsSharp.StfsPackage package = StfsSharp.StfsPackage.Open(packagePath);
+        using StfsSharp.StfsPackage package = StfsSharp.StfsFile.OpenPackage(packagePath);
         SortedDictionary<string, StfsSharp.Models.StfsEntry> map = new(StringComparer.Ordinal);
         foreach (StfsSharp.Models.StfsEntry entry in package.Entries)
         {

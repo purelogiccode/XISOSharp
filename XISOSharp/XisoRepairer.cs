@@ -79,16 +79,16 @@ public static class XisoRepairer
                 $"Cannot repair compressed CISO/CCI container '{isoPath}' in place (compressed bytes are not patch-stable); decompress it first.");
         }
 
-        if (StfsSharp.GodHeader.IsGodContainer(isoPath))
+        if (StfsSharp.StfsFile.IsContainer(isoPath))
         {
+            if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
+            {
+                throw new InvalidDataException(
+                    $"Cannot repair STFS package '{isoPath}' in place; extract it first.");
+            }
+
             throw new InvalidDataException(
                 $"Cannot repair GOD container '{isoPath}' in place; decompress it to ISO first.");
-        }
-
-        if (StfsSharp.StfsPackage.IsStfsPackage(isoPath))
-        {
-            throw new InvalidDataException(
-                $"Cannot repair STFS package '{isoPath}' in place; extract it first.");
         }
 
         if (XisoSplitter.IsSplitPath(isoPath))

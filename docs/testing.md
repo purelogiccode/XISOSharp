@@ -74,7 +74,7 @@ Highlights:
 | FATX-safe split default and explicit over-cap warning | `XisoSplitTests.cs` |
 | Batch `--delete-source` (success/failure, `-y`/`-n`, split sets, summary) | `CliBatchConvertTests.cs` |
 | CLI reporting and batch coverage (`--output-name` extract/unpack policy/collisions, JSON/NDJSON/progress/report for batch+mutating verbs, checksum/hash/file-hashes/verify-hashes/verify-dat batch mixed containers, STFS `--jobs`) | `CliBatchReportingTests.cs` |
-| GOD read-only sector input (`StfsSharp.GodVolume` via the internal adapter, detection, extraction, checksum, CLI decompress/convert, guards) | `GodBlockDeviceTests.cs` |
+| GOD read-only sector input (public `GodVolumeBlockDevice` adapter/factories, `StfsSharp.GodVolume`, detection, extraction, checksum, CLI decompress/convert, guards) | `GodBlockDeviceTests.cs`, `StfsContainerHelpersTests.cs` |
 | GOD header title metadata (`StfsSharp.GodHeader`, `title-info` text/JSON) | `GodHeaderTests.cs` |
 | Single-file XBLA/XBLIG STFS header metadata (`StfsSharp.StfsHeader`, text/JSON) | `StfsHeaderTests.cs` |
 | XBLA/XBLIG STFS package listing/extraction and SHA-1 hash-tree validation (`StfsSharp.StfsPackage`: file table, contiguous and hash-chain blocks, writable secondary tables, level-1 boundary, checksum vs ZAR, `Validate` corrupt data/table/top/header coverage, CLI verbs, corrupt/unsafe inputs) | `StfsPackageTests.cs`, `StfsSharpIntegrationTests.cs` |
@@ -95,6 +95,8 @@ Highlights:
 | Redump DAT verification (`XisoDat` parse/verify, verified/ambiguous/not-in-DAT/missing, CLI text/JSON) | `XisoDatTests.cs` |
 | GUI Xbox 360 tab (GOD/STFS argv parity, title panel formatting, asset builder) | `GuiXbox360Tests.cs`, `MainViewModelTests.cs`, `CliCommandsTests.cs` |
 | GUI Explorer and tool panels (`ExplorerViewModel` ISO/ZAR/STFS tree/metadata/bounded preview/hash/copy-out; Split/Join, Copy-in, Verify hashes/DAT, Disc info, XEX/XBE builder + CLI round-trips) | `GuiPanelsTests.cs`, `MainViewModelTests.cs`, `CliCommandsTests.cs` |
+| GUI in-process conversion backend (`InProcessRunner`: Create/Rewrite/Rebuild/Compress/Decompress/ZAR/Convert/Split/Join typed progress, cancellation cleanup, overwrite/policy rules, no-CLI view-model runs; self-test in-process checks) | `GuiInProcessTests.cs`, `MainViewModelTests.cs` |
+| Public GOD adapter/factories and `StfsFile` container-helper reuse (`GodVolumeBlockDevice` path/`GodVolume` factories, `OpenGodBlockDevice`/`OpenBlockDevice`, GOD/STFS detection) | `StfsContainerHelpersTests.cs`, `GodBlockDeviceTests.cs` |
 | CLI conversion FILETIME parity and GUI-01 safety/policy options | `CliConversionFileTimeTests.cs`, `BacklogBatch5Tests.cs`, `CliCommandsTests.cs`, `MainViewModelTests.cs` |
 | Direct container/STFS conversion pipelines (`INP-05`) | `XisoConverterTests.cs`, `CliConvertPipelineTests.cs` |
 | Per-operation log/policy isolation (`FIX-02`) | `PerOperationOptionsTests.cs` |
