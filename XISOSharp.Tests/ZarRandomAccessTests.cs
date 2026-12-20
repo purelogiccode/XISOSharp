@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Text;
 using XISOSharp.BlockDevice;
 using XISOSharp.Interfaces;
+using XISOSharp.Models;
 
 namespace XISOSharp.Tests;
 
@@ -147,6 +149,84 @@ public sealed class ZarRandomAccessTests : IDisposable
     }
 
     [Fact]
+    public void ZarRemoveUpdate_VirtualReadsExplorerAndHashesFilterSystemUpdate()
+    {
+        string work = CreateTempDir("xiso_zar_remove_update");
+        string src = Path.Combine(work, "src");
+        Directory.CreateDirectory(Path.Combine(src, "$SystemUpdate"));
+        Directory.CreateDirectory(Path.Combine(src, "sub"));
+        File.WriteAllText(Path.Combine(src, "$SystemUpdate", "upd.bin"), new string('u', 100_000));
+        File.WriteAllText(Path.Combine(src, "sub", "keep.txt"), "keep me");
+
+        string isoDir = Path.Combine(work, "iso");
+        Directory.CreateDirectory(isoDir);
+        Assert.Equal(0, XisoWriter.CreateXiso(src, isoDir, null, null, out string? iso, "game.iso", null,
+            fileTime: 0));
+        Assert.NotNull(iso);
+        string zar = Path.Combine(work, "game.zar");
+        Assert.True(XisoZarchive.CreateZar(iso, zar, quiet: true));
+
+        using ZarBlockDevice filteredDevice = new(zar, FileShare.Read, removeUpdate: true);
+        using ZarBlockDevice fullDevice = new(zar);
+        Assert.True(filteredDevice.Length < fullDevice.Length);
+
+        using (Stream stream = XisoImageSource.OpenRead(zar, removeUpdate: true))
+        {
+            IReadOnlyList<EntryInfo> root = XisoReader.ListDirectory(stream, "game.zar");
+            Assert.DoesNotContain(root, entry => string.Equals(entry.Name, "$SystemUpdate",
+                StringComparison.OrdinalIgnoreCase));
+            Assert.Contains(root, entry => string.Equals(entry.Name, "sub",
+                StringComparison.OrdinalIgnoreCase));
+        }
+
+        using (IBlockDevice device = XisoImageSource.OpenBlockDevice(zar, removeUpdate: true))
+        using (BlockDeviceStream stream = new(device))
+        {
+            IReadOnlyList<EntryInfo> root = XisoReader.ListDirectory(stream, "game.zar");
+            Assert.DoesNotContain(root, entry => string.Equals(entry.Name, "$SystemUpdate",
+                StringComparison.OrdinalIgnoreCase));
+        }
+
+        using XisoExplorer explorer = new(zar, new XisoExplorerOptions
+        {
+            KeepOpen = true,
+            RemoveSystemUpdate = true,
+        });
+        Assert.DoesNotContain(explorer.ListFlat(),
+            node => node.FullPath.Contains("$SystemUpdate", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("keep me", Encoding.UTF8.GetString(explorer.ReadFile("/sub/keep.txt")));
+        Assert.False(explorer.TryOpenReadStream("/$SystemUpdate/upd.bin", out _));
+
+        string extracted = Path.Combine(work, "extracted");
+        using XisoImage image = XisoImage.Open(zar, new XisoImageOptions { RemoveSystemUpdate = true });
+        Assert.DoesNotContain(image.ListFlat(),
+            node => node.FullPath.Contains("$SystemUpdate", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal("keep me", Encoding.UTF8.GetString(image.ReadFile("/sub/keep.txt")));
+        Assert.Throws<InvalidDataException>(() => image.ReadFile("/$SystemUpdate/upd.bin"));
+        Assert.Equal(0, image.Extract(extracted));
+        Assert.False(Directory.Exists(Path.Combine(extracted, "$SystemUpdate")));
+        Assert.True(File.Exists(Path.Combine(extracted, "sub", "keep.txt")));
+        Assert.True(image.Validate().IsValid);
+
+        string filteredIso = Path.Combine(work, "filtered.iso");
+        Assert.Equal(0, XisoZarchive.ConvertZarToIso(zar, filteredIso, overwrite: false, removeUpdate: true));
+        XisoImageHashResult expectedVirtualHash = XisoImageHash.Compute(filteredIso);
+        Assert.Equal(expectedVirtualHash, XisoImageHash.Compute(zar, removeUpdate: true));
+        Assert.Equal(expectedVirtualHash, image.ComputeImageHash());
+        Assert.Equal(
+            XisoChecksum.ComputeZarChecksum(zar, removeUpdate: true),
+            XisoChecksum.ComputeImageChecksum(zar, removeUpdate: true));
+
+        using XisoZarArchive archive = XisoZarchive.Open(zar);
+        Assert.Throws<InvalidDataException>(() => archive.OpenEntryStream("/$SystemUpdate/upd.bin",
+            removeUpdate: true));
+        Assert.Throws<InvalidDataException>(() => archive.ReadEntry("/$SystemUpdate/upd.bin", 0,
+            new byte[4], removeUpdate: true));
+        Assert.Throws<InvalidDataException>(() => XisoZarchive.OpenEntryStream(zar,
+            "/$SystemUpdate/upd.bin", removeUpdate: true));
+    }
+
+    [Fact]
     public void ZarBlockDevice_ReadAcrossFileAndMetadataBoundaries()
     {
         (_, string zar, _) = CreateArchive();
@@ -161,7 +241,7 @@ public sealed class ZarRandomAccessTests : IDisposable
         Assert.Equal(totalSectors, BinaryPrimitives.ReadUInt32LittleEndian(all.AsSpan(0x8000 + 80, 4)));
         Assert.Equal(totalSectors, BinaryPrimitives.ReadUInt32BigEndian(all.AsSpan(0x8000 + 84, 4)));
         Assert.Equal(0xFF, all[0x8000 + Constants.SectorSize]);
-        Assert.Equal(Constants.OptimizedTag, System.Text.Encoding.ASCII.GetString(all,
+        Assert.Equal(Constants.OptimizedTag, Encoding.ASCII.GetString(all,
             Constants.OptimizedTagOffset, Constants.OptimizedTagLength));
 
         // An unaligned read crossing a directory-table/file boundary returns the

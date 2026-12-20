@@ -280,7 +280,7 @@ not requests to duplicate those applications.
 | `API-01` | Stream / `IBlockDevice` output and input overloads for writers, skeleton, splitter, ZAR, CCI, redump | Missing | P1 |
 | `API-02` | Reusable virtual/in-memory XISO image source and writer-to-stream | Missing | P1 |
 | `API-03` | Complete `IBlockDevice`/`Stream` + async/progress overload matrix | Partial | P2 |
-| `API-04` | First-class ZAR random-access reader, virtual image/block device, and `IBlockDevice` path | Missing | P1 |
+| `API-04` | First-class ZAR random-access reader, virtual image/block device, and `IBlockDevice` path | Implemented | P1 |
 | `API-05` | Unified image/explorer abstraction across ISO/split/CISO/CCI/GOD/STFS/ZAR | Implemented | P2 |
 | `API-06` | Typed lookup/detection failures and probe diagnostics | Implemented | P2 |
 
@@ -368,18 +368,19 @@ This also supports in-memory test fixtures and network/cloud streaming targets.
 
 ### `API-04` — First-class ZAR support
 
-- **Status (2026-12-19): Implemented (core).** Added `ZarBlockDevice` (virtual
-  XISO sector image over the ZAR tree with lazy cached reads), `XisoZarchive.Open`
-  (`XisoZarArchive` with `OpenEntryStream`/`ReadEntry`), and
-  `XisoZarchive.OpenEntryStream`; `XisoImageSource.OpenRead`/`OpenBlockDevice`,
-  `XisoImage.Open`/`XisoExplorer` and `XisoImageHash.Compute` now accept `.zar`.
-  `ConvertZarToIso` streams the virtual image so converted ISOs are byte-identical
-  to the virtual view. Optional `removeUpdate` filtering on virtual reads remains
-  open.
-- Today `XisoImageSource.TryDetect` returns `XisoImageFormat.Zar`, but
-  `XisoImage.Open`, `XisoImageSource.OpenRead`, `OpenBlockDevice`, and
-  `XisoImageHash.Compute` reject it. Callers must use `XisoZarchive` verbs or
-  synthesize a virtual ISO themselves.
+- **Status (2026-12-20): Implemented.** `ZarBlockDevice` presents a ZAR tree as
+  a virtual XISO sector image with lazy cached reads; `XisoZarchive.Open` /
+  `XisoZarArchive` and `XisoZarchive.OpenEntryStream` provide random-access entry
+  streams; `XisoImageSource.OpenRead`/`OpenBlockDevice`, `XisoImage.Open`,
+  `XisoExplorer` and `XisoImageHash.Compute` accept `.zar`; and
+  `ConvertZarToIso` streams the virtual image byte-identically. Optional
+  `removeUpdate` filtering now flows through `ZarBlockDevice`,
+  `XisoImageSource.OpenRead`/`OpenBlockDevice`, `XisoReader.OpenImageStream`,
+  `XisoImageOptions.RemoveSystemUpdate`/`XisoExplorerOptions.RemoveSystemUpdate`
+  (list/read/copy/extract/validate/hash), `XisoImageHash.Compute`/`ComputeAsync`,
+  `XisoChecksum.ComputeImageChecksum` and `XisoZarArchive`/`XisoZarchive`
+  entry-stream overloads; CLI `checksum`/`hash` honor `Logger.RemoveSystemUpdate`
+  for ZAR sources.
 - **Proposed work:**
   - Add `XisoZarchive.Open`/`OpenEntryStream` with random-access cached zstd
     block reads and a `ZarBlockDevice` or `IBlockDevice`-compatible virtual
@@ -436,7 +437,7 @@ This also supports in-memory test fixtures and network/cloud streaming targets.
 
 | ID | Item | Type | Priority |
 |---|---|---|---|
-| `FMT-01` | XRD Redump metadata generation | Missing | P2 (high differentiation) |
+| `FMT-01` | XRD Redump metadata generation | Implemented | P2 (high differentiation) |
 | `FMT-02` | Optional CHD input adapter path | Out of scope / adapter | P3 |
 | `FMT-03` | ZIP/7z/RAR archive bridge as `ISourceFilesystem` helper | Out of scope / adapter | P3 |
 | `FMT-04` | STFS write/rebuild/re-sign, CON/LIVE/PIRS, saves/profiles/DLC | Out of scope | — |
@@ -449,16 +450,22 @@ This also supports in-memory test fixtures and network/cloud streaming targets.
 
 ### `FMT-01` — XRD metadata generation
 
-- **Status (2026-12-19): Implemented (core).** Added `XisoXrd.Build`/`Generate`/
-  `Serialize`/`Validate` and `XisoXrdDocument`/certificate/file/directory
-  models writing the SabreTools binary XRD format (`XRD\xFF\x00`): XGD
-  type/subtype/wave detection, XBE/XEX certificate parsing and ringcodes,
-  Redump/raw/cooked/video/wiped-video/filler CRC32/MD5/SHA-1 digests, security
-  sector starts, per-file SHA-1 table, raw volume/layout descriptors and
+- **Status (2026-12-20): Implemented.** `XisoXrd.Build`/`Generate`/`Serialize`/
+  `Validate` and `XisoXrdDocument`/certificate/file/directory models write the
+  SabreTools binary XRD format (`XRD\xFF\x00`): XGD type/subtype/wave detection,
+  XBE/XEX certificate parsing and ringcodes, Redump/raw/cooked/video/wiped-video/
+  filler CRC32/MD5/SHA-1 digests, security-sector starts (serialized before the
+  certificate), per-file SHA-1 table, raw volume/layout descriptors and
   directory records, plus explicit unknown markers/warnings for non-Redump,
-  trimmed and container inputs. CLI `xrd`/`--xrd <out.xrd> <image>` with
-  `--json` and `--validate`. Remaining: video ISO file-table enumeration and a
-  real pressed-disc XRD oracle comparison.
+  trimmed and container inputs. Version-2 (`XGD3`/unknown) inputs now enumerate
+  the ISO9660 video-partition file table from the joined video L0/L1 view,
+  including nested directories and files crossing the layer boundary, with
+  per-file SHA-1 entries (zeroed when `IncludeFileHashes = false`); unavailable
+  video filesystems retain the explicit empty-table warning. CLI
+  `xrd`/`--xrd <out.xrd> <image>` with `--json`/`--validate`. Tests cover
+  synthetic XGD3 video trees, layer-boundary hashing, binary round-trip and an
+  environment-gated real pressed-disc XRD oracle comparison
+  (`XISO_XRD_ORACLE_ISO`/`XISO_XRD_ORACLE_XRD` or `XISO_XRD_ORACLE_DIR`).
 - XboxKit 0.7 historically had XML/stub TODOs for XBE/XEX certificates,
   ringcodes and all file hashes.
 - **Scope of a complete implementation:**
@@ -839,7 +846,7 @@ implementation is needed**.
 | `STF-02` | STFS/GOD progress/cancellation and extraction option parity | Implemented | P2 |
 | `STF-03` | Direct STFS/GOD streaming pipelines to ISO/CISO/CCI/ZAR (`INP-05`: implemented) | Implemented | P2 |
 | `STF-04` | Detection/factory/adapter reuse and public GOD adapter docs | Implemented | P3 |
-| `STF-05` | Sibling integration-doc drift and XISOSharp contract docs | Enhancement | P3 |
+| `STF-05` | Sibling integration-doc drift and XISOSharp contract docs | Implemented | P3 |
 
 - **`STF-01`:** **Status (2026-12-19): Implemented.** Added `stfs-info` (with
   `--validate` and `--json`, exposing `StfsPackageInfo` fields and structured
@@ -898,12 +905,16 @@ implementation is needed**.
   `GodVolume` → `IBlockDevice` factory. Reuse `StfsFile.IsContainer`/factory
   helpers to reduce scattered `GodHeader.IsGodContainer` +
   `StfsPackage.IsStfsPackage` checks in CLI/reader/patcher/repairer.
-- **`STF-05`:** Sibling `docs/interop.md` still describes historical
-  `XISOSharp.GodHeader`/`XISOSharp.StfsPackage`/`GodBlockDevice` facades as
-  "scheduled for removal in XISOSharp 2.0.0"; current 2.2.1 has no such
-  facades and consumes StfsSharp types directly. Do not reintroduce facades;
-  align XISOSharp's `docs/known-limitations.md`/API docs with the actual
-  StfsSharp dependency and its MIT clean-room non-goals.
+- **`STF-05`:** **Status (2026-12-20): Implemented.** Rewrote sibling
+  `docs/interop.md` to describe direct `StfsSharp` 1.0.0 consumption, the
+  public `GodVolumeBlockDevice`/`XisoImageSource.OpenGodBlockDevice` adapter
+  and `StfsImage`, and the removed 1.x facades (no facades are scheduled for
+  reintroduction/removal). Aligned `docs/known-limitations.md`,
+  `docs/api-xisoreader.md`, `docs/library.md` and READMEs with the independent
+  MIT clean-room read-only dependency and its non-goals: no STFS/CON/LIVE/PIRS
+  writing/rebuild/re-signing, no saves/profiles/DLC, SHA-1 hash-tree validation
+  only (no RSA signatures), no FATX parsing inside GOD/SVOD, and
+  `InvalidDataException` for truncated marketplace GOD stubs.
 
 ---
 
@@ -1331,6 +1342,17 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-20 (fifteenth): `FMT-01` residual video-partition
+  ISO9660 file-table enumeration (version 2, L0/L1 boundary file hashing,
+  hashes-disabled zeroing, unavailable warning, security-sector serialization
+  order, optional real pressed-disc oracle test); `API-04` residual
+  `removeUpdate` filtering through `ZarBlockDevice`/`XisoImageSource`/
+  `XisoReader`/`XisoImage`/`XisoExplorer`/hash/checksum/entry-stream and CLI
+  paths; `STF-05` sibling `docs/interop.md` rewrite and XISOSharp contract docs
+  alignment with direct StfsSharp 1.0.0 MIT clean-room usage/non-goals
+  (`XisoXrdVideoTests.cs`, `ZarRandomAccessTests.cs`); suite 2576/5 on net11
+  and 2468/5 on each of net8/net9/net10; build 0 warnings; InspectCode 0;
+  format/docs/completions/GUI self-test clean.
 - Backlog pass 2026-12-20 (fourteenth): `GUI-04` in-process conversion backend
   (`InProcessRunner`/typed jobs for Create/Rewrite/Rebuild/Compress/Decompress/
   ZAR/Convert/Split/Join with `ProgressInfo`/`ZarProgress`, cancellation and

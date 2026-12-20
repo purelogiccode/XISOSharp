@@ -179,7 +179,7 @@ accepts these sources through `XisoReader.OpenImageStream`:
 | `.cso`, `.1.cso` | CISO v1/v2, single or split, decompressed on demand (`CisoBlockDevice`); missing middle/higher parts and non-increasing split part lengths are rejected during detection. |
 | `.cci`, `.N.cci` | CCI/CCIM via [CCISharp](https://github.com/purelogiccode/CCISharp), single or split (`CciBlockDevice`); reader discovery accepts multi-digit parts such as `.10.cci`, and gaps or mixed/invalid part headers report the offending part. |
 | GOD header or `<header>.data` | GOD/SVOD sector input: `DataNNNN` fragments are mapped to the logical image through `StfsSharp.GodVolume` (read-only), exposed as the public `GodVolumeBlockDevice`/`XisoImageSource.OpenGodBlockDevice` adapter and as a seekable `GodVolume.OpenStream()` stream. |
-| `.zar` | ZArchive name tree: list/extract/checksum/validate/convert (`XisoZarchive`), random-access entry streams (`XisoZarchive.Open`/`OpenEntryStream`), and a virtual XISO sector view (`ZarBlockDevice`, `XisoImageSource.OpenRead`/`OpenBlockDevice`, `XisoImage.Open`). |
+| `.zar` | ZArchive name tree: list/extract/checksum/validate/convert (`XisoZarchive`), random-access entry streams (`XisoZarchive.Open`/`OpenEntryStream`), and a virtual XISO sector view (`ZarBlockDevice`, `XisoImageSource.OpenRead`/`OpenBlockDevice`, `XisoImage.Open`). Set `RemoveSystemUpdate`/`removeUpdate` on `XisoImageOptions`, `XisoExplorerOptions`, the `XisoImageSource`/`XisoReader` open overloads or `XisoImageHash.Compute` to filter `$SystemUpdate` from virtual reads and hashes. |
 
 Detection is extension-led with a `CISO`/`CCIM` magic sniff fallback, so renamed
 containers (including the CLI rewrite backup `game.cso.old`) still resolve.
@@ -402,7 +402,7 @@ case-insensitive.
 public sealed class XisoExplorer : IDisposable, IXisoExplorer
 {
     public XisoExplorer(string isoPath); // fail fast: ArgumentException / FileNotFoundException / XisoFormatException
-    public XisoExplorer(string isoPath, XisoExplorerOptions options); // KeepOpen / Share (FileShare)
+    public XisoExplorer(string isoPath, XisoExplorerOptions options); // KeepOpen / Share / RemoveSystemUpdate
     public string IsoPath { get; }
     public string SourcePath { get; }   // IXisoExplorer alias of IsoPath
     public XisoImageFormat Format { get; }
@@ -433,6 +433,7 @@ public sealed record XisoExplorerOptions
 {
     public bool KeepOpen { get; init; }                       // default false
     public FileShare Share { get; init; } = FileShare.Read;   // FileShare.ReadWrite for writer coexistence (ISO, single/split CSO)
+    public bool RemoveSystemUpdate { get; init; }             // filter $SystemUpdate from ZAR virtual views; ignored for other formats
 }
 
 public sealed record ExplorerNode(
@@ -496,8 +497,15 @@ XisoReader.JoinSplitXiso(parts[0], "rejoined.iso");
 #### GOD header title metadata (`StfsSharp.GodHeader`)
 
 GOD/SVOD and single-file XBLA/XBLIG readers live in the standalone
-[StfsSharp](https://github.com/purelogiccode/STFSSharp) package. XISOSharp
-references it directly; there are no 1.x compatibility facades in 1.9.0.
+[StfsSharp](https://github.com/purelogiccode/STFSSharp) 1.0.0 package, an
+independent MIT-licensed, clean-room, pure-managed read-only implementation.
+XISOSharp references it directly; there are no 1.x compatibility facades (they
+were removed in 1.9.0). XISOSharp shares StfsSharp's non-goals: no
+STFS/CON/LIVE/PIRS writing, rebuild or re-signing; saves, profiles and DLC are
+out of scope (XBLA/XBLIG/Community Games only); `Validate` checks the SHA-1
+hash tree, not RSA signatures; GOD/SVOD reading exposes the logical disc image
+without parsing FATX inside it; and truncated marketplace GOD stubs throw
+`InvalidDataException` instead of zero-filling missing fragments.
 
 ```csharp
 using StfsSharp;
@@ -1085,11 +1093,15 @@ binary format (`XRD\xFF\x00`): format version, XGD type/subtype/wave, ringcode
 derived from the root XBE/XEX certificate, XBE and Xbox 360 certificate fields,
 Redump/raw/cooked/video/wiped-video/filler sizes + CRC32/MD5/SHA-1, security
 sector starts, per-file SHA-1 table, raw XDVDFS volume/layout descriptors and
-directory records. Non-Redump, trimmed or container inputs emit explicit
+directory records. Version-2 files also enumerate the ISO9660 video-partition
+file table from the joined video L0/L1 view, hashing each file across the layer
+boundary when needed. Non-Redump, trimmed or container inputs emit explicit
 unknown markers (`0xFF` XGD type/subtype, zeroed unavailable digest blocks) and
 `Warnings`; `XisoXrdOptions.ComputeImageHashes`/`IncludeFileHashes` allow
 skipping expensive passes. `Validate` checks magic/version and the trailing
-`XRDSize`/`XRDSHA1`.
+`XRDSize`/`XRDSHA1`. A real pressed-disc XRD oracle comparison is available as
+an environment-gated test (`XISO_XRD_ORACLE_ISO`/`XISO_XRD_ORACLE_XRD` or
+`XISO_XRD_ORACLE_DIR`).
 
 ### Skeleton overlay (`XisoSkeleton.Apply`)
 

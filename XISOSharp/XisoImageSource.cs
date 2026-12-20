@@ -362,7 +362,34 @@ public static class XisoImageSource
     /// <exception cref="InvalidDataException">A container header or index is invalid.</exception>
     /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
     /// <exception cref="IOException">Another I/O error occurred.</exception>
-    public static Stream OpenRead(string path, FileShare share = FileShare.Read)
+    public static Stream OpenRead(string path, FileShare share = FileShare.Read) =>
+        OpenRead(path, share, removeUpdate: false);
+
+    /// <summary>
+    /// Opens an image for reading; for a ZArchive (<c>.zar</c>) source,
+    /// optionally excludes <c>$SystemUpdate</c> directories and their subtrees
+    /// from the synthesized virtual XISO view. The option is ignored for other
+    /// formats.
+    /// </summary>
+    /// <param name="path">Image path.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads.</param>
+    public static Stream OpenRead(string path, bool removeUpdate) =>
+        OpenRead(path, FileShare.Read, removeUpdate);
+
+    /// <summary>
+    /// Opens an image for reading with a caller-chosen share mode, decompressing
+    /// CISO/CCI containers, mapping GOD/SVOD fragments, stitching split parts and
+    /// optionally filtering <c>$SystemUpdate</c> from a ZAR virtual view. The
+    /// caller owns the returned stream.
+    /// </summary>
+    /// <param name="path">Image path (single file, GOD header/`.data` folder or first split part).</param>
+    /// <param name="share">File sharing mode for the underlying file(s).</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads; ignored for other formats.</param>
+    /// <exception cref="FileNotFoundException">The image or a split part does not exist.</exception>
+    /// <exception cref="InvalidDataException">A container header or index is invalid.</exception>
+    /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
+    /// <exception cref="IOException">Another I/O error occurred.</exception>
+    public static Stream OpenRead(string path, FileShare share, bool removeUpdate)
     {
         XisoImageSourceInfo info = DetectOrThrow(path, share);
 
@@ -384,7 +411,7 @@ public static class XisoImageSource
             XisoImageFormat.Cci or XisoImageFormat.SplitCci =>
                 new BlockDeviceStream(new CciBlockDevice(path, share)),
             XisoImageFormat.God => new BlockDeviceStream(new GodVolumeBlockDevice(path, share)),
-            XisoImageFormat.Zar => new BlockDeviceStream(new ZarBlockDevice(path, share)),
+            XisoImageFormat.Zar => new BlockDeviceStream(new ZarBlockDevice(path, share, removeUpdate)),
             XisoImageFormat.Stfs => throw new NotSupportedException(StfsNotSectorImageMessage),
             _ => throw new InvalidDataException($"Unsupported image format for '{path}'."),
         };
@@ -401,7 +428,31 @@ public static class XisoImageSource
     /// <exception cref="InvalidDataException">A container header or index is invalid.</exception>
     /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
     /// <exception cref="IOException">Another I/O error occurred.</exception>
-    public static IBlockDevice OpenBlockDevice(string path, FileShare share = FileShare.Read)
+    public static IBlockDevice OpenBlockDevice(string path, FileShare share = FileShare.Read) =>
+        OpenBlockDevice(path, share, removeUpdate: false);
+
+    /// <summary>
+    /// Opens an image as an <see cref="IBlockDevice"/>; for a ZArchive source,
+    /// optionally excludes <c>$SystemUpdate</c> directories and their subtrees
+    /// from the virtual XISO view. The option is ignored for other formats.
+    /// </summary>
+    /// <param name="path">Image path.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads.</param>
+    public static IBlockDevice OpenBlockDevice(string path, bool removeUpdate) =>
+        OpenBlockDevice(path, FileShare.Read, removeUpdate);
+
+    /// <summary>
+    /// Opens an image as an <see cref="IBlockDevice"/>, optionally filtering
+    /// <c>$SystemUpdate</c> from a ZAR virtual view. The caller owns the device.
+    /// </summary>
+    /// <param name="path">Image path (single file, GOD header/`.data` folder or first split part).</param>
+    /// <param name="share">File sharing mode for the underlying file(s).</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads; ignored for other formats.</param>
+    /// <exception cref="FileNotFoundException">The image or a split part does not exist.</exception>
+    /// <exception cref="InvalidDataException">A container header or index is invalid.</exception>
+    /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
+    /// <exception cref="IOException">Another I/O error occurred.</exception>
+    public static IBlockDevice OpenBlockDevice(string path, FileShare share, bool removeUpdate)
     {
         XisoImageSourceInfo info = DetectOrThrow(path, share);
 
@@ -412,7 +463,7 @@ public static class XisoImageSource
             XisoImageFormat.Ciso or XisoImageFormat.SplitCiso => new CisoBlockDevice(path, share),
             XisoImageFormat.Cci or XisoImageFormat.SplitCci => new CciBlockDevice(path, share),
             XisoImageFormat.God => new GodVolumeBlockDevice(path, share),
-            XisoImageFormat.Zar => new ZarBlockDevice(path, share),
+            XisoImageFormat.Zar => new ZarBlockDevice(path, share, removeUpdate),
             XisoImageFormat.Stfs => throw new NotSupportedException(StfsNotSectorImageMessage),
             _ => throw new InvalidDataException($"Unsupported image format for '{path}'."),
         };

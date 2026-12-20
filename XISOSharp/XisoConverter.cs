@@ -10,7 +10,7 @@ namespace XISOSharp;
 /// <summary>
 /// Direct source-to-container conversion pipelines. Sector sources (plain
 /// ISO/Redump, split ISO, CISO, CCI, GOD/SVOD and ZAR's virtual view) are
-/// streamed through <see cref="XisoImageSource.OpenRead"/>; STFS packages are
+/// streamed through <see cref="XisoImageSource.OpenRead(string, FileShare)"/>; STFS packages are
 /// exposed as a lazy <see cref="ISourceFilesystem"/>. Plain ISO output is
 /// byte-copied when no rewrite option is active, while rewrites, directory
 /// packs, CISO/CCI compression and ZAR packing stream directly. A temporary

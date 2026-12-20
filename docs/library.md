@@ -25,8 +25,13 @@ The companion applications use the same library surface:
   panel and XBE logo/title/save previews through `XbeAssets`.
 
 The [StfsSharp](https://github.com/purelogiccode/STFSSharp), [CCISharp](https://github.com/purelogiccode/CCISharp) and [ZArchiveSharp](https://github.com/purelogiccode/ZArchiveSharp) packages remain usable on their own; XISOSharp
-consumes them directly for GOD/SVOD, CCI and ZAR support. The 1.x
-compatibility facades were removed in 1.9.0.
+consumes them directly for GOD/SVOD, CCI and ZAR support. StfsSharp 1.0.0 is
+an independent MIT-licensed, clean-room, read-only implementation; XISOSharp
+re-exports no facades (the 1.x compatibility facades were removed in 1.9.0)
+and shares StfsSharp's non-goals: no STFS/CON/LIVE/PIRS writing, rebuild or
+re-signing, no saves/profiles/DLC, no RSA signature verification, no FATX
+parsing inside GOD/SVOD, and truncated marketplace GOD stubs throw
+`InvalidDataException` instead of zero-filling missing fragments.
 
 ### Consumer package usage
 
@@ -88,7 +93,7 @@ in `XISOSharp.DataStructures`.
 
 | Type | Purpose |
 |---|---|
-| [`XisoImage`](api-utilities.md#xisoimage) / `XisoImageHash` | Open-once disposable facade (list/read/extract/validate/title/hash, async wrappers) + full-image CRC32/MD5/SHA-1/SHA-256/SHA3-256 |
+| [`XisoImage`](api-utilities.md#xisoimage) / `XisoImageHash` | Open-once disposable facade (list/read/extract/validate/title/hash, async wrappers; `RemoveSystemUpdate` filters ZAR virtual views) + full-image CRC32/MD5/SHA-1/SHA-256/SHA3-256 (with ZAR `removeUpdate` overloads) |
 | `IXisoImage` / `IXisoExplorer` / `XisoImageFactory` / `StfsImage` | Unified read-only image contract across ISO/split/CISO/CCI/GOD/ZAR (`XisoImage`) and XBLA/XBLIG STFS (`StfsImage`), with `XisoImageFactory.Open`/`TryOpen`; `XisoImage` and `XisoExplorer` implement the interfaces |
 | [`XisoReader`](api-xisoreader.md) | Verify, extract, list, tree, rewrite, info, `ls`, audit, repair, salvage, hash, per-file hash sidecars, copy-out, copy-in, checksum, filetime, split/join, loose XEX/XBE info, XEX title metadata, BlockDevice overloads |
 | `XisoDiscInfo` / `XisoDiscLayout` | Redump/XGD layout inspector: XGD type/wave, video/game partitions, validated PFI geometry/layer break, embedded/`sectors.txt`/SS security ranges, DMI/SS sidecar discovery and cross-validation warnings, lower-confidence fallback and `ToSectorsTxt()` |
@@ -180,7 +185,7 @@ AuditResult audit = image.Validate();
 | `SplitIso` | `<base>.1.iso` | `SplitIsoStream` concatenates consecutive parts |
 | `Ciso` / `SplitCiso` | `.cso`/`.1.cso`, magic sniff fallback | `CisoBlockDevice` |
 | `Cci` / `SplitCci` | `.cci`/`.1.cci`, magic sniff fallback | `CciBlockDevice` |
-| `Zar` | `.zar` | Virtual XISO sector view through `ZarBlockDevice`; `XisoImage.Open`/`XisoImageFactory.Open` and `XisoExplorer` work on the virtual image, or use `XisoZarchive` for direct name-tree listing/extraction |
+| `Zar` | `.zar` | Virtual XISO sector view through `ZarBlockDevice`; `XisoImage.Open`/`XisoImageFactory.Open` and `XisoExplorer` work on the virtual image, or use `XisoZarchive` for direct name-tree listing/extraction. `XisoImageOptions.RemoveSystemUpdate`/`XisoExplorerOptions.RemoveSystemUpdate`, `XisoImageSource`/`XisoReader` `removeUpdate` overloads and `XisoImageHash.Compute(path, removeUpdate)` filter `$SystemUpdate` from virtual reads and hashes |
 | `Stfs` | XContent/STFS header content (even when misnamed `.iso`) | `XisoImage.Open`/`OpenRead`/`OpenBlockDevice` still refuse it as a sector image; `XisoImageFactory.Open`/`XisoImage.OpenAny` return `StfsImage` (`IXisoImage`), or use `StfsSharp.StfsPackage`, `XisoConverter` (`convert`) for ISO/CISO/CCI/ZAR, or `XisoReader.Rewrite` for an optimized ISO |
 
 `OpenRead`/`OpenBlockDevice` throw `FileNotFoundException`, `InvalidDataException`

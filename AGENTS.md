@@ -76,7 +76,7 @@ The CI `inspectcode` job runs the same command. Keep the local
 `JetBrains.ReSharper.GlobalTools` version aligned with CI when it is bumped:
 
 ```powershell
-dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
+dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.3.2
 ```
 
 ## CI
@@ -87,7 +87,7 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
   CWD-sensitive tests.
 - The same workflow gates on `gui-smoke` (CLI `-v`, GUI `--probe-cli` /
   `--self-test`), `inspectcode` (JetBrains InspectCode, pinned
-  `2026.2.3.1`, fails on any warning/error and uploads SARIF),
+  `2026.3.2`, fails on any warning/error and uploads SARIF),
   `dependency-audit` (`dotnet list package --vulnerable`), `aot-smoke`
   (NativeAOT publish + run), `fuzz-smoke` (2-minute mutation fuzz),
   `battle-interop` (synthetic copyright-free corpus vs the checked-in

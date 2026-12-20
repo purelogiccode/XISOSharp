@@ -15,9 +15,11 @@ namespace XISOSharp;
 /// <see cref="XisoExplorerOptions.KeepOpen"/> to hold one stream for the
 /// explorer's lifetime — the VFS-mounter mode — and dispose the explorer when
 /// done; its operations are serialized by an internal lock.
-/// Plain <c>.iso</c> images, split-ISO sets and CISO/CCI containers (single or
-/// split) are supported — every operation routes through
-/// <see cref="XisoReader.OpenImageStream(string)"/> and the stream reader overloads.
+/// Plain <c>.iso</c> images, split-ISO sets, CISO/CCI containers (single or
+/// split), GOD/SVOD and ZAR virtual images are supported — every operation
+/// routes through <see cref="XisoReader.OpenImageStream(string, FileShare, bool)"/>
+/// and the stream reader overloads. Set
+/// <see cref="XisoExplorerOptions.RemoveSystemUpdate"/> to filter a ZAR tree.
 /// </summary>
 public sealed class XisoExplorer : IXisoExplorer
 {
@@ -45,7 +47,7 @@ public sealed class XisoExplorer : IXisoExplorer
     /// stream stays open until <see cref="Dispose"/>.
     /// </summary>
     /// <param name="isoPath">Path to the XISO image (plain <c>.iso</c>, split ISO, CISO or CCI).</param>
-    /// <param name="options">Explorer options (keep-open, share mode).</param>
+    /// <param name="options">Explorer options (keep-open, share mode, ZAR update filtering).</param>
     /// <exception cref="ArgumentException">Thrown when <paramref name="isoPath"/> is empty.</exception>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="options"/> is <c>null</c>.</exception>
     /// <exception cref="FileNotFoundException">Thrown when the file does not exist.</exception>
@@ -67,12 +69,12 @@ public sealed class XisoExplorer : IXisoExplorer
         {
             if (options.KeepOpen)
             {
-                _heldStream = XisoReader.OpenImageStream(isoPath, options.Share);
+                _heldStream = XisoReader.OpenImageStream(isoPath, options.Share, options.RemoveSystemUpdate);
                 Volume = XisoReader.GetVolumeInfo(_heldStream, isoPath);
             }
             else
             {
-                using Stream stream = XisoReader.OpenImageStream(isoPath, options.Share);
+                using Stream stream = XisoReader.OpenImageStream(isoPath, options.Share, options.RemoveSystemUpdate);
                 Volume = XisoReader.GetVolumeInfo(stream, isoPath);
             }
         }
@@ -161,7 +163,7 @@ public sealed class XisoExplorer : IXisoExplorer
             }
         }
 
-        Stream stream = XisoReader.OpenImageStream(IsoPath, Options.Share);
+        Stream stream = XisoReader.OpenImageStream(IsoPath, Options.Share, Options.RemoveSystemUpdate);
         try
         {
             EntryInfo? entry = XisoReader.GetEntryInfo(stream, IsoPath, path);
@@ -205,7 +207,7 @@ public sealed class XisoExplorer : IXisoExplorer
             }
         }
 
-        Stream stream = XisoReader.OpenImageStream(IsoPath, Options.Share);
+        Stream stream = XisoReader.OpenImageStream(IsoPath, Options.Share, Options.RemoveSystemUpdate);
         try
         {
             return OpenReadStreamCore(stream, node, ownsParent: true);
@@ -529,7 +531,7 @@ public sealed class XisoExplorer : IXisoExplorer
             }
         }
 
-        return XisoReader.OpenImageStream(IsoPath, Options.Share);
+        return XisoReader.OpenImageStream(IsoPath, Options.Share, Options.RemoveSystemUpdate);
     }
 
     private Stream OpenReadStreamCore(Stream parent, EntryInfo entry, bool ownsParent) =>

@@ -25,7 +25,7 @@ public sealed record XisoImageHashResult(
 /// <summary>
 /// Streaming full-image hashes for archival verification (Redump-style
 /// CRC32/MD5/SHA-1 plus modern SHA-256 and SHA3-256). The image is read through
-/// <see cref="XisoImageSource.OpenRead"/>, so compressed and split inputs hash
+/// <see cref="XisoImageSource.OpenRead(string, FileShare)"/>, so compressed and split inputs hash
 /// exactly like the plain ISO they decode to.
 /// </summary>
 public static class XisoImageHash
@@ -42,12 +42,29 @@ public static class XisoImageHash
     /// <exception cref="FileNotFoundException">The image does not exist.</exception>
     /// <exception cref="NotSupportedException">The path is an STFS package (not a sector image).</exception>
     /// <exception cref="IOException">The image cannot be read.</exception>
-    public static XisoImageHashResult Compute(string imagePath, CancellationToken cancellationToken = default)
+    public static XisoImageHashResult Compute(string imagePath, CancellationToken cancellationToken = default) =>
+        ComputePath(imagePath, removeUpdate: false, cancellationToken);
+
+    /// <summary>
+    /// Computes the five full-image hashes, optionally excluding
+    /// <c>$SystemUpdate</c> from a ZArchive virtual XISO view (ignored for
+    /// other formats).
+    /// </summary>
+    /// <param name="imagePath">Image path.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The five digests and the number of bytes hashed.</returns>
+    public static XisoImageHashResult Compute(string imagePath, bool removeUpdate,
+        CancellationToken cancellationToken = default) =>
+        ComputePath(imagePath, removeUpdate, cancellationToken);
+
+    private static XisoImageHashResult ComputePath(string imagePath, bool removeUpdate,
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrEmpty(imagePath);
         cancellationToken.ThrowIfCancellationRequested();
 
-        using Stream stream = XisoImageSource.OpenRead(imagePath);
+        using Stream stream = XisoImageSource.OpenRead(imagePath, FileShare.Read, removeUpdate);
         return Compute(stream, cancellationToken);
     }
 
@@ -140,7 +157,17 @@ public static class XisoImageHash
     /// <param name="cancellationToken">Cancellation token.</param>
     public static Task<XisoImageHashResult> ComputeAsync(string imagePath,
         CancellationToken cancellationToken = default) =>
-        Task.Run(() => Compute(imagePath, cancellationToken), cancellationToken);
+        Task.Run(() => ComputePath(imagePath, removeUpdate: false, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Asynchronous wrapper over <see cref="Compute(string, bool, CancellationToken)"/>.
+    /// </summary>
+    /// <param name="imagePath">Image path.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    public static Task<XisoImageHashResult> ComputeAsync(string imagePath, bool removeUpdate,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => ComputePath(imagePath, removeUpdate, cancellationToken), cancellationToken);
 
     /// <summary>Asynchronous wrapper over <see cref="Compute(Stream, CancellationToken)"/>.</summary>
     public static Task<XisoImageHashResult> ComputeAsync(Stream imageStream,

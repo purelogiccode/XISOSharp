@@ -624,8 +624,11 @@ exposes this as `--xbe-image <image> <path> --type logo|title|save -o out.png|ou
 ## GOD header title metadata (`StfsSharp.GodHeader`)
 
 GOD/SVOD and single-file XBLA/XBLIG readers live in the standalone
-[`StfsSharp`](https://www.nuget.org/packages/StfsSharp) package (referenced by
-XISOSharp). Use its types directly:
+[`StfsSharp`](https://www.nuget.org/packages/StfsSharp) 1.0.0 package
+(referenced by XISOSharp). StfsSharp is an independent MIT-licensed,
+clean-room, pure-managed read-only implementation; XISOSharp uses its types
+directly and re-exports no compatibility facades (the 1.x facades were removed
+in 1.9.0). Use its types directly:
 
 ```csharp
 // StfsSharp namespace
@@ -651,9 +654,15 @@ empty.
 data-block count, enhanced-GDF flag) and the `DataNNNN` fragment list, exposing
 the logical image as a seekable reader. XISOSharp's `XisoImageSource` detects a
 GOD header or its `.data` folder and routes every read verb through that
-mapping. The CLI exposes this as
-`title-info <header-or-.data-folder> [--json]`,
+mapping; `XISOSharp.BlockDevice.GodVolumeBlockDevice` provides the public
+read-only `IBlockDevice` adapter (`GodVolumeBlockDevice.FromVolume`,
+`XisoImageSource.OpenGodBlockDevice`, `OpenBlockDevice(GodVolume)`), and
+`GodVolume.OpenStream()` remains the seekable `Stream` path. The CLI exposes
+this as `title-info <header-or-.data-folder> [--json]`,
 `decompress <header> [out.iso]`, and `convert <header> <out.iso|out.cci|out.cso>`.
+Read-only GOD/SVOD exposes the logical image; it does not parse FATX inside it,
+and truncated marketplace GOD stubs throw `InvalidDataException` rather than
+zero-filling missing fragments.
 
 ## Single-file STFS package contents (`StfsSharp.StfsPackage`)
 
@@ -686,10 +695,11 @@ volume layout; `StfsEntry` carries the path, size, block range, contiguity flag
 and FAT timestamps. `XisoChecksum.ComputeStfsChecksum` hashes the same
 sorted-path tree as ISO/ZAR, so equivalent trees compare equal. `Validate`
 performs a deep SHA-1 hash-tree check (per-block hashes, level tables, top hash
-and header hash) and returns a `StfsValidationReport`; package signatures are
-not verified. STFS writing and rebuilding remain out of scope, but
-`XisoReader.Rewrite` converts a package to a new optimized XISO (extract +
-repack) without modifying it.
+and header hash) and returns a `StfsValidationReport`; package RSA signatures
+are not verified. STFS/CON/LIVE/PIRS writing, rebuild and re-signing remain out
+of scope, and saves/profiles/DLC packages are not accepted (XBLA/XBLIG/Community
+Games only). `XisoReader.Rewrite` converts a package to a new optimized XISO
+(extract + repack) without modifying it.
 
 ## Checksum (SHA3-256)
 

@@ -44,4 +44,11 @@ public sealed record XisoExplorerOptions
     /// clients that open the image for write while it is mounted.
     /// </summary>
     public FileShare Share { get; init; } = FileShare.Read;
+
+    /// <summary>
+    /// When <c>true</c>, a ZArchive (<c>.zar</c>) source is projected as a
+    /// virtual XISO view without <c>$SystemUpdate</c> directories and their
+    /// subtrees. Ignored for non-ZAR images. Default <c>false</c>.
+    /// </summary>
+    public bool RemoveSystemUpdate { get; init; }
 }

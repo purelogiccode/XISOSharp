@@ -15,6 +15,13 @@ public sealed record XisoImageOptions
     /// coexist with sync clients or antivirus scanners that hold the file open.
     /// </summary>
     public FileShare Share { get; init; } = FileShare.Read;
+
+    /// <summary>
+    /// When <c>true</c>, a ZArchive (<c>.zar</c>) source is opened through a
+    /// virtual XISO view that excludes <c>$SystemUpdate</c> directories and
+    /// their subtrees. Ignored for non-ZAR images. Default <c>false</c>.
+    /// </summary>
+    public bool RemoveSystemUpdate { get; init; }
 }
 
 /// <summary>
@@ -35,13 +42,15 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
 {
     private readonly XisoExplorer _explorer;
     private readonly XisoImageSourceInfo _source;
+    private readonly XisoImageOptions _options;
     private bool _disposed;
 
-    private XisoImage(string path, XisoImageSourceInfo source, XisoExplorer explorer)
+    private XisoImage(string path, XisoImageSourceInfo source, XisoExplorer explorer, XisoImageOptions options)
     {
         Path = path;
         _source = source;
         _explorer = explorer;
+        _options = options;
     }
 
     /// <summary>Gets the image path as supplied to <see cref="Open"/>.</summary>
@@ -85,7 +94,8 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
         get
         {
             ThrowIfDisposed();
-            return XisoReader.IsOptimizedImage(Path);
+            using Stream stream = XisoReader.OpenImageStream(Path, _options.Share, _options.RemoveSystemUpdate);
+            return XisoReader.IsOptimizedImage(stream);
         }
     }
 
@@ -94,7 +104,7 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
     /// until <see cref="Dispose"/>.
     /// </summary>
     /// <param name="path">Plain ISO, split ISO, CISO, CCI, GOD or ZArchive path.</param>
-    /// <param name="options">Optional share mode.</param>
+    /// <param name="options">Optional share mode and ZAR update filtering.</param>
     /// <returns>An open <see cref="XisoImage"/>.</returns>
     /// <exception cref="ArgumentException">The path is empty.</exception>
     /// <exception cref="FileNotFoundException">The image does not exist.</exception>
@@ -112,7 +122,7 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
 
         if (source.Format == XisoImageFormat.Zar)
         {
-            using BlockDevice.ZarBlockDevice virtualImage = new(path, opts.Share);
+            using BlockDevice.ZarBlockDevice virtualImage = new(path, opts.Share, opts.RemoveSystemUpdate);
             source = source with { Length = virtualImage.Length };
         }
 
@@ -123,8 +133,13 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
                 "or convert them to an XISO with XisoReader.Rewrite.");
         }
 
-        XisoExplorer explorer = new(path, new XisoExplorerOptions { KeepOpen = true, Share = opts.Share });
-        return new XisoImage(path, source, explorer);
+        XisoExplorer explorer = new(path, new XisoExplorerOptions
+        {
+            KeepOpen = true,
+            Share = opts.Share,
+            RemoveSystemUpdate = opts.RemoveSystemUpdate,
+        });
+        return new XisoImage(path, source, explorer, opts);
     }
 
     /// <summary>Asynchronous wrapper over <see cref="Open"/>.</summary>
@@ -322,7 +337,8 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
     {
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrEmpty(outputDirectory);
-        return XisoReader.UnpackImage(Path, outputDirectory, cancellationToken, null, options, progress);
+        using Stream stream = XisoReader.OpenImageStream(Path, _options.Share, _options.RemoveSystemUpdate);
+        return XisoReader.UnpackImage(stream, Path, outputDirectory, cancellationToken, null, options, progress);
     }
 
     /// <summary>Asynchronous wrapper over <see cref="Extract"/>.</summary>
@@ -337,7 +353,8 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
     public AuditResult Validate()
     {
         ThrowIfDisposed();
-        return XisoReader.AuditXiso(Path, requireOptimizedTag: false);
+        using IBlockDevice device = XisoImageSource.OpenBlockDevice(Path, _options.Share, _options.RemoveSystemUpdate);
+        return XisoReader.AuditXiso(device, Path, requireOptimizedTag: false);
     }
 
     /// <summary>
@@ -348,7 +365,8 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
     public TitleInfo? GetTitleInfo()
     {
         ThrowIfDisposed();
-        return XisoReader.GetTitleInfo(Path);
+        using Stream stream = XisoReader.OpenImageStream(Path, _options.Share, _options.RemoveSystemUpdate);
+        return XisoReader.GetTitleInfo(stream, Path);
     }
 
     /// <summary>Parses an XBE file anywhere in the image.</summary>
@@ -387,7 +405,7 @@ public sealed class XisoImage : IAsyncDisposable, IXisoImage
     public XisoImageHashResult ComputeImageHash(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        return XisoImageHash.Compute(Path, cancellationToken);
+        return XisoImageHash.Compute(Path, _options.RemoveSystemUpdate, cancellationToken);
     }
 
     /// <inheritdoc />

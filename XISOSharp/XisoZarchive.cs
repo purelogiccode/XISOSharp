@@ -590,14 +590,31 @@ public static class XisoZarchive
     /// <param name="internalPath">Archive path (case-insensitive, <c>/</c> or <c>\</c> normalized).</param>
     /// <param name="share">File sharing mode for the archive.</param>
     /// <exception cref="InvalidDataException">The archive is malformed, the path is missing, or it names a directory.</exception>
-    public static Stream OpenEntryStream(string zarPath, string internalPath, FileShare share = FileShare.Read)
+    public static Stream OpenEntryStream(string zarPath, string internalPath, FileShare share = FileShare.Read) =>
+        OpenEntryStream(zarPath, internalPath, share, removeUpdate: false);
+
+    /// <summary>
+    /// Opens a seekable entry stream, optionally returning not-found for
+    /// entries excluded by the <c>$SystemUpdate</c> filter.
+    /// </summary>
+    /// <param name="zarPath">Path to the <c>.zar</c> archive.</param>
+    /// <param name="internalPath">Archive file path.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> entries.</param>
+    public static Stream OpenEntryStream(string zarPath, string internalPath, bool removeUpdate) =>
+        OpenEntryStream(zarPath, internalPath, FileShare.Read, removeUpdate);
+
+    /// <summary>
+    /// Opens a seekable entry stream with a caller-chosen share mode and
+    /// optional <c>$SystemUpdate</c> filtering.
+    /// </summary>
+    public static Stream OpenEntryStream(string zarPath, string internalPath, FileShare share, bool removeUpdate)
     {
         ArgumentException.ThrowIfNullOrEmpty(zarPath);
         ArgumentNullException.ThrowIfNull(internalPath);
         ZArchiveReader reader = OpenZarOrThrow(zarPath, share);
         try
         {
-            if (!TryResolveZarFile(reader, internalPath, out uint node, out _, out bool isDirectory))
+            if (!TryResolveZarFile(reader, internalPath, removeUpdate, out uint node, out _, out bool isDirectory))
                 throw XisoPathErrors.NotFound(internalPath);
             if (isDirectory)
                 throw new InvalidDataException($"Cannot open a directory as a file: {internalPath}");

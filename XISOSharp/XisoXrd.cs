@@ -226,9 +226,6 @@ public static class XisoXrd
                     Count: fileIndex, Path: displayPath, Sector: sectorOffset, Size: size));
             }
 
-            if (!options.IncludeFileHashes && files.Count > 0)
-                warnings.Add("Per-file SHA-1 hashing disabled; file table hashes are zeroed.");
-
             SectorLayout sectorLayout = XisoReader.GetSectorLayout(imagePath);
             foreach (FileSectorExtent extent in sectorLayout.Entries
                          .Where(static e => e.IsDirectory)
@@ -258,7 +255,39 @@ public static class XisoXrd
 
         List<XisoXrdFileEntry> videoFiles = [];
         if (version == 2)
-            warnings.Add("Video ISO file table is empty (video partition filesystem not enumerated).");
+        {
+            bool videoAvailable = isRedumpDump &&
+                                  layout.VideoL0 is { ByteLength: > 0, ByteOffset: 0 } &&
+                                  layout.VideoL1 is { ByteLength: > 0 } &&
+                                  layout.VideoL1.ByteOffset >= 0 &&
+                                  layout.VideoL1.ByteOffset + layout.VideoL1.ByteLength <= fileLength &&
+                                  layout.VideoL0.ByteLength + layout.VideoL1.ByteLength <= fileLength;
+            if (!videoAvailable)
+            {
+                warnings.Add("Video ISO file table is empty (video partition filesystem not enumerated).");
+            }
+            else
+            {
+                try
+                {
+                    videoFiles = EnumerateVideoFiles(stream, layout.VideoL0!.ByteLength,
+                        layout.VideoL1!.ByteLength, layout.VideoL1.ByteOffset, options, ct);
+                    if (videoFiles.Count == 0)
+                    {
+                        warnings.Add(
+                            "Video ISO file table is empty (video partition filesystem contains no files).");
+                    }
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IOException or XisoFormatException)
+                {
+                    warnings.Add(
+                        $"Video ISO file table is empty (video partition filesystem could not be enumerated: {ex.Message})");
+                }
+            }
+        }
+
+        if (!options.IncludeFileHashes && (files.Count > 0 || videoFiles.Count > 0))
+            warnings.Add("Per-file SHA-1 hashing disabled; file table hashes are zeroed.");
 
         return new XisoXrdDocument
         {
@@ -330,6 +359,17 @@ public static class XisoXrd
         if (document.Version == 2)
             WriteDigest(ms, document.WipedVideoIso!);
         WriteDigest(ms, document.Filler);
+
+        int securitySectorCount = document.XgdType switch
+        {
+            1 => 16,
+            2 or 3 => 2,
+            _ => 0,
+        };
+        for (int i = 0; i < securitySectorCount; i++)
+        {
+            WriteUInt32(ms, i < document.SecuritySectors.Count ? document.SecuritySectors[i] : 0u);
+        }
 
         if (document.XgdType == 1)
         {
@@ -985,6 +1025,256 @@ public static class XisoXrd
 
         return null;
     }
+
+    private const int Iso9660DirectoryFlag = 0x02;
+    private const int Iso9660PvdSector = 16;
+    private const int MaxVideoIsoDirectoryBytes = 64 * 1024 * 1024;
+    private const int MaxVideoIsoEntries = 65536;
+
+    private static List<XisoXrdFileEntry> EnumerateVideoFiles(Stream stream, long l0, long l1, long l1Start,
+        XisoXrdOptions options, CancellationToken ct)
+    {
+        long videoLength = checked(l0 + l1);
+        if (l0 <= 0 || l1 <= 0 || l1Start < 0 || l1Start + l1 > stream.Length)
+            throw new InvalidDataException("Video partition ranges lie outside the source image.");
+
+        byte[] pvd = new byte[Constants.SectorSize];
+        if (!TryReadVideoAt(stream, (long)Iso9660PvdSector * Constants.SectorSize, pvd, l0, l1Start,
+                videoLength) ||
+            pvd[0] != 1 ||
+            !pvd.AsSpan(1, 5).SequenceEqual("CD001"u8) ||
+            pvd[6] != 1)
+        {
+            throw new InvalidDataException("No ISO9660 primary volume descriptor was found in the video partition.");
+        }
+
+        ushort logicalBlockSize = BinaryPrimitives.ReadUInt16LittleEndian(pvd.AsSpan(128));
+        if (logicalBlockSize != Constants.SectorSize)
+        {
+            throw new InvalidDataException(
+                $"Unsupported ISO9660 logical block size {logicalBlockSize} in the video partition.");
+        }
+
+        int rootRecordLength = pvd[156];
+        if (rootRecordLength < 34)
+            throw new InvalidDataException("ISO9660 primary volume descriptor has no root directory record.");
+        int rootExtAttrLength = pvd[157];
+        uint rootExtent = BinaryPrimitives.ReadUInt32LittleEndian(pvd.AsSpan(158));
+        uint rootSize = BinaryPrimitives.ReadUInt32LittleEndian(pvd.AsSpan(166));
+        byte rootFlags = pvd[156 + 25];
+        if ((rootFlags & Iso9660DirectoryFlag) == 0 || rootSize == 0)
+            throw new InvalidDataException("ISO9660 root directory record is invalid.");
+
+        List<VideoFileCandidate> candidates = [];
+        HashSet<(uint, uint)> visited = [];
+        int entryCount = 0;
+        WalkVideoDirectory(stream, rootExtent + (uint)rootExtAttrLength, rootSize, string.Empty, 0,
+            l0, l1Start, videoLength, candidates, visited, ref entryCount, ct);
+
+        List<VideoFileCandidate> ordered = candidates
+            .OrderBy(static candidate => candidate.Extent)
+            .ThenBy(static candidate => candidate.Path, StringComparer.Ordinal)
+            .ToList();
+        List<XisoXrdFileEntry> files = new(ordered.Count);
+        foreach (VideoFileCandidate candidate in ordered)
+        {
+            ct.ThrowIfCancellationRequested();
+            long offset = (long)candidate.Extent * Constants.SectorSize;
+            if (offset < 0 || offset + candidate.Size > videoLength)
+            {
+                throw new InvalidDataException(
+                    $"Video ISO file '{candidate.Path}' at sector {candidate.Extent} lies outside the video partition.");
+            }
+
+            string sha1 = options.IncludeFileHashes
+                ? HashVideoFileSha1(stream, offset, candidate.Size, l0, l1Start, videoLength,
+                    candidate.Path, options.Progress, ct)
+                : new string('0', 40);
+            files.Add(new XisoXrdFileEntry(candidate.Path, candidate.Extent, candidate.Size, sha1));
+            options.Progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                Count: files.Count, Path: candidate.Path, Sector: candidate.Extent, Size: candidate.Size));
+        }
+
+        return files;
+    }
+
+    private static void WalkVideoDirectory(Stream stream, uint extent, uint size, string parentPath,
+        int depth, long l0, long l1Start, long videoLength, List<VideoFileCandidate> candidates,
+        HashSet<(uint, uint)> visited, ref int entryCount, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (depth > Constants.MaxTocDepth)
+        {
+            throw new InvalidDataException(
+                $"Video ISO directory depth exceeds {Constants.MaxTocDepth} under '{parentPath}'.");
+        }
+
+        if (size == 0 || size > MaxVideoIsoDirectoryBytes || size > videoLength)
+            throw new InvalidDataException($"Video ISO directory '{parentPath}' has an invalid size {size} bytes.");
+        if (!visited.Add((extent, size)))
+            throw new InvalidDataException($"Video ISO directory cycle detected under '{parentPath}'.");
+
+        byte[] raw = new byte[(int)size];
+        if (!TryReadVideoAt(stream, (long)extent * Constants.SectorSize, raw, l0, l1Start, videoLength))
+        {
+            throw new InvalidDataException(
+                $"Video ISO directory '{parentPath}' at sector {extent} lies outside the video partition.");
+        }
+
+        int position = 0;
+        while (position < raw.Length)
+        {
+            ct.ThrowIfCancellationRequested();
+            int recordLength = raw[position];
+            if (recordLength == 0)
+            {
+                int next = ((position / Constants.SectorSize) + 1) * Constants.SectorSize;
+                if (next <= position)
+                    break;
+                position = next;
+                continue;
+            }
+
+            if (recordLength < 34 || position + recordLength > raw.Length)
+            {
+                throw new InvalidDataException(
+                    $"Video ISO directory '{parentPath}' has an invalid record at offset {position}.");
+            }
+
+            int extAttrLength = raw[position + 1];
+            uint entryExtent = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(position + 2));
+            uint entrySize = BinaryPrimitives.ReadUInt32LittleEndian(raw.AsSpan(position + 10));
+            byte flags = raw[position + 25];
+            int nameLength = raw[position + 32];
+            if (nameLength == 0 || 33 + nameLength > recordLength)
+            {
+                throw new InvalidDataException(
+                    $"Video ISO directory '{parentPath}' has an invalid record name at offset {position}.");
+            }
+
+            byte firstByte = raw[position + 33];
+            if (nameLength == 1 && (firstByte == 0 || firstByte == 1))
+            {
+                position += recordLength;
+                continue;
+            }
+
+            if (++entryCount > MaxVideoIsoEntries)
+            {
+                throw new InvalidDataException(
+                    $"Video ISO directory tree exceeds {MaxVideoIsoEntries} entries.");
+            }
+
+            string name = NormalizeIso9660Name(
+                Latin1Encoding.Instance.GetString(raw, position + 33, nameLength));
+            string path = parentPath.Length == 0 ? "/" + name : parentPath + "/" + name;
+            long adjustedExtent = entryExtent + extAttrLength;
+            if (adjustedExtent > uint.MaxValue)
+                throw new InvalidDataException($"Video ISO entry '{path}' has an invalid extent.");
+
+            if ((flags & Iso9660DirectoryFlag) != 0)
+            {
+                if (entrySize > 0)
+                {
+                    WalkVideoDirectory(stream, (uint)adjustedExtent, entrySize, path, depth + 1,
+                        l0, l1Start, videoLength, candidates, visited, ref entryCount, ct);
+                }
+            }
+            else
+            {
+                candidates.Add(new VideoFileCandidate(path, (uint)adjustedExtent, entrySize));
+            }
+
+            position += recordLength;
+        }
+    }
+
+    private static string NormalizeIso9660Name(string name)
+    {
+        int semicolon = name.LastIndexOf(';');
+        if (semicolon > 0 && semicolon + 1 < name.Length)
+        {
+            bool versionSuffix = true;
+            for (int i = semicolon + 1; i < name.Length; i++)
+            {
+                if (name[i] is < '0' or > '9')
+                {
+                    versionSuffix = false;
+                    break;
+                }
+            }
+
+            if (versionSuffix)
+                name = name[..semicolon];
+        }
+
+        name = name.TrimEnd('.');
+        return name.Length == 0 ? "_" : name;
+    }
+
+    private static bool TryReadVideoAt(Stream stream, long videoOffset, Span<byte> buffer, long l0, long l1Start,
+        long videoLength)
+    {
+        if (videoOffset < 0 || videoOffset + buffer.Length > videoLength)
+            return false;
+
+        long done = 0;
+        while (done < buffer.Length)
+        {
+            long viewPosition = videoOffset + done;
+            long sourceOffset = viewPosition < l0
+                ? viewPosition
+                : l1Start + (viewPosition - l0);
+            long segmentEnd = viewPosition < l0 ? l0 : videoLength;
+            int chunk = (int)Math.Min(buffer.Length - done, segmentEnd - viewPosition);
+            if (chunk <= 0)
+                return false;
+            if (!TryReadAt(stream, sourceOffset, buffer.Slice((int)done, chunk)))
+                return false;
+            done += chunk;
+        }
+
+        return true;
+    }
+
+    private static string HashVideoFileSha1(Stream stream, long viewOffset, uint size, long l0, long l1Start,
+        long videoLength, string path, IProgress<ProgressInfo>? progress, CancellationToken ct)
+    {
+        using IncrementalHash sha1 = IncrementalHash.CreateHash(HashAlgorithmName.SHA1);
+        if (size == 0)
+            return Convert.ToHexString(sha1.GetHashAndReset()).ToLowerInvariant();
+        if (!stream.CanSeek)
+            throw new InvalidDataException("Stream must be seekable for XRD file hashing.");
+
+        byte[] buffer = new byte[1 << 20];
+        long remaining = size;
+        long hashed = 0;
+        while (remaining > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            long viewPosition = viewOffset + hashed;
+            long sourceOffset = viewPosition < l0
+                ? viewPosition
+                : l1Start + (viewPosition - l0);
+            long segmentEnd = viewPosition < l0 ? l0 : videoLength;
+            int toRead = (int)Math.Min(buffer.Length, Math.Min(remaining, segmentEnd - viewPosition));
+            if (toRead <= 0 || !TryReadAt(stream, sourceOffset, buffer.AsSpan(0, toRead)))
+            {
+                throw new InvalidDataException(
+                    $"Video ISO file '{path}' ended before its declared size {size}.");
+            }
+
+            sha1.AppendData(buffer, 0, toRead);
+            remaining -= toRead;
+            hashed += toRead;
+            progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                Count: size, Path: path, Size: hashed));
+        }
+
+        return Convert.ToHexString(sha1.GetHashAndReset()).ToLowerInvariant();
+    }
+
+    private sealed record VideoFileCandidate(string Path, uint Extent, uint Size);
 
     private static string HashFileSha1(Stream stream, long offset, uint size, string path, long totalSize,
         IProgress<ProgressInfo>? progress, CancellationToken ct)

@@ -183,7 +183,7 @@ tags (`v*` or bare `[0-9]*`, both accepted by MinVer and the publish gate):
 3. **docs-links** - restores DocFX, builds the API metadata/reference into the
    staged Docsify site and runs `scripts/check_docs_links.py`; broken local
    Markdown/HTML links fail the job.
-4. **inspectcode** - JetBrains InspectCode (pinned `2026.2.3.1`) over the whole
+4. **inspectcode** - JetBrains InspectCode (pinned `2026.3.2`) over the whole
    solution; any warning or error fails the job and the SARIF report is uploaded
    to **Security → Code scanning**.
 5. **dependency-audit** - `dotnet list package --vulnerable --include-transitive`

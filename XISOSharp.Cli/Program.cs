@@ -2167,12 +2167,13 @@ internal static class Program
             List<JsonChecksum>? jsonChecksums = checksumMachineOutput ? [] : null;
             List<JsonReportItem>? checksumFlagErrors = checksumMachineOutput ? [] : null;
             List<string> checksumImages = args.Skip(optind).ToList();
+            bool removeUpdate = Logger.RemoveSystemUpdate;
             IReadOnlyList<CollectionJobResult<(string? Hex, string? Error)>> checksumRuns =
-                RunOrderedParallel<(string? Hex, string? Error)>(checksumImages, jobs, static (iso, _) =>
+                RunOrderedParallel<(string? Hex, string? Error)>(checksumImages, jobs, (iso, _) =>
                 {
                     try
                     {
-                        byte[] hash = XisoChecksum.ComputeImageChecksum(iso, ct: CollectionToken);
+                        byte[] hash = XisoChecksum.ComputeImageChecksum(iso, removeUpdate, CollectionToken);
                         return (Convert.ToHexString(hash).ToLowerInvariant(), null);
                     }
                     catch (Exception ex)
@@ -6812,16 +6813,17 @@ internal static class Program
         int exit = 0;
         List<JsonChecksum>? jsonChecksums = batch.Json || batch.ReportJson != null ? [] : null;
         List<JsonReportItem>? checksumErrors = jsonChecksums != null ? [] : null;
+        bool removeUpdate = Logger.RemoveSystemUpdate;
         IReadOnlyList<CollectionJobResult<(string? Hex, string? Error)>> runs =
-            RunOrderedParallel<(string? Hex, string? Error)>(sources, jobs, static (iso, _) =>
+            RunOrderedParallel<(string? Hex, string? Error)>(sources, jobs, (iso, _) =>
             {
                 try
                 {
                     byte[] hash = IsZarPath(iso)
-                        ? XisoChecksum.ComputeZarChecksum(iso, CollectionToken)
+                        ? XisoChecksum.ComputeZarChecksum(iso, removeUpdate, CollectionToken)
                         : StfsPackage.IsStfsPackage(iso)
                             ? XisoChecksum.ComputeStfsChecksum(iso, CollectionToken)
-                            : XisoChecksum.ComputeImageChecksum(iso, ct: CollectionToken);
+                            : XisoChecksum.ComputeImageChecksum(iso, removeUpdate, CollectionToken);
                     return (Convert.ToHexString(hash).ToLowerInvariant(), null);
                 }
                 catch (Exception ex)
@@ -6985,12 +6987,13 @@ internal static class Program
         int exit = 0;
         List<JsonImageHash>? payloads = batch.Json || batch.ReportJson != null ? [] : null;
         List<JsonReportItem>? hashErrors = payloads != null ? [] : null;
+        bool removeUpdate = Logger.RemoveSystemUpdate;
         IReadOnlyList<CollectionJobResult<(XisoImageHashResult? Result, string? Error)>> runs =
-            RunOrderedParallel<(XisoImageHashResult? Result, string? Error)>(sources, jobs, static (image, _) =>
+            RunOrderedParallel<(XisoImageHashResult? Result, string? Error)>(sources, jobs, (image, _) =>
             {
                 try
                 {
-                    return (XisoImageHash.Compute(image, CollectionToken), null);
+                    return (XisoImageHash.Compute(image, removeUpdate, CollectionToken), null);
                 }
                 catch (Exception ex)
                 {

@@ -42,7 +42,8 @@ public static class XisoReader
     /// still resolve to the decompressed view.
     /// The caller owns the returned stream.
     /// </summary>
-    public static Stream OpenImageStream(string path) => OpenImageStream(path, FileShare.Read);
+    public static Stream OpenImageStream(string path) =>
+        OpenImageStream(path, FileShare.Read, removeUpdate: false);
 
     /// <summary>
     /// Opens an image for reading with a caller-chosen share mode. Plain ISO
@@ -55,7 +56,27 @@ public static class XisoReader
     /// <param name="path">Path to an image (plain <c>.iso</c>, CISO, CCI or a split part).</param>
     /// <param name="share">File sharing mode for the underlying file(s).</param>
     public static Stream OpenImageStream(string path, FileShare share) =>
-        XisoImageSource.OpenRead(path, share);
+        OpenImageStream(path, share, removeUpdate: false);
+
+    /// <summary>
+    /// Opens an image for reading; for a ZArchive source, optionally excludes
+    /// <c>$SystemUpdate</c> directories and their subtrees from the virtual
+    /// XISO view. The option is ignored for other formats.
+    /// </summary>
+    /// <param name="path">Image path.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads.</param>
+    public static Stream OpenImageStream(string path, bool removeUpdate) =>
+        OpenImageStream(path, FileShare.Read, removeUpdate);
+
+    /// <summary>
+    /// Opens an image for reading with a caller-chosen share mode and optional
+    /// ZAR <c>$SystemUpdate</c> filtering. The caller owns the returned stream.
+    /// </summary>
+    /// <param name="path">Path to an image.</param>
+    /// <param name="share">File sharing mode for the underlying file(s).</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads; ignored for other formats.</param>
+    public static Stream OpenImageStream(string path, FileShare share, bool removeUpdate) =>
+        XisoImageSource.OpenRead(path, share, removeUpdate);
 
     /// <summary>
     /// Strips the rewrite backup suffix (legacy: last 4 chars, i.e. <c>.old</c>)

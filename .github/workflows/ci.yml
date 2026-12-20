@@ -574,7 +574,7 @@ jobs:
         # version would turn unrelated PRs red. Bump deliberately.
         shell: pwsh
         run: |
-          dotnet tool install --global JetBrains.ReSharper.GlobalTools --version 2026.2.3.1
+          dotnet tool install --global JetBrains.ReSharper.GlobalTools --version 2026.3.2
           # setup-dotnet does not add the global-tool shim directory to PATH.
           "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 

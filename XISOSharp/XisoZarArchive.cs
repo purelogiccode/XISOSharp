@@ -28,11 +28,21 @@ public sealed class XisoZarArchive : IDisposable
     /// </summary>
     /// <param name="internalPath">Archive path (case-insensitive).</param>
     /// <exception cref="InvalidDataException">Path missing or is a directory.</exception>
-    public Stream OpenEntryStream(string internalPath)
+    public Stream OpenEntryStream(string internalPath) =>
+        OpenEntryStream(internalPath, removeUpdate: false);
+
+    /// <summary>
+    /// Opens a seekable read-only stream over one file entry, optionally
+    /// filtering <c>$SystemUpdate</c> entries as not found.
+    /// </summary>
+    /// <param name="internalPath">Archive path (case-insensitive).</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> entries.</param>
+    public Stream OpenEntryStream(string internalPath, bool removeUpdate)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(internalPath);
-        if (!XisoZarchive.TryResolveZarFile(_reader, internalPath, out uint node, out _, out bool isDirectory))
+        if (!XisoZarchive.TryResolveZarFile(_reader, internalPath, removeUpdate, out uint node, out _,
+                out bool isDirectory))
             throw XisoPathErrors.NotFound(internalPath);
         if (isDirectory)
             throw new InvalidDataException($"Cannot open a directory as a file: {internalPath}");
@@ -44,12 +54,25 @@ public sealed class XisoZarArchive : IDisposable
     /// <param name="fileOffset">Byte offset within the file.</param>
     /// <param name="buffer">Destination buffer.</param>
     /// <returns>Bytes actually read.</returns>
-    public int ReadEntry(string internalPath, long fileOffset, Span<byte> buffer)
+    public int ReadEntry(string internalPath, long fileOffset, Span<byte> buffer) =>
+        ReadEntry(internalPath, fileOffset, buffer, removeUpdate: false);
+
+    /// <summary>
+    /// Reads a bounded range of a file entry, optionally filtering
+    /// <c>$SystemUpdate</c> entries as not found.
+    /// </summary>
+    /// <param name="internalPath">Archive file path.</param>
+    /// <param name="fileOffset">Byte offset within the file.</param>
+    /// <param name="buffer">Destination buffer.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> entries.</param>
+    /// <returns>Bytes actually read.</returns>
+    public int ReadEntry(string internalPath, long fileOffset, Span<byte> buffer, bool removeUpdate)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(internalPath);
         ArgumentOutOfRangeException.ThrowIfNegative(fileOffset);
-        if (!XisoZarchive.TryResolveZarFile(_reader, internalPath, out uint node, out ulong size, out bool isDirectory))
+        if (!XisoZarchive.TryResolveZarFile(_reader, internalPath, removeUpdate, out uint node, out ulong size,
+                out bool isDirectory))
             throw XisoPathErrors.NotFound(internalPath);
         if (isDirectory)
             throw new InvalidDataException($"Cannot read a directory as a file: {internalPath}");

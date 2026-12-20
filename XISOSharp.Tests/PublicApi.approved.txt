@@ -949,8 +949,10 @@ M:XISOSharp.XisoCci.DeriveDefaultCciPath(System.String,System.Boolean)->System.S
 M:XISOSharp.XisoCci.DeriveDefaultIsoPath(System.String)->System.String
 M:XISOSharp.XisoCci.GetEncodingProfile(System.Int32)->XISOSharp.Models.XisoCciEncodingProfile
 M:XISOSharp.XisoChecksum.ComputeImageChecksum(System.IO.FileStream,System.String,System.Nullable<System.Int32>,System.Threading.CancellationToken)->System.Byte[]
+M:XISOSharp.XisoChecksum.ComputeImageChecksum(System.String,System.Boolean,System.Threading.CancellationToken)->System.Byte[]
 M:XISOSharp.XisoChecksum.ComputeImageChecksum(System.String,System.Nullable<System.Int32>,System.Threading.CancellationToken)->System.Byte[]
 M:XISOSharp.XisoChecksum.ComputeImageChecksum(XISOSharp.Interfaces.IBlockDevice,System.String,System.Nullable<System.Int32>,System.Threading.CancellationToken)->System.Byte[]
+M:XISOSharp.XisoChecksum.ComputeImageChecksumHex(System.String,System.Boolean,System.Threading.CancellationToken)->System.String
 M:XISOSharp.XisoChecksum.ComputeImageChecksumHex(System.String,System.Nullable<System.Int32>,System.Threading.CancellationToken)->System.String
 M:XISOSharp.XisoChecksum.ComputeStfsChecksum(System.String,System.Threading.CancellationToken)->System.Byte[]
 M:XISOSharp.XisoChecksum.ComputeStfsChecksumHex(System.String,System.Threading.CancellationToken)->System.String
@@ -1036,9 +1038,11 @@ M:XISOSharp.XisoImage.Validate()->XISOSharp.Models.AuditResult
 M:XISOSharp.XisoImageFactory.Open(System.String,XISOSharp.XisoImageOptions)->XISOSharp.Interfaces.IXisoImage
 M:XISOSharp.XisoImageFactory.TryOpen(System.String,out XISOSharp.Interfaces.IXisoImage,XISOSharp.XisoImageOptions)->System.Boolean
 M:XISOSharp.XisoImageHash.Compute(System.IO.Stream,System.Threading.CancellationToken)->XISOSharp.XisoImageHashResult
+M:XISOSharp.XisoImageHash.Compute(System.String,System.Boolean,System.Threading.CancellationToken)->XISOSharp.XisoImageHashResult
 M:XISOSharp.XisoImageHash.Compute(System.String,System.Threading.CancellationToken)->XISOSharp.XisoImageHashResult
 M:XISOSharp.XisoImageHash.Compute(XISOSharp.Interfaces.IBlockDevice,System.Threading.CancellationToken)->XISOSharp.XisoImageHashResult
 M:XISOSharp.XisoImageHash.ComputeAsync(System.IO.Stream,System.Threading.CancellationToken)->System.Threading.Tasks.Task<XISOSharp.XisoImageHashResult>
+M:XISOSharp.XisoImageHash.ComputeAsync(System.String,System.Boolean,System.Threading.CancellationToken)->System.Threading.Tasks.Task<XISOSharp.XisoImageHashResult>
 M:XISOSharp.XisoImageHash.ComputeAsync(System.String,System.Threading.CancellationToken)->System.Threading.Tasks.Task<XISOSharp.XisoImageHashResult>
 M:XISOSharp.XisoImageHash.ComputeAsync(XISOSharp.Interfaces.IBlockDevice,System.Threading.CancellationToken)->System.Threading.Tasks.Task<XISOSharp.XisoImageHashResult>
 M:XISOSharp.XisoImageHashResult.<Clone>$()->XISOSharp.XisoImageHashResult
@@ -1059,10 +1063,14 @@ M:XISOSharp.XisoImageSource.IsCompressedImage(System.String)->System.Boolean
 M:XISOSharp.XisoImageSource.IsGodImage(System.String)->System.Boolean
 M:XISOSharp.XisoImageSource.IsSupportedImage(System.String)->System.Boolean
 M:XISOSharp.XisoImageSource.OpenBlockDevice(StfsSharp.GodVolume)->XISOSharp.BlockDevice.GodVolumeBlockDevice
+M:XISOSharp.XisoImageSource.OpenBlockDevice(System.String,System.Boolean)->XISOSharp.Interfaces.IBlockDevice
 M:XISOSharp.XisoImageSource.OpenBlockDevice(System.String,System.IO.FileShare)->XISOSharp.Interfaces.IBlockDevice
+M:XISOSharp.XisoImageSource.OpenBlockDevice(System.String,System.IO.FileShare,System.Boolean)->XISOSharp.Interfaces.IBlockDevice
 M:XISOSharp.XisoImageSource.OpenGodBlockDevice(StfsSharp.GodVolume)->XISOSharp.BlockDevice.GodVolumeBlockDevice
 M:XISOSharp.XisoImageSource.OpenGodBlockDevice(System.String,System.IO.FileShare)->XISOSharp.BlockDevice.GodVolumeBlockDevice
+M:XISOSharp.XisoImageSource.OpenRead(System.String,System.Boolean)->System.IO.Stream
 M:XISOSharp.XisoImageSource.OpenRead(System.String,System.IO.FileShare)->System.IO.Stream
+M:XISOSharp.XisoImageSource.OpenRead(System.String,System.IO.FileShare,System.Boolean)->System.IO.Stream
 M:XISOSharp.XisoImageSource.StripImageSuffix(System.String)->System.String
 M:XISOSharp.XisoImageSource.TryDetect(System.String,System.IO.FileShare,out XISOSharp.XisoImageSourceInfo)->System.Boolean
 M:XISOSharp.XisoImageSource.TryDetect(System.String,System.IO.FileShare,out XISOSharp.XisoImageSourceInfo,out XISOSharp.XisoDetectionFailure)->System.Boolean
@@ -1193,7 +1201,9 @@ M:XISOSharp.XisoReader.ListDirectory(System.String,System.String)->System.Collec
 M:XISOSharp.XisoReader.ListDirectory(System.String,System.String,System.Nullable<System.Int32>)->System.Collections.Generic.IReadOnlyList<XISOSharp.Models.EntryInfo>
 M:XISOSharp.XisoReader.ListDirectoryFlat(System.String,System.String)->System.Collections.Generic.IReadOnlyList<System.String>
 M:XISOSharp.XisoReader.OpenImageStream(System.String)->System.IO.Stream
+M:XISOSharp.XisoReader.OpenImageStream(System.String,System.Boolean)->System.IO.Stream
 M:XISOSharp.XisoReader.OpenImageStream(System.String,System.IO.FileShare)->System.IO.Stream
+M:XISOSharp.XisoReader.OpenImageStream(System.String,System.IO.FileShare,System.Boolean)->System.IO.Stream
 M:XISOSharp.XisoReader.ReadFileBytes(System.IO.Stream,System.String,System.String,System.Span<System.Byte>,System.Int64)->System.Int32
 M:XISOSharp.XisoReader.ReadFileBytes(System.String,System.String,System.Span<System.Byte>,System.Int64)->System.Int32
 M:XISOSharp.XisoReader.Repair(System.String,System.Boolean,System.Boolean,XISOSharp.Logging.XisoLogOptions,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken)->XISOSharp.Models.RepairResult
@@ -1312,9 +1322,11 @@ M:XISOSharp.XisoXrd.Serialize(XISOSharp.Models.XisoXrdDocument)->System.Byte[]
 M:XISOSharp.XisoXrd.Validate(System.ReadOnlySpan<System.Byte>)->XISOSharp.Models.XisoXrdValidationResult
 M:XISOSharp.XisoZarArchive.Dispose()->System.Void
 M:XISOSharp.XisoZarArchive.OpenEntryStream(System.String)->System.IO.Stream
+M:XISOSharp.XisoZarArchive.OpenEntryStream(System.String,System.Boolean)->System.IO.Stream
 M:XISOSharp.XisoZarArchive.OpenVirtualImage()->XISOSharp.BlockDevice.ZarBlockDevice
 M:XISOSharp.XisoZarArchive.OpenVirtualImage(System.Boolean)->XISOSharp.BlockDevice.ZarBlockDevice
 M:XISOSharp.XisoZarArchive.ReadEntry(System.String,System.Int64,System.Span<System.Byte>)->System.Int32
+M:XISOSharp.XisoZarArchive.ReadEntry(System.String,System.Int64,System.Span<System.Byte>,System.Boolean)->System.Int32
 M:XISOSharp.XisoZarchive.ComputeFileHash(System.String,System.String,System.Security.Cryptography.HashAlgorithmName)->System.Byte[]
 M:XISOSharp.XisoZarchive.ComputeFileHash(System.String,System.String,System.Security.Cryptography.HashAlgorithmName,System.Boolean)->System.Byte[]
 M:XISOSharp.XisoZarchive.ConvertZarToIso(System.IO.Stream,System.IO.Stream,System.Boolean,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Threading.CancellationToken,XISOSharp.Logging.XisoLogOptions)->System.Int32
@@ -1346,7 +1358,9 @@ M:XISOSharp.XisoZarchive.ListZar(System.String)->System.Collections.Generic.IRea
 M:XISOSharp.XisoZarchive.ListZar(System.String,System.Boolean)->System.Collections.Generic.IReadOnlyList<XISOSharp.Models.ZarEntry>
 M:XISOSharp.XisoZarchive.ListZar(XISOSharp.Interfaces.IBlockDevice,System.Boolean)->System.Collections.Generic.IReadOnlyList<XISOSharp.Models.ZarEntry>
 M:XISOSharp.XisoZarchive.Open(System.String,System.IO.FileShare)->XISOSharp.XisoZarArchive
+M:XISOSharp.XisoZarchive.OpenEntryStream(System.String,System.String,System.Boolean)->System.IO.Stream
 M:XISOSharp.XisoZarchive.OpenEntryStream(System.String,System.String,System.IO.FileShare)->System.IO.Stream
+M:XISOSharp.XisoZarchive.OpenEntryStream(System.String,System.String,System.IO.FileShare,System.Boolean)->System.IO.Stream
 P:XISOSharp.BlockDevice.BlockDeviceStream.CanRead:System.Boolean:get;
 P:XISOSharp.BlockDevice.BlockDeviceStream.CanSeek:System.Boolean:get;
 P:XISOSharp.BlockDevice.BlockDeviceStream.CanWrite:System.Boolean:get;
@@ -1833,6 +1847,7 @@ P:XISOSharp.Models.XisoDiscLayout.Warnings:System.Collections.Generic.IReadOnlyL
 P:XISOSharp.Models.XisoDiscLayout.Wave:System.String:get;set;
 P:XISOSharp.Models.XisoDiscLayout.XgdType:System.String:get;set;
 P:XISOSharp.Models.XisoExplorerOptions.KeepOpen:System.Boolean:get;set;
+P:XISOSharp.Models.XisoExplorerOptions.RemoveSystemUpdate:System.Boolean:get;set;
 P:XISOSharp.Models.XisoExplorerOptions.Share:System.IO.FileShare:get;set;
 P:XISOSharp.Models.XisoLayoutEntry.FileSize:System.Nullable<System.UInt32>:get;set;
 P:XISOSharp.Models.XisoLayoutEntry.IsDirectory:System.Nullable<System.Boolean>:get;set;
@@ -2010,6 +2025,7 @@ P:XISOSharp.XisoImageHashResult.Sha1:System.String:get;set;
 P:XISOSharp.XisoImageHashResult.Sha256:System.String:get;set;
 P:XISOSharp.XisoImageHashResult.Sha3256:System.String:get;set;
 P:XISOSharp.XisoImageHashResult.TotalBytes:System.Int64:get;set;
+P:XISOSharp.XisoImageOptions.RemoveSystemUpdate:System.Boolean:get;set;
 P:XISOSharp.XisoImageOptions.Share:System.IO.FileShare:get;set;
 P:XISOSharp.XisoImageSourceInfo.DisplayName:System.String:get;set;
 P:XISOSharp.XisoImageSourceInfo.FirstPart:System.String:get;

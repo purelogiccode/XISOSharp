@@ -22,15 +22,17 @@ metadata are in scope.
 
 Deliberately out of scope:
 
-- STFS/CON/LIVE/PIRS **writing**, package rebuild and re-signing. Read-only
-  GOD/SVOD input is supported through `StfsSharp.GodVolume`, and single-file
-  XBLA/XBLIG package listing/extraction through `StfsSharp.StfsPackage`;
-  STFS writes stay out of scope. `StfsSharp.StfsPackage.Validate` verifies the
-  per-block SHA-1 hash tree (level-0/1/2 tables, top hash and header hash), but
-  package signatures are not verified and the reader accepts
-  XBLA/XBLIG/Community Game content types (not saves, profiles or DLC packages).
-  XISOSharp 1.9.0 removed the 1.x compatibility facades: reference the
-  `StfsSharp` package directly for these types.
+- STFS/CON/LIVE/PIRS **writing**, package rebuild and re-signing. The
+  independent MIT-licensed, clean-room `StfsSharp` 1.0.0 package is consumed
+  directly for read-only GOD/SVOD (`StfsSharp.GodVolume`/`GodVolumeStream`) and
+  XBLA/XBLIG STFS (`StfsSharp.StfsPackage`) input; XISOSharp re-exports no
+  facades (the 1.x facades were removed in 1.9.0). Saves, profiles and DLC
+  packages are out of scope (XBLA/XBLIG/Community Games only), STFS writes stay
+  out of scope, `StfsSharp.StfsPackage.Validate` checks the SHA-1 hash tree
+  rather than RSA signatures, and read-only GOD/SVOD exposes the logical disc
+  image without parsing FATX inside it. Truncated marketplace GOD stubs that
+  declare more data than their stored `DataNNNN` fragments throw
+  `InvalidDataException` instead of zero-filling.
 - CHD containers
 - XEX decryption or XBE editing
 - FUSE/Dokan mounting (see SimpleXisoDrive)
@@ -78,10 +80,16 @@ byte-preserving Latin-1. The OS must still have long paths enabled
 ## Archival metadata
 
 - **XRD** metadata generation (`xrd`/`XisoXrd`) covers the SabreTools binary
-  XRD fields (certificates, image/file/directory hashes and tables). Video ISO
-  file-table enumeration and live ringcode verification against a real pressed
-  disc oracle are not available in this repository; non-Redump/container inputs
-  carry explicit unknown markers and zeroed unavailable digest blocks.
+  XRD fields (certificates, image/file/directory hashes and tables, security
+  sectors, and the version-2 video ISO file table). Video files are enumerated
+  from the ISO9660 filesystem in the joined video L0/L1 partition (including
+  files crossing the layer boundary) with per-file SHA-1 entries. A real
+  pressed-disc XRD oracle comparison is available as an environment-gated test
+  (`XISO_XRD_ORACLE_ISO`/`XISO_XRD_ORACLE_XRD` or `XISO_XRD_ORACLE_DIR`); no
+  copyrighted disc image or fixture is bundled, and non-Redump/container
+  inputs carry explicit unknown markers and zeroed unavailable digest blocks.
+  Live ringcode verification against a real pressed disc oracle remains
+  external.
 - Redump **rebuild** needs the original video partition and filler/seed (or ZAR
   sidecar) for an archival match; `--allow-missing-filler` /
   `--rebuild-mode playable` / `XisoRedump.RebuildPlayable` produces an explicitly

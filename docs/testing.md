@@ -64,6 +64,8 @@ Highlights:
 | Extraction robustness (truncation errors, file context, `--continue-on-error`, CLI) | `ExtractRobustnessTests.cs` |
 | XISO → ZAR conversion (extract round-trip, zstd ratio gate, reader hashes, `removeUpdate`, offsets, `zarchive.exe` interop) | `XisoZarConvertTests.cs` |
 | ZAR input (list/extract/checksum/convert, depth-bound rejection, pre-sized exact extraction) | `ZarInputTests.cs` |
+| ZAR virtual reads with `$SystemUpdate` filtered (`ZarBlockDevice`, `XisoImageSource`/`XisoReader`, `XisoImage`, `XisoExplorer`, hash/checksum, entry streams) | `ZarRandomAccessTests.cs` |
+| XRD video-partition file table (ISO9660 nested dirs, L0/L1 crossing hashes, hashes-disabled, unavailable warning, binary round-trip, optional real pressed-disc oracle via `XISO_XRD_ORACLE_*`) | `XisoXrdVideoTests.cs` |
 | ZAR validation (tree/checksum compare against an ISO or CCI, CLI `validate`, clean sector-only rejections) | `ZarValidateTests.cs` |
 | Input==output safety guards (library + CLI) and misplaced-flag errors | `XisoOutputGuardTests.cs`, `CliOutputGuardTests.cs` |
 | Extract destination edge cases: trailing separators, UNC, spaces, empty, CLI end-to-end | `CliDestinationDirTests.cs` |

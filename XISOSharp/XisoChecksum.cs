@@ -27,10 +27,25 @@ public static class XisoChecksum
     /// <param name="skipSectors">Optional skip sectors for Redump game partition.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>32-byte SHA3-256 digest.</returns>
-    public static byte[] ComputeImageChecksum(string isoPath, int? skipSectors = null, CancellationToken ct = default)
+    public static byte[] ComputeImageChecksum(string isoPath, int? skipSectors = null, CancellationToken ct = default) =>
+        ComputeImageChecksumCore(isoPath, skipSectors, removeUpdate: false, ct);
+
+    /// <summary>
+    /// Computes the deterministic SHA3-256 tree checksum, optionally excluding
+    /// <c>$SystemUpdate</c> from a ZArchive virtual XISO view (ignored for
+    /// other formats).
+    /// </summary>
+    /// <param name="isoPath">Image path.</param>
+    /// <param name="removeUpdate">Exclude <c>$SystemUpdate</c> from ZAR virtual reads.</param>
+    /// <param name="ct">Cancellation token.</param>
+    public static byte[] ComputeImageChecksum(string isoPath, bool removeUpdate, CancellationToken ct = default) =>
+        ComputeImageChecksumCore(isoPath, skipSectors: null, removeUpdate, ct);
+
+    private static byte[] ComputeImageChecksumCore(string isoPath, int? skipSectors, bool removeUpdate,
+        CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        using IBlockDevice dev = XisoImageSource.OpenBlockDevice(isoPath);
+        using IBlockDevice dev = XisoImageSource.OpenBlockDevice(isoPath, FileShare.Read, removeUpdate);
         return ComputeImageChecksum(dev, Path.GetFileName(isoPath), skipSectors, ct);
     }
 
@@ -125,6 +140,13 @@ public static class XisoChecksum
     public static string ComputeImageChecksumHex(string isoPath, int? skipSectors = null,
         CancellationToken ct = default) =>
         Convert.ToHexString(ComputeImageChecksum(isoPath, skipSectors, ct)).ToLowerInvariant();
+
+    /// <summary>
+    /// Lowercase hex representation of
+    /// <see cref="ComputeImageChecksum(string, bool, CancellationToken)"/>.
+    /// </summary>
+    public static string ComputeImageChecksumHex(string isoPath, bool removeUpdate, CancellationToken ct = default) =>
+        Convert.ToHexString(ComputeImageChecksum(isoPath, removeUpdate, ct)).ToLowerInvariant();
 
     /// <summary>
     /// Computes the same deterministic SHA3-256 tree checksum for a ZArchive
