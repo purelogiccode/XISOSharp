@@ -20,7 +20,7 @@ internal sealed class PatchTransaction : IDisposable
 {
     private const int ChunkSize = 64 * 1024;
 
-    private readonly FileStream _stream;
+    private readonly Stream _stream;
     private readonly long _originalLength;
     private readonly CancellationToken _cancellationToken;
     private readonly List<UndoRecord> _records = [];
@@ -30,7 +30,7 @@ internal sealed class PatchTransaction : IDisposable
     private bool _committed;
     private bool _disposed;
 
-    internal PatchTransaction(FileStream stream, CancellationToken cancellationToken)
+    internal PatchTransaction(Stream stream, CancellationToken cancellationToken)
     {
         _stream = stream ?? throw new ArgumentNullException(nameof(stream));
         _cancellationToken = cancellationToken;

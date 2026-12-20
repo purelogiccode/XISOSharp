@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Text;
+using XISOSharp.BlockDevice;
 using XISOSharp.DataStructures;
 using XISOSharp.Interfaces;
 using XISOSharp.Logging;
@@ -284,6 +285,176 @@ public static class XisoWriter
     }
 
     /// <summary>
+    /// Creates an XISO image from a host directory directly onto a seekable
+    /// writable stream without creating an intermediate host file. The caller's
+    /// output stream remains open.
+    /// </summary>
+    /// <param name="rootDirectory">Source directory to pack.</param>
+    /// <param name="output">Writable, seekable destination stream.</param>
+    /// <param name="volumeName">Optional volume root name; derived from the source directory when <c>null</c>.</param>
+    /// <param name="progressCallback">Optional byte-progress callback.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="prependSectors">Optional empty sectors prepended before the filesystem.</param>
+    /// <param name="excludePatterns">Optional exclude glob patterns.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <param name="fileTime">Optional fixed volume-descriptor FILETIME.</param>
+    /// <param name="layout">Optional explicit sector layout.</param>
+    /// <param name="symlinkMode">How file and directory links are treated.</param>
+    /// <param name="namePolicy">How host component names are resolved.</param>
+    /// <returns>0 on success, 1 on error.</returns>
+    public static int CreateXiso(
+        string rootDirectory,
+        Stream output,
+        string? volumeName = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn) =>
+        CreateXisoCore(rootDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
+            prependSectors, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+
+    /// <summary>
+    /// Creates an XISO image from a host directory directly onto an
+    /// <see cref="IBlockDevice"/> destination without a temporary file.
+    /// </summary>
+    public static int CreateXiso(
+        string rootDirectory,
+        IBlockDevice outputDevice,
+        string? volumeName = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+    {
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        using WritableBlockDeviceStream output = new(outputDevice);
+        return CreateXisoCore(rootDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
+            prependSectors, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
+    /// Creates or rewrites an XISO image directly onto a seekable writable stream.
+    /// When <paramref name="inRoot"/> is <c>null</c>, the source directory is
+    /// packed; otherwise the pre-built tree is rewritten from
+    /// <paramref name="sourceStream"/>. The output stream remains open.
+    /// </summary>
+    public static int CreateXiso(
+        string rootDirectory,
+        AvlNode? inRoot,
+        Stream? sourceStream,
+        Stream output,
+        string? volumeName = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        long sourceDiscLseek = 0,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn) =>
+        CreateXisoCore(rootDirectory, null, inRoot, sourceStream, out _, null, progressCallback, cancellationToken,
+            prependSectors, excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+
+    /// <summary>
+    /// Creates or rewrites an XISO image directly onto an <see cref="IBlockDevice"/>.
+    /// </summary>
+    public static int CreateXiso(
+        string rootDirectory,
+        AvlNode? inRoot,
+        Stream? sourceStream,
+        IBlockDevice outputDevice,
+        string? volumeName = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        long sourceDiscLseek = 0,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+    {
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        using WritableBlockDeviceStream output = new(outputDevice);
+        return CreateXisoCore(rootDirectory, null, inRoot, sourceStream, out _, null, progressCallback, cancellationToken,
+            prependSectors, excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
+    /// Creates an XISO image from an <see cref="ISourceFilesystem"/> directly
+    /// onto a seekable writable stream. The output stream remains open.
+    /// </summary>
+    public static int CreateXiso(
+        ISourceFilesystem sourceFilesystem,
+        string sourceRoot,
+        Stream output,
+        string? volumeName = null,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(sourceRoot);
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(sourceRoot, null, null, null, out _, null, progressCallback, cancellationToken,
+            prependSectors, excludePatterns, progress, fileTime, layout: layout, sourceFilesystem: sourceFilesystem,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
+    /// Creates an XISO image from an <see cref="ISourceFilesystem"/> directly
+    /// onto an <see cref="IBlockDevice"/> destination.
+    /// </summary>
+    public static int CreateXiso(
+        ISourceFilesystem sourceFilesystem,
+        string sourceRoot,
+        IBlockDevice outputDevice,
+        string? volumeName = null,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        ArgumentNullException.ThrowIfNull(sourceRoot);
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        using WritableBlockDeviceStream output = new(outputDevice);
+        return CreateXisoCore(sourceRoot, null, null, null, out _, null, progressCallback, cancellationToken,
+            prependSectors, excludePatterns, progress, fileTime, layout: layout, sourceFilesystem: sourceFilesystem,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
     /// Core <c>CreateXiso</c> implementation. Resolves every source path up front
     /// and uses only per-operation state, so concurrent calls never change the
     /// working directory and never share counters or a lock.
@@ -306,10 +477,24 @@ public static class XisoWriter
         ISourceFilesystem? sourceFilesystem = null,
         bool strictNames = false,
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        Stream? outputStream = null,
+        string? volumeNameOverride = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         outIsoPath = null;
+        bool streamOutput = outputStream != null;
+        if (streamOutput)
+        {
+            if (!outputStream!.CanWrite || !outputStream.CanSeek)
+            {
+                throw new ArgumentException("Output stream must be writable and seekable.", nameof(outputStream));
+            }
+
+            if (ReferenceEquals(outputStream, sourceStream))
+                throw new ArgumentException("Source and output streams must be different.", nameof(outputStream));
+        }
+
         int err = 0;
         // Declared before any `goto cleanup` path so the cleanup helper can
         // always read it (Todo #53).
@@ -445,54 +630,73 @@ public static class XisoWriter
             isoDir = Constants.PathCharStr;
         }
 
-        // The parent fallback applies only to the derived default name: an
-        // explicit name without a directory still means "the caller's CWD".
-        outputDirectory ??= (inName == null ? defaultOutputDirectory : null) ?? cwd;
-
-        // Never trim into a filesystem root: `-d C:\` (batch scripts love
-        // trailing backslashes, upstream #61) must stay `C:\`, not become the
-        // drive-relative `C:` that Path.Combine would then mis-resolve.
-        outputDirectory = XisoPaths.TrimTrailingSeparators(outputDirectory);
-
-        // A relative output directory resolves against the caller's CWD; the
-        // collision check below uses the same resolved base.
-        if (!Path.IsPathRooted(outputDirectory))
+        string xisoPath;
+        if (streamOutput)
         {
-            try
+            if (!string.IsNullOrEmpty(volumeNameOverride))
             {
-                outputDirectory = Path.GetFullPath(Path.Combine(cwd, outputDirectory));
+                isoDir = volumeNameOverride;
+                isoName = volumeNameOverride;
             }
-            catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+
+            if (string.IsNullOrEmpty(isoName))
+                isoName = isoDir;
+            if (string.IsNullOrEmpty(isoDir))
+                isoDir = isoName;
+            xisoPath = "<stream>";
+            Logger.Log($"{(inRoot != null ? "rewriting" : "\ncreating")} {isoName}:\n\n");
+        }
+        else
+        {
+            // The parent fallback applies only to the derived default name: an
+            // explicit name without a directory still means "the caller's CWD".
+            outputDirectory ??= (inName == null ? defaultOutputDirectory : null) ?? cwd;
+
+            // Never trim into a filesystem root: `-d C:\` (batch scripts love
+            // trailing backslashes, upstream #61) must stay `C:\`, not become the
+            // drive-relative `C:` that Path.Combine would then mis-resolve.
+            outputDirectory = XisoPaths.TrimTrailingSeparators(outputDirectory);
+
+            // A relative output directory resolves against the caller's CWD; the
+            // collision check below uses the same resolved base.
+            if (!Path.IsPathRooted(outputDirectory))
             {
-                // Leave the relative form: the write phase surfaces the natural error.
-                Logger.LogDebug($"Output directory resolve failed for '{outputDirectory}': {ex.Message}");
+                try
+                {
+                    outputDirectory = Path.GetFullPath(Path.Combine(cwd, outputDirectory));
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+                {
+                    // Leave the relative form: the write phase surfaces the natural error.
+                    Logger.LogDebug($"Output directory resolve failed for '{outputDirectory}': {ex.Message}");
+                }
             }
-        }
 
-        if (string.IsNullOrEmpty(isoName))
-        {
-            isoName = "root";
-        }
-        else if (OperatingSystem.IsWindows() && !Path.IsPathRooted(isoName) && isoName.Length > 1 && isoName[1] == ':')
-        {
-            // A custom -o name is used verbatim: rooted paths keep their drive
-            // letter (Path.Combine already replaces the output directory), while
-            // the historical drive-relative form is normalized as before.
-            isoName = isoName[1..];
-        }
+            if (string.IsNullOrEmpty(isoName))
+            {
+                isoName = "root";
+            }
+            else if (OperatingSystem.IsWindows() && !Path.IsPathRooted(isoName) && isoName.Length > 1 && isoName[1] == ':')
+            {
+                // A custom -o name is used verbatim: rooted paths keep their drive
+                // letter (Path.Combine already replaces the output directory), while
+                // the historical drive-relative form is normalized as before.
+                isoName = isoName[1..];
+            }
 
-        string xisoPath = Path.Combine(outputDirectory, isoName + (inName != null ? "" : ".iso"));
+            xisoPath = Path.Combine(outputDirectory, isoName + (inName != null ? "" : ".iso"));
 
-        // #55 — Cannot generate ISO when output path equals input directory.
-        if (inRoot == null && fullSourceForValidation != null)
-        {
-            string fullOutput = Path.IsPathRooted(xisoPath)
-                ? Path.GetFullPath(xisoPath)
-                : Path.GetFullPath(Path.Combine(cwd, xisoPath));
-            ValidateOutputNotColliding(fullSourceForValidation, fullOutput);
+            // #55 - Cannot generate ISO when output path equals input directory.
+            if (inRoot == null && fullSourceForValidation != null)
+            {
+                string fullOutput = Path.IsPathRooted(xisoPath)
+                    ? Path.GetFullPath(xisoPath)
+                    : Path.GetFullPath(Path.Combine(cwd, xisoPath));
+                ValidateOutputNotColliding(fullSourceForValidation, fullOutput);
+            }
+
+            Logger.Log($"{(inRoot != null ? "rewriting" : "\ncreating")} {isoName}{(inName != null ? "" : ".iso")}:\n\n");
         }
-
-        Logger.Log($"{(inRoot != null ? "rewriting" : "\ncreating")} {isoName}{(inName != null ? "" : ".iso")}:\n\n");
 
         AvlNode root = new() { Filename = isoDir, StartSector = Constants.RootDirectorySector };
 
@@ -607,20 +811,28 @@ public static class XisoWriter
 
         try
         {
-            using FileStream xisoFs = new(xisoPath,
-                new FileStreamOptions
-                {
-                    Mode = FileMode.Create,
-                    Access = FileAccess.ReadWrite,
-                    Share = FileShare.None,
-                    BufferSize = 65536,
-                    Options = FileOptions.SequentialScan
-                });
-
-            outIsoPath = xisoPath;
-            partialOutput = xisoPath;
-
-            SparseFile.Prepare(xisoFs, preallocatedLength);
+            using Stream? ownedOutput = streamOutput
+                ? null
+                : new FileStream(xisoPath,
+                    new FileStreamOptions
+                    {
+                        Mode = FileMode.Create,
+                        Access = FileAccess.ReadWrite,
+                        Share = FileShare.None,
+                        BufferSize = 65536,
+                        Options = FileOptions.SequentialScan
+                    });
+            Stream xisoFs = streamOutput ? outputStream! : ownedOutput!;
+            if (streamOutput)
+            {
+                PrepareExternalOutput(xisoFs, preallocatedLength);
+            }
+            else
+            {
+                outIsoPath = xisoPath;
+                partialOutput = xisoPath;
+                SparseFile.Prepare((FileStream)xisoFs, preallocatedLength);
+            }
 
             if (prependOffset > 0)
             {
@@ -783,6 +995,22 @@ public static class XisoWriter
         {
             // A failed/cancelled create must not leave a truncated .iso that
             // looks like a finished artifact (Todo #53).
+            if (streamOutput && outputStream != null)
+            {
+                try
+                {
+                    outputStream.SetLength(0);
+                    outputStream.Seek(0, SeekOrigin.Begin);
+                }
+                catch (Exception ex) when (ex is IOException or NotSupportedException
+                                               or ObjectDisposedException)
+                {
+                    // Best effort: never mask the original failure.
+                }
+
+                return;
+            }
+
             if (partialOutput == null)
                 return;
 
@@ -796,6 +1024,39 @@ public static class XisoWriter
             }
 
             partialOutput = null;
+        }
+    }
+
+    /// <summary>
+    /// Prepares a caller-supplied output stream for a fresh image write:
+    /// truncates when supported, rewinds to offset 0 and pre-sizes to the
+    /// computed layout when the stream allows it.
+    /// </summary>
+    private static void PrepareExternalOutput(Stream output, long preallocatedLength)
+    {
+        try
+        {
+            if (output.Length > 0)
+                output.SetLength(0);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or IOException)
+        {
+            // A fixed-size seekable stream keeps its backing bytes; the writer
+            // overwrites the image from offset 0 and fills trailing padding.
+        }
+
+        output.Seek(0, SeekOrigin.Begin);
+        if (preallocatedLength <= 0)
+            return;
+
+        try
+        {
+            if (output.Length < preallocatedLength)
+                output.SetLength(preallocatedLength);
+        }
+        catch (Exception ex) when (ex is NotSupportedException or IOException)
+        {
+            // Non-resizable seekable destinations grow through writes instead.
         }
     }
 
@@ -1616,6 +1877,108 @@ public static class XisoWriter
     }
 
     /// <summary>
+    /// Packs a local directory directly onto a seekable writable stream without
+    /// creating an intermediate host file. The output stream remains open.
+    /// </summary>
+    public static int PackFromDirectory(
+        string sourceDirectory,
+        Stream output,
+        string? volumeName,
+        IReadOnlyList<string>? excludePatterns = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        return CreateXisoCore(sourceDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
+            null, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
+    /// Packs a local directory directly onto an <see cref="IBlockDevice"/>
+    /// destination without a temporary file.
+    /// </summary>
+    public static int PackFromDirectory(
+        string sourceDirectory,
+        IBlockDevice outputDevice,
+        string? volumeName,
+        IReadOnlyList<string>? excludePatterns = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+    {
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        using WritableBlockDeviceStream output = new(outputDevice);
+        return CreateXisoCore(sourceDirectory, null, null, null, out _, null, progressCallback, cancellationToken,
+            null, excludePatterns, progress, fileTime, layout: layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
+    /// Packs a caller-supplied <see cref="ISourceFilesystem"/> directly onto a
+    /// seekable writable stream. The output stream remains open.
+    /// </summary>
+    public static int PackFromDirectory(
+        ISourceFilesystem sourceFilesystem,
+        string sourceRoot,
+        Stream output,
+        string? volumeName,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        IReadOnlyList<string>? excludePatterns = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentNullException.ThrowIfNull(output);
+        ArgumentNullException.ThrowIfNull(sourceRoot);
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(sourceRoot, null, null, null, out _, null, progressCallback, cancellationToken,
+            null, excludePatterns, progress, fileTime, layout: layout, sourceFilesystem: sourceFilesystem,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
+    /// Packs a caller-supplied <see cref="ISourceFilesystem"/> directly onto an
+    /// <see cref="IBlockDevice"/> destination.
+    /// </summary>
+    public static int PackFromDirectory(
+        ISourceFilesystem sourceFilesystem,
+        string sourceRoot,
+        IBlockDevice outputDevice,
+        string? volumeName,
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        IReadOnlyList<string>? excludePatterns = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        XisoLogOptions? log = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        ArgumentNullException.ThrowIfNull(sourceRoot);
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        using WritableBlockDeviceStream output = new(outputDevice);
+        return CreateXisoCore(sourceRoot, null, null, null, out _, null, progressCallback, cancellationToken,
+            null, excludePatterns, progress, fileTime, layout: layout, sourceFilesystem: sourceFilesystem,
+            namePolicy: namePolicy, outputStream: output, volumeNameOverride: volumeName);
+    }
+
+    /// <summary>
     /// Asynchronously packs a caller-supplied source filesystem into an XISO
     /// image (LIB-01).
     /// </summary>
@@ -2210,7 +2573,7 @@ public static class XisoWriter
     /// <param name="fs">File stream positioned at the data area start offset.</param>
     /// <param name="totalSectors">Total number of sectors in the image.</param>
     /// <param name="prependOffset">Byte offset prepended to all physical positions (skip/prepend support).</param>
-    private static void WriteVolumeDescriptors(FileStream fs, uint totalSectors, long prependOffset = 0)
+    private static void WriteVolumeDescriptors(Stream fs, uint totalSectors, long prependOffset = 0)
     {
         fs.Seek(prependOffset + Constants.Ecma119DataAreaStart, SeekOrigin.Begin);
         fs.WriteByte(0x01);

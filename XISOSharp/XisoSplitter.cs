@@ -1,3 +1,5 @@
+using XISOSharp.BlockDevice;
+using XISOSharp.Interfaces;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -13,8 +15,8 @@ namespace XISOSharp;
 /// </summary>
 /// <remarks>
 /// Splitting is a pure byte partition — every part holds a contiguous global
-/// byte range, so concatenation restores the image bit-for-bit. <see cref="Join"/>
-/// additionally probes the reassembled output with
+/// byte range, so concatenation restores the image bit-for-bit. Path
+/// <c>Join</c> additionally probes the reassembled output with
 /// <see cref="XisoReader.GetVolumeInfo(string)"/> and rejects it when the volume no
 /// longer parses (truncated/corrupt part sets); byte-level integrity across
 /// machines should still be confirmed with <c>checksum</c>/<c>validate</c>.
@@ -100,7 +102,7 @@ public static class XisoSplitter
     /// Splits an XISO image into two sector-aligned halves (first half rounds
     /// up). Degenerate inputs that admit no aligned cut produce a single
     /// <c>.1.iso</c> part. Same validation, overwrite, and cleanup rules as
-    /// <see cref="Split"/>.
+    /// path <c>Split</c>.
     /// </summary>
     /// <param name="isoPath">Path to the XISO image (plain <c>.iso</c>).</param>
     /// <param name="outputBase">Base path for the parts (see <see cref="PartPath"/>).</param>
@@ -126,6 +128,245 @@ public static class XisoSplitter
             cut = length;
         return SplitCore(isoPath, outputBase, cut, length, cancellationToken, progress);
     }
+
+    /// <summary>
+    /// Splits an XISO image stream into sector-aligned parts supplied by
+    /// <paramref name="openPart"/> (0-based part index). Each returned part
+    /// stream is written from offset 0, flushed and left open for the caller.
+    /// The input stream is left open and read from offset 0.
+    /// </summary>
+    /// <param name="input">Readable, seekable plain XISO stream.</param>
+    /// <param name="partSizeBytes">Maximum part size (one sector minimum).</param>
+    /// <param name="openPart">Factory returning a writable stream for part <c>n</c>.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="progress">Optional progress channel.</param>
+    /// <returns>Number of parts written.</returns>
+    public static int Split(Stream input, long partSizeBytes, Func<int, Stream> openPart,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(openPart);
+        long length = ValidateImageStream(input, "image stream");
+        if (partSizeBytes < Constants.SectorSize)
+        {
+            throw new ArgumentOutOfRangeException(nameof(partSizeBytes),
+                $"Part size must be at least one sector ({Constants.SectorSize} bytes).");
+        }
+
+        long aligned = (partSizeBytes / Constants.SectorSize) * Constants.SectorSize;
+        return SplitStreamCore(input, length, aligned, openPart, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Splits an <see cref="IBlockDevice"/>-backed XISO image into sector-aligned
+    /// stream parts. The device remains open.
+    /// </summary>
+    public static int Split(IBlockDevice input, long partSizeBytes, Func<int, Stream> openPart,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(openPart);
+        using BlockDeviceStream stream = new(input, leaveOpen: true);
+        return Split(stream, partSizeBytes, openPart, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Splits an XISO image stream into two sector-aligned halves using
+    /// caller-supplied part streams. Streams remain open.
+    /// </summary>
+    public static int SplitHalves(Stream input, Func<int, Stream> openPart,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(openPart);
+        long length = ValidateImageStream(input, "image stream");
+        long cut = (((length + 1) / 2) + Constants.SectorSize - 1) / Constants.SectorSize * Constants.SectorSize;
+        if (cut <= 0 || cut >= length)
+            cut = length;
+        return SplitStreamCore(input, length, cut, openPart, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Splits an <see cref="IBlockDevice"/>-backed image into two stream halves.
+    /// The device remains open.
+    /// </summary>
+    public static int SplitHalves(IBlockDevice input, Func<int, Stream> openPart,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(openPart);
+        using BlockDeviceStream stream = new(input, leaveOpen: true);
+        return SplitHalves(stream, openPart, cancellationToken, progress);
+    }
+
+    /// <summary>
+    /// Reassembles a split image from a list of part streams into
+    /// <paramref name="output"/> without temporary files. Part streams are read
+    /// from offset 0 (when seekable); all streams remain open.
+    /// </summary>
+    /// <param name="parts">Part streams in join order.</param>
+    /// <param name="output">Writable destination stream.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="progress">Optional progress channel.</param>
+    /// <returns>Total bytes written.</returns>
+    public static long Join(IReadOnlyList<Stream> parts, Stream output,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+        ArgumentNullException.ThrowIfNull(output);
+        if (parts.Count == 0)
+            throw new ArgumentException("At least one split part is required.", nameof(parts));
+        if (!output.CanWrite)
+            throw new ArgumentException("Output stream must be writable.", nameof(output));
+
+        try
+        {
+            output.SetLength(0);
+        }
+        catch (NotSupportedException)
+        {
+            // Fixed-size seekable output overwrites from the current position.
+        }
+
+        output.Seek(0, SeekOrigin.Begin);
+        cancellationToken.ThrowIfCancellationRequested();
+        byte[] buffer = new byte[65536];
+        long total = 0;
+        for (int partIndex = 0; partIndex < parts.Count; partIndex++)
+        {
+            Stream part = parts[partIndex] ?? throw new ArgumentException(
+                $"Split part {partIndex} is null.", nameof(parts));
+            if (!part.CanRead)
+                throw new ArgumentException($"Split part {partIndex} is not readable.", nameof(parts));
+            if (part.CanSeek)
+                part.Seek(0, SeekOrigin.Begin);
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int read = part.Read(buffer, 0, buffer.Length);
+                if (read <= 0)
+                    break;
+                output.Write(buffer, 0, read);
+                total += read;
+                progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                    Count: 0, Path: null, Sector: partIndex, Size: total));
+            }
+        }
+
+        output.Flush();
+        progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking, Count: total, Size: total));
+        return total;
+    }
+
+    /// <summary>
+    /// Reassembles split images from <see cref="IBlockDevice"/> parts into an
+    /// <see cref="IBlockDevice"/> destination. Devices remain open.
+    /// </summary>
+    public static long Join(IReadOnlyList<IBlockDevice> parts, IBlockDevice output,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(parts);
+        ArgumentNullException.ThrowIfNull(output);
+        if (parts.Count == 0)
+            throw new ArgumentException("At least one split part is required.", nameof(parts));
+
+        List<Stream> partStreams = new(parts.Count);
+        try
+        {
+            foreach (IBlockDevice part in parts)
+            {
+                if (part is null)
+                    throw new ArgumentException("Split part device is null.", nameof(parts));
+                partStreams.Add(new BlockDeviceStream(part, leaveOpen: true));
+            }
+
+            using WritableBlockDeviceStream outputStream = new(output);
+            return Join(partStreams, outputStream, cancellationToken, progress);
+        }
+        finally
+        {
+            foreach (Stream partStream in partStreams)
+                partStream.Dispose();
+        }
+    }
+
+    private static long ValidateImageStream(Stream input, string imageName)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (!input.CanRead || !input.CanSeek)
+            throw new ArgumentException("Image stream must be readable and seekable.", nameof(input));
+        long length = input.Length;
+        if (length <= 0)
+            throw new XisoFormatException($"Not a valid XISO: {imageName}");
+        VolumeInfo volume = XisoReader.GetVolumeInfo(input, imageName);
+        if (!volume.IsValid)
+            throw new XisoFormatException($"Not a valid XISO: {imageName}");
+        return length;
+    }
+
+    private static int SplitStreamCore(Stream input, long length, long alignedPartSize,
+        Func<int, Stream> openPart, CancellationToken cancellationToken, IProgress<ProgressInfo>? progress)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        long partCountLong = ((length - 1) / alignedPartSize) + 1;
+        if (partCountLong > int.MaxValue)
+        {
+            throw new IOException(
+                $"Split would produce {partCountLong:N0} parts: part size {alignedPartSize:N0} bytes is too small for a {length:N0}-byte image.");
+        }
+
+        int partCount = (int)partCountLong;
+        input.Seek(0, SeekOrigin.Begin);
+        long copied = 0;
+        for (int i = 0; i < partCount; i++)
+        {
+            Stream part = openPart(i) ?? throw new InvalidOperationException($"Part factory returned null for part {i}.");
+            if (!part.CanWrite)
+                throw new ArgumentException($"Split part {i} is not writable.", nameof(openPart));
+            if (part.CanSeek)
+            {
+                try
+                {
+                    part.SetLength(0);
+                }
+                catch (NotSupportedException)
+                {
+                    // Fixed-size bounded stream writes from offset 0.
+                }
+
+                part.Seek(0, SeekOrigin.Begin);
+            }
+
+            long remaining = Math.Min(alignedPartSize, length - copied);
+            long baseCopied = copied;
+            int partNumber = i;
+            long progressBase = baseCopied;
+            long justCopied = XisoFileCopier.CopyExact(input, remaining,
+                (buf, count) => part.Write(buf, 0, count),
+                buffer: null,
+                done => progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                    Count: length, Path: null, Sector: partNumber, Size: progressBase + done)),
+                cancellationToken);
+            copied = baseCopied + justCopied;
+            part.Flush();
+        }
+
+        progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking, Count: length, Size: length));
+        return partCount;
+    }
+
+    /// <summary>Asynchronous wrapper over <see cref="Split(string,string,long,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    public static Task<IReadOnlyList<string>> SplitAsync(string isoPath, string outputBase, long partSizeBytes,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => Split(isoPath, outputBase, partSizeBytes, cancellationToken, progress), cancellationToken);
+
+    /// <summary>Asynchronous wrapper over <see cref="SplitHalves(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    public static Task<IReadOnlyList<string>> SplitHalvesAsync(string isoPath, string outputBase,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => SplitHalves(isoPath, outputBase, cancellationToken, progress), cancellationToken);
+
+    /// <summary>Asynchronous wrapper over <see cref="Join(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    public static Task<string> JoinAsync(string firstPartPath, string outputPath,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => Join(firstPartPath, outputPath, cancellationToken, progress), cancellationToken);
 
     /// <summary>
     /// Reassembles a split image: concatenates <paramref name="firstPartPath"/>

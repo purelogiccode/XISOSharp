@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using XISOSharp.BlockDevice;
+using XISOSharp.Interfaces;
 
 namespace XISOSharp;
 
@@ -117,12 +119,38 @@ public static class XisoImageHash
             Convert.ToHexString(sha3Digest).ToLowerInvariant());
     }
 
+    /// <summary>
+    /// Computes the five hashes over an <see cref="IBlockDevice"/>-backed logical
+    /// image (plain, memory, CISO/CCI, GOD or virtual device). The device remains open.
+    /// </summary>
+    /// <param name="imageDevice">Readable logical image device.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The five digests and the number of bytes hashed.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="imageDevice"/> is <c>null</c>.</exception>
+    public static XisoImageHashResult Compute(IBlockDevice imageDevice,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(imageDevice);
+        using BlockDeviceStream stream = new(imageDevice, leaveOpen: true);
+        return Compute(stream, cancellationToken);
+    }
+
     /// <summary>Asynchronous wrapper over <see cref="Compute(string, CancellationToken)"/>.</summary>
     /// <param name="imagePath">Image path.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     public static Task<XisoImageHashResult> ComputeAsync(string imagePath,
         CancellationToken cancellationToken = default) =>
         Task.Run(() => Compute(imagePath, cancellationToken), cancellationToken);
+
+    /// <summary>Asynchronous wrapper over <see cref="Compute(Stream, CancellationToken)"/>.</summary>
+    public static Task<XisoImageHashResult> ComputeAsync(Stream imageStream,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => Compute(imageStream, cancellationToken), cancellationToken);
+
+    /// <summary>Asynchronous wrapper over <see cref="Compute(IBlockDevice, CancellationToken)"/>.</summary>
+    public static Task<XisoImageHashResult> ComputeAsync(IBlockDevice imageDevice,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => Compute(imageDevice, cancellationToken), cancellationToken);
 
     private static uint[] BuildCrc32Table()
     {

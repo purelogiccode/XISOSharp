@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace XISOSharp.Models;
 
 /// <summary>
@@ -28,6 +30,8 @@ namespace XISOSharp.Models;
 /// <param name="DiscCount">Total disc count of a multi-disc title (execution info).</param>
 /// <param name="EncryptionType">File encryption type: 0 = none, 1 = normal (file format info).</param>
 /// <param name="CompressionType">File compression type: 0 = none, 1 = basic, 2 = normal, 3 = delta (file format info).</param>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+    Justification = "Public metadata model: consumers and CLI/JSON read these fields.")]
 public sealed record XexInfo(
     uint ModuleFlags,
     uint HeaderSize,

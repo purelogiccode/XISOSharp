@@ -482,6 +482,32 @@ public static class XisoZarchive
     }
 
     /// <summary>
+    /// Creates a ZArchive from an <see cref="Interfaces.IBlockDevice"/>-backed
+    /// XISO image path destination. The device remains open.
+    /// </summary>
+    public static bool CreateZar(Interfaces.IBlockDevice isoDevice, long xisoOffset, string zarPath,
+        bool removeUpdate, bool quiet, CancellationToken ct = default, IZarBlockCompressor? compressor = null,
+        IProgress<ZarProgress>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(isoDevice);
+        using BlockDeviceStream stream = new(isoDevice, leaveOpen: true);
+        return CreateZar(stream, xisoOffset, zarPath, removeUpdate, quiet, ct, compressor, progress);
+    }
+
+    /// <summary>
+    /// Creates a ZArchive from an <see cref="Interfaces.IBlockDevice"/>-backed
+    /// XISO image onto a writable destination stream. The device remains open.
+    /// </summary>
+    public static bool CreateZar(Interfaces.IBlockDevice isoDevice, long xisoOffset, Stream destination,
+        bool removeUpdate = false, bool quiet = true, CancellationToken ct = default,
+        IZarBlockCompressor? compressor = null, IProgress<ZarProgress>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(isoDevice);
+        using BlockDeviceStream stream = new(isoDevice, leaveOpen: true);
+        return CreateZar(stream, xisoOffset, destination, removeUpdate, quiet, ct, compressor, progress);
+    }
+
+    /// <summary>
     /// Lists every entry in a ZArchive (<c>.zar</c>) name tree, parents before
     /// children and siblings in stored order.
     /// </summary>
@@ -518,6 +544,17 @@ public static class XisoZarchive
         List<ZarEntry> entries = new();
         WalkZar(reader, ZArchiveReader.RootNode, string.Empty, entries, 0, removeUpdate);
         return entries;
+    }
+
+    /// <summary>
+    /// Lists every entry in a ZArchive read from an
+    /// <see cref="Interfaces.IBlockDevice"/>. The device remains open.
+    /// </summary>
+    public static IReadOnlyList<ZarEntry> ListZar(Interfaces.IBlockDevice device, bool removeUpdate = false)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        using BlockDeviceStream stream = new(device, leaveOpen: true);
+        return ListZar(stream, removeUpdate);
     }
 
     /// <summary>
@@ -769,6 +806,13 @@ public static class XisoZarchive
         ExtractZar(zarPath, outputDirectory, ExtractNamePolicy.Reject, skipExisting, removeUpdate: false,
             progress, ct, maxTotalBytes, maxEntries);
 
+    /// <summary>Asynchronous wrapper over <see cref="ExtractZar(string,string,bool,IProgress{ProgressInfo}?,CancellationToken,long?,int?)"/>.</summary>
+    public static Task<int> ExtractZarAsync(string zarPath, string outputDirectory, bool skipExisting = false,
+        IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        long? maxTotalBytes = null, int? maxEntries = null) =>
+        Task.Run(() => ExtractZar(zarPath, outputDirectory, skipExisting, progress, ct, maxTotalBytes, maxEntries),
+            ct);
+
     /// <summary>
     /// Extracts a ZArchive while optionally excluding <c>$SystemUpdate</c>
     /// directories and their subtrees.
@@ -874,6 +918,20 @@ public static class XisoZarchive
         using ZArchiveReader reader = OpenZarStreamOrThrow(source);
         return ExtractZarReaderCore(reader, outputDirectory, namePolicy, skipExisting, removeUpdate,
             progress, ct, maxTotalBytes, maxEntries, jobs);
+    }
+
+    /// <summary>
+    /// Extracts a ZArchive from an <see cref="Interfaces.IBlockDevice"/> to a
+    /// host directory. The device remains open.
+    /// </summary>
+    public static int ExtractZar(Interfaces.IBlockDevice sourceDevice, string outputDirectory,
+        bool skipExisting = false, IProgress<ProgressInfo>? progress = null, CancellationToken ct = default,
+        long? maxTotalBytes = null, int? maxEntries = null, bool removeUpdate = false, int jobs = 1)
+    {
+        ArgumentNullException.ThrowIfNull(sourceDevice);
+        using BlockDeviceStream stream = new(sourceDevice, leaveOpen: true);
+        return ExtractZar(stream, outputDirectory, skipExisting, progress, ct, maxTotalBytes, maxEntries,
+            removeUpdate, jobs);
     }
 
     /// <summary>

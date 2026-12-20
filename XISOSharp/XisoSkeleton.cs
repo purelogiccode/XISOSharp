@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using XISOSharp.BlockDevice;
+using XISOSharp.Interfaces;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -134,6 +136,42 @@ public static class XisoSkeleton
                 skeletonOutput.SetLength(expectedEnd);
         }
 
+        return ok;
+    }
+
+    /// <summary>
+    /// <see cref="Petrify(Stream, Stream, TextWriter?, long, long?, bool, HashAlgorithmName?, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// reading from an <see cref="IBlockDevice"/> source. The device remains open.
+    /// </summary>
+    public static bool Petrify(IBlockDevice input, Stream skeletonOutput, TextWriter? hashWriter,
+        long isoOffset = 0, long? xisoLength = null, bool quiet = false,
+        HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(skeletonOutput);
+        using BlockDeviceStream inputStream = new(input, leaveOpen: true);
+        return Petrify(inputStream, skeletonOutput, hashWriter, isoOffset, xisoLength, quiet, hashAlgorithm,
+            progress, ct);
+    }
+
+    /// <summary>
+    /// <see cref="Petrify(Stream, Stream, TextWriter?, long, long?, bool, HashAlgorithmName?, IProgress{ProgressInfo}?, CancellationToken)"/>
+    /// writing the skeleton to an <see cref="IBlockDevice"/> destination. The
+    /// device remains open.
+    /// </summary>
+    public static bool Petrify(Stream input, IBlockDevice skeletonOutputDevice, TextWriter? hashWriter,
+        long isoOffset = 0, long? xisoLength = null, bool quiet = false,
+        HashAlgorithmName? hashAlgorithm = null, IProgress<ProgressInfo>? progress = null,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentNullException.ThrowIfNull(skeletonOutputDevice);
+        using WritableBlockDeviceStream output = new(skeletonOutputDevice);
+        output.SetLength(0);
+        bool ok = Petrify(input, output, hashWriter, isoOffset, xisoLength, quiet, hashAlgorithm, progress, ct);
+        if (ok)
+            output.Flush();
         return ok;
     }
 
@@ -445,14 +483,8 @@ public static class XisoSkeleton
             : ReadHashFile(hashPath);
 
         using Stream skeletonStream = XisoImageSource.OpenRead(skeletonPath);
-        VolumeInfo volume = XisoReader.GetVolumeInfo(skeletonStream, skeletonPath);
-        if (!volume.IsValid)
-        {
-            throw new InvalidDataException($"Skeleton is not a valid XISO image: {skeletonPath}");
-        }
-
-        List<(string Path, long Offset, uint Size)> entries =
-            XisoRanges.GetFileEntries(skeletonStream, volume.DiscLseek);
+        List<(string Path, long Offset, uint Size)> entries = ValidateSkeletonAndCollectEntries(
+            skeletonStream, skeletonPath);
         Dictionary<string, SourceFile> sourceFiles = EnumerateSourceFiles(sourceDirectory, symlinkMode);
         ValidateSourceNames(sourceFiles.Keys, strictNames);
 
@@ -470,152 +502,23 @@ public static class XisoSkeleton
         bool created = false;
         try
         {
+            int applied;
+            long skeletonLength = skeletonStream.Length;
             using (FileStream output = new(tempPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
                        65536))
             {
                 created = true;
-                SparseFile.Prepare(output, skeletonStream.Length);
-
-                // Preserve every filesystem/system sector first.
-                skeletonStream.Seek(0, SeekOrigin.Begin);
-                skeletonStream.CopyTo(output, 1 << 20);
-
-                byte[] buffer = new byte[(1 << 20) + 1];
-                const int overlap = Constants.MediaEnableLength - 1;
-                progress?.Report(new ProgressInfo(ProgressInfoType.FileCount, Count: entries.Count));
-                int filesApplied = 0;
-                foreach ((string internalPath, long offset, uint size) in entries)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string hashKey = NormalizeHashPath(internalPath);
-                    SourceFile source = sourceFiles[hashKey];
-                    using FileStream input = new(source.FullPath, FileMode.Open, FileAccess.Read, FileShare.Read,
-                        65536);
-                    ExpectedHash? expected = expectedHashes.GetValueOrDefault(hashKey);
-
-                    using IncrementalHash? hasher = expected is null
-                        ? null
-                        : IncrementalHash.CreateHash(expected.Algorithm);
-                    long reportedBytes = 0;
-                    output.Seek(offset, SeekOrigin.Begin);
-
-                    bool patchXbe = Logger.MediaEnable && internalPath.Length >= 4 &&
-                                    internalPath.EndsWith(".xbe", StringComparison.OrdinalIgnoreCase);
-                    if (patchXbe)
-                    {
-                        BoyerMoore matcher = new(Constants.MediaEnable);
-                        matcher.Init();
-                        int carried = 0;
-                        long remaining = size;
-                        while (remaining > 0)
-                        {
-                            int toRead = (int)Math.Min(buffer.Length - 1 - carried, remaining);
-                            int read = input.Read(buffer, carried, toRead);
-                            if (read <= 0)
-                            {
-                                throw new InvalidDataException(
-                                    $"Source file '{source.FullPath}' ended before the skeleton extent " +
-                                    $"({size} bytes expected for '{internalPath}').");
-                            }
-
-                            remaining -= read;
-                            int available = carried + read;
-                            buffer[available] = 0;
-                            int searchPos = 0;
-                            while (searchPos < available)
-                            {
-                                int found = matcher.Search(buffer, searchPos, available - searchPos);
-                                if (found < 0)
-                                {
-                                    break;
-                                }
-
-                                buffer[found + Constants.MediaEnableBytePos] = Constants.MediaEnableByte;
-                                searchPos = found + Constants.MediaEnableLength;
-                            }
-
-                            if (remaining > 0)
-                            {
-                                int emit = available - overlap;
-                                if (emit > 0)
-                                {
-                                    hasher?.AppendData(buffer, 0, emit);
-                                    output.Write(buffer, 0, emit);
-                                    reportedBytes += emit;
-                                    progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
-                                        Count: size, Path: hashKey, Size: reportedBytes));
-                                    Array.Copy(buffer, emit, buffer, 0, overlap);
-                                    carried = overlap;
-                                }
-                                else
-                                {
-                                    carried = available;
-                                }
-                            }
-                            else
-                            {
-                                hasher?.AppendData(buffer, 0, available);
-                                output.Write(buffer, 0, available);
-                                reportedBytes += available;
-                                progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
-                                    Count: size, Path: hashKey, Size: reportedBytes));
-                            }
-                        }
-                    }
-                    else
-                    {
-                        long remaining = size;
-                        while (remaining > 0)
-                        {
-                            int toRead = (int)Math.Min(buffer.Length, remaining);
-                            int read = input.Read(buffer, 0, toRead);
-                            if (read <= 0)
-                            {
-                                throw new InvalidDataException(
-                                    $"Source file '{source.FullPath}' ended before the skeleton extent " +
-                                    $"({size} bytes expected for '{internalPath}').");
-                            }
-
-                            hasher?.AppendData(buffer, 0, read);
-                            output.Write(buffer, 0, read);
-                            remaining -= read;
-                            reportedBytes += read;
-                            progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
-                                Count: size, Path: hashKey, Size: reportedBytes));
-                        }
-                    }
-
-                    if (hasher is not null && expected is not null)
-                    {
-                        string actual = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
-                        if (!string.Equals(actual, expected.Digest, StringComparison.OrdinalIgnoreCase))
-                        {
-                            throw new InvalidDataException(
-                                $"Hash mismatch for '{internalPath}': expected {expected.Digest}, actual {actual}.");
-                        }
-                    }
-
-                    filesApplied++;
-                    progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
-                        Count: filesApplied, Path: hashKey, Size: size));
-                }
-
-                output.SetLength(skeletonStream.Length);
+                applied = ApplyCore(skeletonStream, entries, sourceFiles, output, expectedHashes,
+                    prepareOutput: stream => SparseFile.Prepare((FileStream)stream, skeletonLength),
+                    progress, cancellationToken);
             }
 
             File.Move(tempPath, fullOutput, overwrite: true);
             created = false;
-            if (!string.IsNullOrEmpty(hashPath))
-            {
-                Logger.Log($"[INFO] Applied {entries.Count} files to {outputPath} (hash verified)\n");
-            }
-            else
-            {
-                Logger.Log($"[INFO] Applied {entries.Count} files to {outputPath}\n");
-            }
-
-            progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
-            return entries.Count;
+            Logger.Log(!string.IsNullOrEmpty(hashPath)
+                ? $"[INFO] Applied {applied} files to {outputPath} (hash verified)\n"
+                : $"[INFO] Applied {applied} files to {outputPath}\n");
+            return applied;
         }
         finally
         {
@@ -634,6 +537,273 @@ public static class XisoSkeleton
     }
 
     /// <summary>
+    /// Applies a source filesystem to a skeleton stream and writes the restored
+    /// image directly to <paramref name="outputStream"/> without a temporary
+    /// host file. All streams remain open.
+    /// </summary>
+    /// <param name="skeletonStream">Readable, seekable skeleton image stream.</param>
+    /// <param name="sourceFilesystem">Source tree to restore from.</param>
+    /// <param name="outputStream">Writable, seekable destination image stream.</param>
+    /// <param name="hashReader">
+    /// Optional <c>.hash</c> sidecar reader; when supplied, every restored file
+    /// digest is verified while it is written.
+    /// </param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="strictNames">Fail on invalid source component names when <c>true</c>.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <returns>The number of files restored.</returns>
+    public static int Apply(Stream skeletonStream, ISourceFilesystem sourceFilesystem, Stream outputStream,
+        TextReader? hashReader = null, CancellationToken cancellationToken = default, bool strictNames = false,
+        IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(skeletonStream);
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentNullException.ThrowIfNull(outputStream);
+        ValidateApplyStreams(skeletonStream, outputStream);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        List<(string Path, long Offset, uint Size)> entries =
+            ValidateSkeletonAndCollectEntries(skeletonStream, "skeleton");
+        Dictionary<string, SourceFile> sourceFiles = EnumerateSourceFiles(sourceFilesystem);
+        ValidateSourceNames(sourceFiles.Keys, strictNames);
+        Dictionary<string, ExpectedHash> expectedHashes = hashReader is null
+            ? new Dictionary<string, ExpectedHash>(StringComparer.OrdinalIgnoreCase)
+            : ReadExpectedHashes(hashReader);
+        ValidateSourceTree(entries, sourceFiles);
+        if (hashReader != null)
+            ValidateHashEntries(entries, expectedHashes);
+
+        int applied = ApplyCore(skeletonStream, entries, sourceFiles, outputStream, expectedHashes,
+            prepareOutput: null, progress, cancellationToken);
+        Logger.Log(hashReader != null
+            ? $"[INFO] Applied {applied} files to output stream (hash verified)\n"
+            : $"[INFO] Applied {applied} files to output stream\n");
+        return applied;
+    }
+
+    /// <summary>
+    /// Applies a host source directory to a skeleton stream and writes the
+    /// restored image directly to <paramref name="outputStream"/>.
+    /// </summary>
+    public static int Apply(Stream skeletonStream, string sourceDirectory, Stream outputStream,
+        TextReader? hashReader = null, CancellationToken cancellationToken = default, bool strictNames = false,
+        SymlinkMode symlinkMode = SymlinkMode.Follow, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(skeletonStream);
+        ArgumentException.ThrowIfNullOrEmpty(sourceDirectory);
+        ArgumentNullException.ThrowIfNull(outputStream);
+        ValidateApplyStreams(skeletonStream, outputStream);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!Directory.Exists(sourceDirectory))
+            throw new DirectoryNotFoundException($"Source directory not found: {sourceDirectory}");
+
+        List<(string Path, long Offset, uint Size)> entries =
+            ValidateSkeletonAndCollectEntries(skeletonStream, "skeleton");
+        Dictionary<string, SourceFile> sourceFiles = EnumerateSourceFiles(sourceDirectory, symlinkMode);
+        ValidateSourceNames(sourceFiles.Keys, strictNames);
+        Dictionary<string, ExpectedHash> expectedHashes = hashReader is null
+            ? new Dictionary<string, ExpectedHash>(StringComparer.OrdinalIgnoreCase)
+            : ReadExpectedHashes(hashReader);
+        ValidateSourceTree(entries, sourceFiles);
+        if (hashReader != null)
+            ValidateHashEntries(entries, expectedHashes);
+
+        int applied = ApplyCore(skeletonStream, entries, sourceFiles, outputStream, expectedHashes,
+            prepareOutput: null, progress, cancellationToken);
+        Logger.Log(hashReader != null
+            ? $"[INFO] Applied {applied} files to output stream (hash verified)\n"
+            : $"[INFO] Applied {applied} files to output stream\n");
+        return applied;
+    }
+
+    /// <summary>
+    /// Applies a source filesystem to an <see cref="IBlockDevice"/> skeleton and
+    /// writes the restored image to another <see cref="IBlockDevice"/>. Devices
+    /// remain open.
+    /// </summary>
+    public static int Apply(IBlockDevice skeletonDevice, ISourceFilesystem sourceFilesystem,
+        IBlockDevice outputDevice, TextReader? hashReader = null, CancellationToken cancellationToken = default,
+        bool strictNames = false, IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(skeletonDevice);
+        ArgumentNullException.ThrowIfNull(sourceFilesystem);
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        using BlockDeviceStream skeletonStream = new(skeletonDevice, leaveOpen: true);
+        using WritableBlockDeviceStream outputStream = new(outputDevice);
+        return Apply(skeletonStream, sourceFilesystem, outputStream, hashReader, cancellationToken, strictNames,
+            progress);
+    }
+
+    private static void ValidateApplyStreams(Stream skeletonStream, Stream outputStream)
+    {
+        if (!skeletonStream.CanRead || !skeletonStream.CanSeek)
+            throw new ArgumentException("Skeleton stream must be readable and seekable.", nameof(skeletonStream));
+        if (!outputStream.CanWrite || !outputStream.CanSeek)
+            throw new ArgumentException("Output stream must be writable and seekable.", nameof(outputStream));
+        if (ReferenceEquals(skeletonStream, outputStream))
+            throw new ArgumentException("Skeleton and output streams must be different.", nameof(outputStream));
+    }
+
+    private static List<(string Path, long Offset, uint Size)> ValidateSkeletonAndCollectEntries(
+        Stream skeletonStream, string skeletonLabel)
+    {
+        VolumeInfo volume = XisoReader.GetVolumeInfo(skeletonStream, skeletonLabel);
+        if (!volume.IsValid)
+            throw new InvalidDataException($"Skeleton is not a valid XISO image: {skeletonLabel}");
+        return XisoRanges.GetFileEntries(skeletonStream, volume.DiscLseek);
+    }
+
+    private static int ApplyCore(
+        Stream skeletonStream,
+        IReadOnlyList<(string Path, long Offset, uint Size)> entries,
+        IReadOnlyDictionary<string, SourceFile> sourceFiles,
+        Stream output,
+        IReadOnlyDictionary<string, ExpectedHash> expectedHashes,
+        Action<Stream>? prepareOutput,
+        IProgress<ProgressInfo>? progress,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            output.SetLength(0);
+        }
+        catch (NotSupportedException)
+        {
+            // A fixed-size output stream is overwritten from offset 0.
+        }
+
+        output.Seek(0, SeekOrigin.Begin);
+        prepareOutput?.Invoke(output);
+
+        // Preserve every filesystem/system sector first.
+        skeletonStream.Seek(0, SeekOrigin.Begin);
+        skeletonStream.CopyTo(output, 1 << 20);
+
+        byte[] buffer = new byte[(1 << 20) + 1];
+        const int overlap = Constants.MediaEnableLength - 1;
+        progress?.Report(new ProgressInfo(ProgressInfoType.FileCount, Count: entries.Count));
+        int filesApplied = 0;
+        foreach ((string internalPath, long offset, uint size) in entries)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string hashKey = NormalizeHashPath(internalPath);
+            SourceFile source = sourceFiles[hashKey];
+            using Stream input = source.OpenRead();
+            ExpectedHash? expected = expectedHashes.GetValueOrDefault(hashKey);
+
+            using IncrementalHash? hasher = expected is null
+                ? null
+                : IncrementalHash.CreateHash(expected.Algorithm);
+            long reportedBytes = 0;
+            output.Seek(offset, SeekOrigin.Begin);
+
+            bool patchXbe = Logger.MediaEnable && internalPath.Length >= 4 &&
+                            internalPath.EndsWith(".xbe", StringComparison.OrdinalIgnoreCase);
+            if (patchXbe)
+            {
+                BoyerMoore matcher = new(Constants.MediaEnable);
+                matcher.Init();
+                int carried = 0;
+                long remaining = size;
+                while (remaining > 0)
+                {
+                    int toRead = (int)Math.Min(buffer.Length - 1 - carried, remaining);
+                    int read = input.Read(buffer, carried, toRead);
+                    if (read <= 0)
+                    {
+                        throw new InvalidDataException(
+                            $"Source file '{source.DisplayName}' ended before the skeleton extent " +
+                            $"({size} bytes expected for '{internalPath}').");
+                    }
+
+                    remaining -= read;
+                    int available = carried + read;
+                    buffer[available] = 0;
+                    int searchPos = 0;
+                    while (searchPos < available)
+                    {
+                        int found = matcher.Search(buffer, searchPos, available - searchPos);
+                        if (found < 0)
+                        {
+                            break;
+                        }
+
+                        buffer[found + Constants.MediaEnableBytePos] = Constants.MediaEnableByte;
+                        searchPos = found + Constants.MediaEnableLength;
+                    }
+
+                    if (remaining > 0)
+                    {
+                        int emit = available - overlap;
+                        if (emit > 0)
+                        {
+                            hasher?.AppendData(buffer, 0, emit);
+                            output.Write(buffer, 0, emit);
+                            reportedBytes += emit;
+                            progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                                Count: size, Path: hashKey, Size: reportedBytes));
+                            Array.Copy(buffer, emit, buffer, 0, overlap);
+                            carried = overlap;
+                        }
+                        else
+                        {
+                            carried = available;
+                        }
+                    }
+                    else
+                    {
+                        hasher?.AppendData(buffer, 0, available);
+                        output.Write(buffer, 0, available);
+                        reportedBytes += available;
+                        progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                            Count: size, Path: hashKey, Size: reportedBytes));
+                    }
+                }
+            }
+            else
+            {
+                long remaining = size;
+                while (remaining > 0)
+                {
+                    int toRead = (int)Math.Min(buffer.Length, remaining);
+                    int read = input.Read(buffer, 0, toRead);
+                    if (read <= 0)
+                    {
+                        throw new InvalidDataException(
+                            $"Source file '{source.DisplayName}' ended before the skeleton extent " +
+                            $"({size} bytes expected for '{internalPath}').");
+                    }
+
+                    hasher?.AppendData(buffer, 0, read);
+                    output.Write(buffer, 0, read);
+                    remaining -= read;
+                    reportedBytes += read;
+                    progress?.Report(new ProgressInfo(ProgressInfoType.FileProgress,
+                        Count: size, Path: hashKey, Size: reportedBytes));
+                }
+            }
+
+            if (hasher is not null && expected is not null)
+            {
+                string actual = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+                if (!string.Equals(actual, expected.Digest, StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidDataException(
+                        $"Hash mismatch for '{internalPath}': expected {expected.Digest}, actual {actual}.");
+                }
+            }
+
+            filesApplied++;
+            progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                Count: filesApplied, Path: hashKey, Size: size));
+        }
+
+        output.SetLength(skeletonStream.Length);
+        progress?.Report(new ProgressInfo(ProgressInfoType.FinishedPacking));
+        return filesApplied;
+    }
+
+    /// <summary>
     /// Asynchronous wrapper over <see cref="Apply(string,string,string,string?,CancellationToken,bool,SymlinkMode,IProgress{ProgressInfo}?)"/>.
     /// </summary>
     public static Task<int> ApplyAsync(string skeletonPath, string sourceDirectory, string outputPath,
@@ -642,7 +812,14 @@ public static class XisoSkeleton
         Task.Run(() => Apply(skeletonPath, sourceDirectory, outputPath, hashPath, cancellationToken,
             strictNames, symlinkMode, progress), cancellationToken);
 
-    private readonly record struct SourceFile(string FullPath, long Length);
+    private sealed class SourceFile(string displayName, long length, Func<Stream> openRead)
+    {
+        internal string DisplayName { get; } = displayName;
+
+        internal long Length { get; } = length;
+
+        internal Stream OpenRead() => openRead();
+    }
 
     private sealed record ExpectedHash(string Digest, HashAlgorithmName Algorithm);
 
@@ -685,10 +862,61 @@ public static class XisoSkeleton
                 string key = NormalizeHashPath(relative);
                 FileInfo info = new(entry);
                 long length = isLink ? XisoWriter.PackedFileLength(info) : info.Length;
-                if (!files.TryAdd(key, new SourceFile(info.FullName, length)))
+                string fullPath = info.FullName;
+                if (!files.TryAdd(key, new SourceFile(fullPath, length,
+                        () => new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536))))
                 {
                     throw new InvalidDataException(
                         $"Source directory contains a case-insensitive duplicate: '{relative}'.");
+                }
+            }
+        }
+
+        return files;
+    }
+
+    private static Dictionary<string, SourceFile> EnumerateSourceFiles(ISourceFilesystem sourceFilesystem)
+    {
+        Dictionary<string, SourceFile> files = new(StringComparer.OrdinalIgnoreCase);
+        Stack<string> pending = new();
+        pending.Push(string.Empty);
+        while (pending.Count > 0)
+        {
+            string directory = pending.Pop();
+            IReadOnlyList<SourceEntry> entries = sourceFilesystem.EnumerateEntries(directory);
+            SourceEntry[] ordered = [.. entries];
+            Array.Sort(ordered, static (a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
+
+            foreach (SourceEntry entry in ordered)
+            {
+                string name = entry.Name;
+                if (string.IsNullOrEmpty(name) || name is "." or ".." ||
+                    name.Contains('/') || name.Contains('\\'))
+                {
+                    throw new InvalidDataException(
+                        $"Source filesystem returned an invalid entry name '{name}' under '{directory}'.");
+                }
+
+                string relative = directory.Length == 0 ? name : directory + "/" + name;
+                if (entry.IsDirectory)
+                {
+                    pending.Push(relative);
+                    continue;
+                }
+
+                if (entry.Length < 0)
+                {
+                    throw new InvalidDataException(
+                        $"Source filesystem reported a negative length for '{relative}'.");
+                }
+
+                string key = NormalizeHashPath(relative);
+                string filePath = relative;
+                if (!files.TryAdd(key, new SourceFile(relative, entry.Length,
+                        () => sourceFilesystem.OpenRead(filePath))))
+                {
+                    throw new InvalidDataException(
+                        $"Source filesystem contains a case-insensitive duplicate: '{relative}'.");
                 }
             }
         }
@@ -758,7 +986,7 @@ public static class XisoSkeleton
         {
             string key = NormalizeHashPath(path);
             skeletonPaths.Add(key);
-            if (!sourceFiles.TryGetValue(key, out SourceFile source))
+            if (!sourceFiles.TryGetValue(key, out SourceFile? source))
             {
                 throw new InvalidDataException(
                     $"Missing source file '{path}': the skeleton expects {size} bytes.");
@@ -807,9 +1035,15 @@ public static class XisoSkeleton
 
     private static Dictionary<string, ExpectedHash> ReadHashFile(string hashPath)
     {
+        using StreamReader reader = new(hashPath, System.Text.Encoding.UTF8);
+        return ReadExpectedHashes(reader);
+    }
+
+    private static Dictionary<string, ExpectedHash> ReadExpectedHashes(TextReader reader)
+    {
         Dictionary<string, ExpectedHash> expected = new(StringComparer.OrdinalIgnoreCase);
         int lineNumber = 0;
-        foreach (string raw in File.ReadLines(hashPath))
+        while (reader.ReadLine() is { } raw)
         {
             lineNumber++;
             string line = raw.Trim();
@@ -840,6 +1074,53 @@ public static class XisoSkeleton
 
         return expected;
     }
+
+    private static Dictionary<string, string> ReadExpectedDigestLines(IEnumerable<string> lines)
+    {
+        Dictionary<string, string> expected = new(StringComparer.OrdinalIgnoreCase);
+        int lineNumber = 0;
+        foreach (string raw in lines)
+        {
+            lineNumber++;
+            string line = raw.Trim();
+            if (line.Length == 0 || line[0] == '#')
+            {
+                continue;
+            }
+
+            int separator = line.IndexOfAny([' ', '\t']);
+            if (separator <= 0)
+            {
+                throw new InvalidDataException(
+                    $"Invalid hash file line {lineNumber}: expected '<digest> <path>'.");
+            }
+
+            string digest = line[..separator].Trim();
+            string path = line[separator..].Trim();
+            if (digest.Length is not (32 or 40 or 64) || !digest.All(static c => Uri.IsHexDigit(c)))
+            {
+                throw new InvalidDataException(
+                    $"Invalid hash file line {lineNumber}: '{digest}' is not a 32 (MD5), 40 (SHA-1) " +
+                    "or 64 (SHA-256) character hex digest.");
+            }
+
+            expected[NormalizeHashPath(path)] = digest.ToLowerInvariant();
+        }
+
+        return expected;
+    }
+
+    /// <summary>Asynchronous wrapper over <see cref="VerifyHashes(Stream,string,TextReader,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    public static Task<HashVerificationResult> VerifyHashesAsync(Stream imageStream, string imageName,
+        TextReader hashReader, CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => VerifyHashes(imageStream, imageName, hashReader, cancellationToken, progress),
+            cancellationToken);
+
+    /// <summary>Asynchronous wrapper over <see cref="VerifyHashes(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>.</summary>
+    public static Task<HashVerificationResult> VerifyHashesAsync(string imagePath, string hashFilePath,
+        CancellationToken cancellationToken = default, IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => VerifyHashes(imagePath, hashFilePath, cancellationToken, progress), cancellationToken);
 
     /// <summary>
     /// Verifies an image against the <c>.hash</c> sidecar produced by
@@ -881,36 +1162,61 @@ public static class XisoSkeleton
             throw new FileNotFoundException($"Hash file not found: {hashFilePath}", hashFilePath);
         }
 
-        Dictionary<string, string> expected = new(StringComparer.OrdinalIgnoreCase);
-        int lineNumber = 0;
-        foreach (string raw in File.ReadLines(hashFilePath))
-        {
-            lineNumber++;
-            string line = raw.Trim();
-            if (line.Length == 0 || line[0] == '#')
-            {
-                continue;
-            }
+        Dictionary<string, string> expected = ReadExpectedDigestLines(File.ReadLines(hashFilePath));
+        return VerifyHashesCore(expected,
+            algorithm => XisoReader.ComputeFileHashSidecar(imagePath, algorithm, cancellationToken, progress));
+    }
 
-            int separator = line.IndexOfAny([' ', '\t']);
-            if (separator <= 0)
-            {
-                throw new InvalidDataException(
-                    $"Invalid hash file line {lineNumber}: expected '<digest> <path>'.");
-            }
+    /// <summary>
+    /// Verifies an already-open logical image stream against a <c>.hash</c>
+    /// sidecar reader. The image stream must be readable and seekable and
+    /// remains open.
+    /// </summary>
+    /// <param name="imageStream">Open logical image stream.</param>
+    /// <param name="imageName">Display name used in errors.</param>
+    /// <param name="hashReader">Sidecar text reader.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <returns>Per-file comparison results and totals.</returns>
+    public static HashVerificationResult VerifyHashes(Stream imageStream, string imageName,
+        TextReader hashReader, CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(imageStream);
+        ArgumentNullException.ThrowIfNull(hashReader);
+        if (!imageStream.CanRead || !imageStream.CanSeek)
+            throw new ArgumentException("Image stream must be readable and seekable.", nameof(imageStream));
+        cancellationToken.ThrowIfCancellationRequested();
 
-            string digest = line[..separator].Trim();
-            string path = line[separator..].Trim();
-            if (digest.Length is not (32 or 40 or 64) || !digest.All(static c => Uri.IsHexDigit(c)))
-            {
-                throw new InvalidDataException(
-                    $"Invalid hash file line {lineNumber}: '{digest}' is not a 32 (MD5), 40 (SHA-1) " +
-                    "or 64 (SHA-256) character hex digest.");
-            }
+        Dictionary<string, string> expected = ReadExpectedDigestLines(ReadLines(hashReader));
+        return VerifyHashesCore(expected,
+            algorithm => XisoReader.ComputeFileHashSidecar(imageStream, imageName, algorithm, cancellationToken,
+                progress));
+    }
 
-            expected[NormalizeHashPath(path)] = digest.ToLowerInvariant();
-        }
+    /// <summary>
+    /// Verifies an <see cref="IBlockDevice"/>-backed image against a
+    /// <c>.hash</c> sidecar reader. The device remains open.
+    /// </summary>
+    public static HashVerificationResult VerifyHashes(IBlockDevice device, string imageName,
+        TextReader hashReader, CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        ArgumentNullException.ThrowIfNull(hashReader);
+        using BlockDeviceStream stream = new(device, leaveOpen: true);
+        return VerifyHashes(stream, imageName, hashReader, cancellationToken, progress);
+    }
 
+    private static IEnumerable<string> ReadLines(TextReader reader)
+    {
+        while (reader.ReadLine() is { } line)
+            yield return line;
+    }
+
+    private static HashVerificationResult VerifyHashesCore(Dictionary<string, string> expected,
+        Func<HashAlgorithmName, IEnumerable<FileHashEntry>> computeSidecar)
+    {
         // Compute only the algorithms the sidecar actually uses, through the
         // shared container-aware sidecar builder (ISO/split/CISO/CCI/GOD/STFS/ZAR).
         HashSet<HashAlgorithmName> algorithms = [];
@@ -923,8 +1229,7 @@ public static class XisoSkeleton
             new(StringComparer.OrdinalIgnoreCase);
         foreach (HashAlgorithmName algorithm in algorithms)
         {
-            foreach (FileHashEntry entry in
-                     XisoReader.ComputeFileHashSidecar(imagePath, algorithm, cancellationToken, progress))
+            foreach (FileHashEntry entry in computeSidecar(algorithm))
             {
                 string key = NormalizeHashPath(entry.Path);
                 if (!actual.TryGetValue(key, out Dictionary<HashAlgorithmName, string>? digests))

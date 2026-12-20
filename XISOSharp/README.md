@@ -1846,7 +1846,27 @@ XisoWriter.PackFromDirectory(source, "src", "game.iso", fileTime: 0);
 
 The output is byte-identical to packing an equivalent directory. Entries are
 enumerated through `DirectoryExists`/`EnumerateEntries` and read through
-`OpenRead`; the writer sorts them ordinally.
+`OpenRead`; the writer sorts them ordinally. `CreateXiso`/`PackFromDirectory`
+also accept a seekable writable `Stream` or an `IBlockDevice` as the output
+target, and `XisoReader.Rewrite`/`DecodeXiso` can rewrite directly to a stream.
+
+For consumers that need an `image.iso` view without host temp files,
+`VirtualXisoBlockDevice.Create(source)` (or `FromDirectory`) materializes the
+directory tables, descriptors and optimized tag in memory and serves file
+extents lazily from the source tree:
+
+```csharp
+using VirtualXisoBlockDevice virtualImage = VirtualXisoBlockDevice.Create(source);
+using Stream imageView = virtualImage.OpenRead();
+// Pass imageView or virtualImage (IBlockDevice) to readers/hashers,
+// or materialize the synthesized image to a destination with virtualImage.WriteTo(dest).
+```
+
+`XisoPatcher.CopyIntoImage` accepts host paths, `ISourceFilesystem` trees and
+file streams as copy sources, and file-path, writable `Stream` or
+`IBlockDevice` targets. For containers, split sets, GOD/STFS and ZAR sources,
+`CopyIntoNewImage` repacks the patched tree into a new plain ISO without
+mutating the source.
 
 ### Sparse Outputs
 

@@ -1,4 +1,6 @@
 using System.Globalization;
+using XISOSharp.BlockDevice;
+using XISOSharp.Interfaces;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -74,6 +76,43 @@ public static class XisoDiscInfo
         string? dmiPath, string? ssPath) =>
         ReadCore(path, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath);
 
+    /// <summary>
+    /// Reads disc layout information from an already-open logical image stream.
+    /// The stream must be readable and seekable and remains open.
+    /// </summary>
+    /// <param name="imageStream">Open logical sector-image stream.</param>
+    /// <param name="imageName">Display/path label used in diagnostics and optional sibling sidecar discovery.</param>
+    /// <param name="securitySectorsPath">Optional <c>sectors.txt</c>/SS sidecar path.</param>
+    /// <param name="skipSectors">Optional explicit partition offset in sectors.</param>
+    /// <param name="quiet">Suppress informational logging.</param>
+    /// <param name="dmiPath">Optional explicit DMI sidecar path.</param>
+    /// <param name="ssPath">Optional explicit SS sidecar path.</param>
+    public static XisoDiscLayout Read(Stream imageStream, string imageName, string? securitySectorsPath = null,
+        int? skipSectors = null, bool quiet = false, string? dmiPath = null, string? ssPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(imageStream);
+        ArgumentException.ThrowIfNullOrEmpty(imageName);
+        if (!imageStream.CanRead || !imageStream.CanSeek)
+            throw new ArgumentException("Image stream must be readable and seekable.", nameof(imageStream));
+        return ReadFromStream(imageStream, imageName, XisoImageFormat.Iso, isContainer: false,
+            imageStream.Length, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath);
+    }
+
+    /// <summary>
+    /// Reads disc layout information from an <see cref="IBlockDevice"/>-backed
+    /// sector image. The device remains open.
+    /// </summary>
+    public static XisoDiscLayout Read(IBlockDevice imageDevice, string imageName,
+        string? securitySectorsPath = null, int? skipSectors = null, bool quiet = false,
+        string? dmiPath = null, string? ssPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(imageDevice);
+        ArgumentException.ThrowIfNullOrEmpty(imageName);
+        using BlockDeviceStream stream = new(imageDevice, leaveOpen: true);
+        return ReadFromStream(stream, imageName, XisoImageFormat.Iso, isContainer: false,
+            stream.Length, securitySectorsPath, skipSectors, quiet, dmiPath, ssPath);
+    }
+
     private static XisoDiscLayout ReadCore(string path, string? securitySectorsPath, int? skipSectors,
         bool quiet, string? dmiPath, string? ssPath)
     {
@@ -94,12 +133,20 @@ public static class XisoDiscInfo
                 "ZArchive (.zar) files are not sector images; use the list/extract/checksum verbs instead.");
         }
 
-        List<string> warnings = [];
         bool isContainer = source.Format is not (XisoImageFormat.Iso or XisoImageFormat.SplitIso);
-        long fileLength = source.Length;
+        using Stream stream = XisoImageSource.OpenRead(path);
+        return ReadFromStream(stream, path, source.Format, isContainer, source.Length, securitySectorsPath,
+            skipSectors, quiet, dmiPath, ssPath);
+    }
+
+    private static XisoDiscLayout ReadFromStream(Stream stream, string path, XisoImageFormat format,
+        bool isContainer, long fileLength, string? securitySectorsPath, int? skipSectors,
+        bool quiet, string? dmiPath, string? ssPath)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        List<string> warnings = [];
         long totalSectors = fileLength / SectorSize;
 
-        using Stream stream = XisoImageSource.OpenRead(path);
         VolumeInfo volume = XisoReader.GetVolumeInfo(stream, path, skipSectors);
 
         long discOffset = volume.IsValid
@@ -267,7 +314,7 @@ public static class XisoDiscInfo
         if (!quiet)
         {
             Logger.Log(
-                $"[INFO] {path}: {source.Format}, {xgdTypeName}, {totalSectors} sectors\n");
+                $"[INFO] {path}: {format}, {xgdTypeName}, {totalSectors} sectors\n");
         }
 
         DiscManufacturingInfo? dmi = ReadDmiSidecar(path, dmiPath, warnings);
@@ -276,7 +323,7 @@ public static class XisoDiscInfo
 
         return new XisoDiscLayout(
             path,
-            source.Format,
+            format,
             isContainer,
             fileLength,
             totalSectors,

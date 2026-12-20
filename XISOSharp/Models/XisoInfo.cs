@@ -13,6 +13,8 @@ namespace XISOSharp.Models;
 /// <param name="DiscLseek">Disc lseek offset detected during probing.</param>
 /// <param name="FileLength">Total size of the ISO file in bytes.</param>
 /// <param name="TotalSectors">Total number of sectors in the ISO.</param>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+    Justification = "Public metadata model: consumers and CLI/JSON read these fields.")]
 public record VolumeInfo(
     bool IsValid,
     uint RootDirSector,
@@ -137,6 +139,8 @@ public record SectorLayout(
 /// <param name="FilesChecked">Number of file entries audited.</param>
 /// <param name="DirsChecked">Number of directory entries audited.</param>
 /// <param name="Issues">List of human-readable issues found during the audit.</param>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+    Justification = "Public metadata model: consumers and CLI/JSON read these fields.")]
 public record AuditResult(
     bool IsValid,
     int FilesChecked,

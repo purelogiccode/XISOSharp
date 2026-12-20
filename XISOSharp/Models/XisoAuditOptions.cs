@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 
 namespace XISOSharp.Models;
@@ -6,6 +7,8 @@ namespace XISOSharp.Models;
 /// Options for <see cref="XisoReader.AuditXiso(string, XisoAuditOptions)"/> and
 /// its block-device overload.
 /// </summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+    Justification = "Public options: callers initialize and the reader consumes these properties.")]
 public sealed record XisoAuditOptions
 {
     /// <summary>

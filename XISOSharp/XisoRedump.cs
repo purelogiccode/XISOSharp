@@ -1,4 +1,6 @@
 using System.Text;
+using XISOSharp.BlockDevice;
+using XISOSharp.Interfaces;
 using XISOSharp.Models;
 using ZArchiveSharp;
 
@@ -17,7 +19,7 @@ public static class XisoRedump
     // Helpers — stream copy
     // -----------------------------------------------------------------------
 
-    private static bool WriteBytes(FileStream inFs, FileStream outFs, long offset, long length)
+    private static bool WriteBytes(Stream inFs, Stream outFs, long offset, long length)
     {
         byte[] buf = new byte[64 * Constants.SectorSize];
         long copied = 0;
@@ -34,7 +36,7 @@ public static class XisoRedump
         return copied == length;
     }
 
-    private static void WriteZeroes(FileStream outFs, long offset, long length)
+    private static void WriteZeroes(Stream outFs, long offset, long length)
     {
         byte[] buf = new byte[64 * Constants.SectorSize];
         Array.Clear(buf, 0, buf.Length);
@@ -48,7 +50,7 @@ public static class XisoRedump
         }
     }
 
-    private static bool TryReadAt(FileStream fs, long offset, Span<byte> buf)
+    private static bool TryReadAt(Stream fs, long offset, Span<byte> buf)
     {
         try
         {
@@ -117,6 +119,80 @@ public static class XisoRedump
         return true;
     }
 
+    /// <summary>
+    /// Stream variant of <see cref="TryExtractVideo(string,string?,out string?,bool,CancellationToken)"/>:
+    /// reads a Redump image from <paramref name="redumpStream"/> and writes the
+    /// video partition to <paramref name="videoOutput"/>. Both streams remain open.
+    /// </summary>
+    public static bool TryExtractVideo(Stream redumpStream, Stream videoOutput,
+        bool quiet = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(redumpStream);
+        ArgumentNullException.ThrowIfNull(videoOutput);
+        if (!redumpStream.CanRead || !redumpStream.CanSeek)
+            throw new ArgumentException("Redump input stream must be readable and seekable.", nameof(redumpStream));
+        if (!videoOutput.CanWrite)
+            throw new ArgumentException("Video output stream must be writable.", nameof(videoOutput));
+        cancellationToken.ThrowIfCancellationRequested();
+
+        long isoSize = redumpStream.Length;
+        int redumpIsoType = XgdTables.GetRedumpIsoTypeBySize(isoSize);
+        if (redumpIsoType < 0)
+        {
+            if (!quiet) Logger.LogErr($"[ERROR] Unexpected Redump ISO size {isoSize}, cannot determine video type\n");
+            return false;
+        }
+
+        int videoType = XgdTables.GetVideoType(redumpStream, redumpIsoType);
+        if (videoType < 0)
+        {
+            if (!quiet) Logger.LogErr("[ERROR] Cannot determine video type (wave PVD unknown)\n");
+            return false;
+        }
+
+        long l0 = XgdTables.VideoL0Length[videoType];
+        long l1 = XgdTables.VideoL1Length[videoType];
+        if (videoOutput.CanSeek)
+        {
+            try { videoOutput.SetLength(0); } catch (NotSupportedException) { }
+            videoOutput.Seek(0, SeekOrigin.Begin);
+        }
+
+        if (!quiet)
+            Logger.Log($"[INFO] Writing video partition to output stream (type {videoType}, L0 {l0} + L1 {l1})\n");
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!WriteBytes(redumpStream, videoOutput, 0, l0)) return false;
+        if (!WriteBytes(redumpStream, videoOutput, isoSize - l1, l1)) return false;
+        videoOutput.Flush();
+        return true;
+    }
+
+    /// <summary>
+    /// Device variant of
+    /// <see cref="TryExtractVideo(Stream,Stream,bool,CancellationToken)"/>: reads
+    /// a Redump image from an <see cref="IBlockDevice"/>. The device remains open.
+    /// </summary>
+    public static bool TryExtractVideo(IBlockDevice redumpDevice, Stream videoOutput,
+        bool quiet = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(redumpDevice);
+        using BlockDeviceStream input = new(redumpDevice, leaveOpen: true);
+        return TryExtractVideo(input, videoOutput, quiet, cancellationToken);
+    }
+
+    /// <summary>
+    /// Device-output variant of
+    /// <see cref="TryExtractVideo(Stream,Stream,bool,CancellationToken)"/>: writes
+    /// the video partition to an <see cref="IBlockDevice"/>. The device remains open.
+    /// </summary>
+    public static bool TryExtractVideo(Stream redumpStream, IBlockDevice videoOutputDevice,
+        bool quiet = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(videoOutputDevice);
+        using WritableBlockDeviceStream output = new(videoOutputDevice);
+        return TryExtractVideo(redumpStream, output, quiet, cancellationToken);
+    }
+
     private static string DeriveVideoPath(string redumpPath)
     {
         string dir = Path.GetDirectoryName(redumpPath) ?? "";
@@ -140,7 +216,7 @@ public static class XisoRedump
     // System update (XGD3) — heuristic filler-scan, ported from ExtractVideo.SUOffset
     // -----------------------------------------------------------------------
 
-    private static long FindUpdateOffset(FileStream videoFs)
+    private static long FindUpdateOffset(Stream videoFs)
     {
         long updateOffset = videoFs.Length;
         byte[] videoBuf = new byte[16];
@@ -179,13 +255,89 @@ public static class XisoRedump
         int videoType = XgdTables.GetVideoTypeBySize(videoLen);
         if (videoType != 16 && videoType != 17 && videoType != 18)
         {
-            if (!quiet) Logger.Log($"[INFO] Cannot extract update — not an XGD3 video partition (size {videoLen})\n");
+            if (!quiet) Logger.Log($"[INFO] Cannot extract update - not an XGD3 video partition (size {videoLen})\n");
             return false;
         }
 
         string updatePath = outputUpdatePath ??
                             Path.Combine(Path.GetDirectoryName(videoPath) ?? "", "su20076000_00000000");
         using FileStream videoFs = new(videoPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 65536);
+        using FileStream updateFs = new(updatePath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
+        return TryExtractUpdateCore(videoFs, videoPath, updateFs, updatePath, wipe, quiet,
+            CancellationToken.None);
+    }
+
+    /// <summary>
+    /// <see cref="TryExtractUpdate(string,string?,bool,bool)"/> with cancellation
+    /// support on the path overload.
+    /// </summary>
+    public static bool TryExtractUpdate(string videoPath, string? outputUpdatePath, bool wipe,
+        bool quiet, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!File.Exists(videoPath)) return false;
+        long videoLen = new FileInfo(videoPath).Length;
+        int videoType = XgdTables.GetVideoTypeBySize(videoLen);
+        if (videoType != 16 && videoType != 17 && videoType != 18)
+        {
+            if (!quiet) Logger.Log($"[INFO] Cannot extract update - not an XGD3 video partition (size {videoLen})\n");
+            return false;
+        }
+
+        string updatePath = outputUpdatePath ??
+                            Path.Combine(Path.GetDirectoryName(videoPath) ?? "", "su20076000_00000000");
+        using FileStream videoFs = new(videoPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 65536);
+        using FileStream updateFs = new(updatePath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
+        return TryExtractUpdateCore(videoFs, videoPath, updateFs, updatePath, wipe, quiet, cancellationToken);
+    }
+
+    /// <summary>
+    /// Stream variant of <see cref="TryExtractUpdate(string,string?,bool,bool)"/>:
+    /// reads from a writable, seekable XGD3 video stream, writes the update file
+    /// to <paramref name="updateOutput"/> and optionally zeroes it in place.
+    /// Both streams remain open.
+    /// </summary>
+    public static bool TryExtractUpdate(Stream videoStream, Stream updateOutput, bool wipe = true,
+        bool quiet = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(videoStream);
+        ArgumentNullException.ThrowIfNull(updateOutput);
+        if (!videoStream.CanRead || !videoStream.CanSeek)
+            throw new ArgumentException("Video input stream must be readable and seekable.", nameof(videoStream));
+        if (wipe && !videoStream.CanWrite)
+            throw new ArgumentException("Video input stream must be writable when wipe is enabled.", nameof(videoStream));
+        if (!updateOutput.CanWrite)
+            throw new ArgumentException("Update output stream must be writable.", nameof(updateOutput));
+        return TryExtractUpdateCore(videoStream, "video stream", updateOutput, "update output stream", wipe, quiet,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Device variant of
+    /// <see cref="TryExtractUpdate(Stream,Stream,bool,bool,CancellationToken)"/>.
+    /// The video device remains open; when <paramref name="wipe"/> is true it
+    /// must be writable.
+    /// </summary>
+    public static bool TryExtractUpdate(IBlockDevice videoDevice, Stream updateOutput, bool wipe = true,
+        bool quiet = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(videoDevice);
+        using WritableBlockDeviceStream input = new(videoDevice);
+        return TryExtractUpdate(input, updateOutput, wipe, quiet, cancellationToken);
+    }
+
+    private static bool TryExtractUpdateCore(Stream videoFs, string videoLabel, Stream updateFs,
+        string updateLabel, bool wipe, bool quiet, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        long videoLen = videoFs.Length;
+        int videoType = XgdTables.GetVideoTypeBySize(videoLen);
+        if (videoType != 16 && videoType != 17 && videoType != 18)
+        {
+            if (!quiet) Logger.Log($"[INFO] Cannot extract update - not an XGD3 video partition (size {videoLen})\n");
+            return false;
+        }
+
         long updateOffset = FindUpdateOffset(videoFs);
         long updateLength = videoFs.Length - updateOffset - SectorSize;
         if (updateLength <= 0)
@@ -194,26 +346,33 @@ public static class XisoRedump
             return false;
         }
 
-        if (!quiet)
-            Logger.Log($"[INFO] Writing system update to {updatePath} ({updateLength} bytes at {updateOffset})\n");
-        using (FileStream updateFs = new(updatePath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
+        if (updateFs.CanSeek)
         {
-            if (!WriteBytes(videoFs, updateFs, updateOffset, updateLength))
-                return false;
+            try { updateFs.SetLength(0); } catch (NotSupportedException) { }
+            updateFs.Seek(0, SeekOrigin.Begin);
         }
+
+        if (!quiet)
+            Logger.Log($"[INFO] Writing system update to {updateLabel} ({updateLength} bytes at {updateOffset})\n");
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!WriteBytes(videoFs, updateFs, updateOffset, updateLength))
+            return false;
+        updateFs.Flush();
 
         if (wipe)
         {
-            if (!quiet) Logger.Log($"[INFO] Zeroing system update in {videoPath}\n");
+            if (!quiet) Logger.Log($"[INFO] Zeroing system update in {videoLabel}\n");
+            cancellationToken.ThrowIfCancellationRequested();
             WriteZeroes(videoFs, updateOffset, updateLength);
+            videoFs.Flush();
         }
 
         return true;
     }
 
     // Non-allocating helper for Rebuild: split L1 tail when update file exists.
-    private static bool WriteSplitL1(FileStream videoFs, FileStream redumpFs, long l0Length, long l1Length,
-        FileStream? updateFs)
+    private static bool WriteSplitL1(Stream videoFs, Stream redumpFs, long l0Length, long l1Length,
+        Stream? updateFs)
     {
         if (updateFs != null)
         {
@@ -242,7 +401,7 @@ public static class XisoRedump
     /// <param name="xisoPath">Game partition XISO, or a <c>.zar</c> sidecar standing in for it
     /// (a single embedded XISO image is used verbatim; otherwise the archived file tree is
     /// repacked into a temporary XISO — file data is exact, directory layout is regenerated).</param>
-    /// <param name="videoPath">Video partition (from <see cref="TryExtractVideo"/>).</param>
+    /// <param name="videoPath">Video partition (from <see cref="TryExtractVideo(string,string?,out string?,bool,CancellationToken)"/>).</param>
     /// <param name="fillerOrSeedPath">Optional filler file or 4-byte seed file (XGD1 PRNG). Pass null if unavailable.</param>
     /// <param name="updatePath">Optional XGD3 system-update file (<c>su20076000_00000000</c>).</param>
     /// <param name="outputRedumpPath">Destination Redump ISO.</param>
@@ -264,7 +423,7 @@ public static class XisoRedump
     /// <summary>
     /// <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken)"/>
     /// with explicit options. Set <see cref="XisoRebuildOptions.AllowMissingFiller"/>
-    /// (or use <see cref="RebuildPlayable"/>) for an explicitly lossy, playable
+    /// (or use <c>RebuildPlayable</c>) for an explicitly lossy, playable
     /// rebuild that zero-fills missing filler/security-sector gaps and warns that
     /// the result is not Redump-matching.
     /// </summary>
@@ -325,6 +484,289 @@ public static class XisoRedump
         CancellationToken cancellationToken = default) =>
         RebuildRedump(xisoPath, videoPath ?? string.Empty, fillerOrSeedPath, updatePath,
             outputRedumpPath, securitySectorsPath, quiet, cancellationToken, XisoRebuildOptions.Playable);
+
+    /// <summary>Asynchronous wrapper over path TryExtractVideo.</summary>
+    public static Task<(bool Success, string? OutPath)> TryExtractVideoAsync(string redumpPath,
+        string? outputVideoPath, bool quiet = false, CancellationToken cancellationToken = default) =>
+        Task.Run(() =>
+        {
+            bool ok = TryExtractVideo(redumpPath, outputVideoPath, out string? outPath, quiet, cancellationToken);
+            return (ok, outPath);
+        }, cancellationToken);
+
+    /// <summary>Asynchronous wrapper over path TryExtractUpdate.</summary>
+    public static Task<bool> TryExtractUpdateAsync(string videoPath, string? outputUpdatePath, bool wipe = true,
+        bool quiet = false, CancellationToken cancellationToken = default) =>
+        Task.Run(() => TryExtractUpdate(videoPath, outputUpdatePath, wipe, quiet, cancellationToken),
+            cancellationToken);
+
+    /// <summary>Asynchronous wrapper over path RebuildRedump.</summary>
+    public static Task<bool> RebuildRedumpAsync(string xisoPath, string videoPath, string? fillerOrSeedPath,
+        string? updatePath, string outputRedumpPath, string? securitySectorsPath = null, bool quiet = false,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => RebuildRedump(xisoPath, videoPath, fillerOrSeedPath, updatePath, outputRedumpPath,
+            securitySectorsPath, quiet, cancellationToken), cancellationToken);
+
+    /// <summary>Asynchronous wrapper over path RebuildPlayable.</summary>
+    public static Task<bool> RebuildPlayableAsync(string xisoPath, string? videoPath, string? fillerOrSeedPath,
+        string? updatePath, string outputRedumpPath, string? securitySectorsPath = null, bool quiet = false,
+        CancellationToken cancellationToken = default) =>
+        Task.Run(() => RebuildPlayable(xisoPath, videoPath, fillerOrSeedPath, updatePath, outputRedumpPath,
+            securitySectorsPath, quiet, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// Stream variant of
+    /// <see cref="RebuildRedump(string,string,string?,string?,string,string?,bool,CancellationToken,XisoRebuildOptions?)"/>:
+    /// rebuilds a Redump image from open streams without temporary component
+    /// files. All streams remain open.
+    /// </summary>
+    /// <param name="xisoStream">Readable, seekable game-partition XISO stream.</param>
+    /// <param name="videoStream">Readable, seekable video-partition stream, or <c>null</c> for a playable game-only rebuild.</param>
+    /// <param name="fillerOrSeedStream">Optional 4-byte XGD1 seed stream or filler stream.</param>
+    /// <param name="updateStream">Optional XGD3 update stream.</param>
+    /// <param name="outputRedumpStream">Writable destination stream for the rebuilt Redump image.</param>
+    /// <param name="securitySectorsPath">Optional <c>sectors.txt</c> or SS sidecar path.</param>
+    /// <param name="quiet">Suppress informational logging.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="options">Optional rebuild policy options.</param>
+    /// <returns><c>true</c> on success; otherwise <c>false</c>.</returns>
+    public static bool RebuildRedump(
+        Stream xisoStream,
+        Stream? videoStream,
+        Stream? fillerOrSeedStream,
+        Stream? updateStream,
+        Stream outputRedumpStream,
+        string? securitySectorsPath = null,
+        bool quiet = false,
+        CancellationToken cancellationToken = default,
+        XisoRebuildOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(xisoStream);
+        ArgumentNullException.ThrowIfNull(outputRedumpStream);
+        if (!xisoStream.CanRead || !xisoStream.CanSeek)
+            throw new ArgumentException("XISO stream must be readable and seekable.", nameof(xisoStream));
+        if (!outputRedumpStream.CanWrite)
+            throw new ArgumentException("Output stream must be writable.", nameof(outputRedumpStream));
+        if (ReferenceEquals(xisoStream, outputRedumpStream))
+            throw new ArgumentException("XISO and output streams must be different.", nameof(outputRedumpStream));
+
+        options ??= new XisoRebuildOptions();
+        cancellationToken.ThrowIfCancellationRequested();
+        bool playable = options.AllowMissingFiller;
+
+        if (videoStream is null)
+        {
+            if (options.AllowMissingVideo && playable)
+            {
+                return WritePlayableGameOnly(xisoStream, outputRedumpStream, quiet, cancellationToken);
+            }
+
+            throw new FileNotFoundException("Video partition stream is missing.", nameof(videoStream));
+        }
+
+        if (!videoStream.CanRead || !videoStream.CanSeek)
+            throw new ArgumentException("Video stream must be readable and seekable.", nameof(videoStream));
+        long videoLen = videoStream.Length;
+        int videoType = XgdTables.GetVideoTypeBySize(videoLen);
+        if (videoType < 0)
+        {
+            if (!quiet) Logger.LogErr($"[ERROR] Unexpected video partition size {videoLen}\n");
+            return false;
+        }
+
+        int xisoType = XgdTables.GetXisoTypeFromVideo(videoType);
+        long xisoLength = XgdTables.XisoLength[xisoType];
+        long redumpLength = XgdTables.GetRedumpLength(videoType);
+        int xgdType = xisoType;
+
+        Span<byte> magic = stackalloc byte[Constants.HeaderDataLength];
+        bool standardHeader = TryReadAt(xisoStream, Constants.HeaderOffset, magic) &&
+                              magic.SequenceEqual(Encoding.ASCII.GetBytes(Constants.HeaderData));
+        if (!standardHeader)
+        {
+            bool sector0Header = TryReadAt(xisoStream, 0, magic) &&
+                                 magic.SequenceEqual(Encoding.ASCII.GetBytes(Constants.HeaderData));
+            if (!quiet)
+            {
+                Logger.LogErr(sector0Header
+                    ? "[ERROR] Stream is a rebuilt sector-0 XISO and cannot be embedded into a Redump image; repack it to the standard sector-32 layout first\n"
+                    : "[ERROR] Invalid XISO stream\n");
+            }
+
+            return false;
+        }
+
+        xisoStream.Seek(0, SeekOrigin.Begin);
+        long isoSize = xisoStream.Length;
+
+        Stream? fillerStream = null;
+        XboxPrng? prng = null;
+        int[] securitySectors = [];
+        if (fillerOrSeedStream != null)
+        {
+            if (!fillerOrSeedStream.CanRead)
+                throw new ArgumentException("Filler/seed stream must be readable.", nameof(fillerOrSeedStream));
+            long fillerLen = fillerOrSeedStream.Length;
+            if (fillerLen == 4 && xisoType == 0)
+            {
+                Span<byte> seedBuf = stackalloc byte[4];
+                fillerOrSeedStream.Seek(0, SeekOrigin.Begin);
+                ReadExactly(fillerOrSeedStream, seedBuf);
+                uint seed = System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(seedBuf);
+                if (!quiet) Logger.Log($"[INFO] Using seed {seed:X8} from filler stream\n");
+                prng = new XboxPrng(seed);
+                string? secCandidate = !string.IsNullOrEmpty(securitySectorsPath)
+                    ? securitySectorsPath
+                    : FindDefaultSecuritySectorsFile(string.Empty);
+                if (secCandidate != null)
+                    securitySectors = ParseSecuritySectorsFile(secCandidate, redumpLength, xgdType, quiet);
+                if (securitySectors.Length == 0)
+                {
+                    if (playable && options.AllowMissingSecuritySectors)
+                    {
+                        if (!quiet)
+                            Logger.Log("[WARNING] Playable/lossy rebuild: seed requires security-sector ranges but sectors.txt is missing; zero-filling gaps\n");
+                        prng = null;
+                    }
+                    else
+                    {
+                        Logger.LogErr("[ERROR] To rebuild from an initial seed, a list of security sector ranges is needed in sectors.txt\n");
+                        return false;
+                    }
+                }
+            }
+            else if (fillerLen > 4)
+            {
+                if (!fillerOrSeedStream.CanSeek)
+                    throw new ArgumentException("Filler stream must be seekable.", nameof(fillerOrSeedStream));
+                fillerStream = fillerOrSeedStream;
+                if (!quiet) Logger.Log($"[INFO] Using filler stream ({fillerLen} bytes)\n");
+                long expectedFiller = GetExpectedFillerSize(xisoStream, xisoLength, quiet);
+                xisoStream.Seek(0, SeekOrigin.Begin);
+                if (fillerLen < expectedFiller)
+                {
+                    string? secPath = !string.IsNullOrEmpty(securitySectorsPath)
+                        ? securitySectorsPath
+                        : FindDefaultSecuritySectorsFile(string.Empty);
+                    if (secPath != null)
+                        securitySectors = ParseSecuritySectorsFile(secPath, redumpLength, xgdType, quiet);
+                    if (securitySectors.Length == 0)
+                    {
+                        if (playable && options.AllowMissingSecuritySectors)
+                        {
+                            if (!quiet)
+                                Logger.Log("[WARNING] Playable/lossy rebuild: trimmed filler needs security-sector ranges but sectors.txt is missing; zero-filling gaps\n");
+                            fillerStream = null;
+                        }
+                        else
+                        {
+                            Logger.LogErr("[ERROR] Filler file excludes security sectors but sectors.txt missing\n");
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        else if (playable)
+        {
+            if (!quiet)
+                Logger.Log("[WARNING] Playable/lossy rebuild: no filler/seed provided; zero-filling missing game-partition gaps (output will not match Redump hashes)\n");
+        }
+        else if (isoSize < xisoLength)
+        {
+            Logger.LogErr("[ERROR] Strict archival rebuild requires filler/seed for a trimmed XISO; use --allow-missing-filler/--rebuild-mode playable for a lossy playable image\n");
+            return false;
+        }
+        else if (isoSize != xisoLength && !quiet)
+        {
+            Logger.Log("[INFO] No filler data provided, using XISO only (may not match Redump if gaps were filler)\n");
+        }
+
+        if (updateStream != null && !updateStream.CanRead)
+            throw new ArgumentException("Update stream must be readable.", nameof(updateStream));
+
+        try
+        {
+            outputRedumpStream.SetLength(0);
+        }
+        catch (NotSupportedException)
+        {
+            // Fixed-size seekable outputs overwrite from offset 0.
+        }
+
+        outputRedumpStream.Seek(0, SeekOrigin.Begin);
+        if (playable)
+        {
+            if (outputRedumpStream is FileStream fileOutput)
+            {
+                SparseFile.TryEnable(fileOutput);
+                SparseFile.Prepare(fileOutput, redumpLength);
+            }
+        }
+
+        if (updateStream != null && !quiet && updateStream.CanSeek)
+            Logger.Log($"[INFO] Using system update stream ({updateStream.Length} bytes)\n");
+
+        return RebuildRedumpInternal(xisoStream, outputRedumpStream, videoStream, fillerStream, updateStream,
+            prng, securitySectors, videoType, quiet, cancellationToken, playable);
+    }
+
+    /// <summary>
+    /// Stream variant of path <c>RebuildPlayable</c>: rebuilds a playable
+    /// Redump-shaped image from open streams, allowing a missing video stream.
+    /// </summary>
+    public static bool RebuildPlayable(
+        Stream xisoStream,
+        Stream? videoStream,
+        Stream? fillerOrSeedStream,
+        Stream? updateStream,
+        Stream outputRedumpStream,
+        string? securitySectorsPath = null,
+        bool quiet = false,
+        CancellationToken cancellationToken = default) =>
+        RebuildRedump(xisoStream, videoStream, fillerOrSeedStream, updateStream, outputRedumpStream,
+            securitySectorsPath, quiet, cancellationToken, XisoRebuildOptions.Playable);
+
+    /// <summary>
+    /// Device variant of
+    /// <see cref="RebuildRedump(Stream,Stream?,Stream?,Stream?,Stream,string?,bool,CancellationToken,XisoRebuildOptions?)"/>.
+    /// Devices remain open.
+    /// </summary>
+    public static bool RebuildRedump(
+        IBlockDevice xisoDevice,
+        IBlockDevice? videoDevice,
+        IBlockDevice? fillerOrSeedDevice,
+        IBlockDevice? updateDevice,
+        IBlockDevice outputDevice,
+        string? securitySectorsPath = null,
+        bool quiet = false,
+        CancellationToken cancellationToken = default,
+        XisoRebuildOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(xisoDevice);
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        using BlockDeviceStream xisoStream = new(xisoDevice, leaveOpen: true);
+        using BlockDeviceStream? videoStream = videoDevice is null ? null : new BlockDeviceStream(videoDevice, leaveOpen: true);
+        using BlockDeviceStream? fillerStream = fillerOrSeedDevice is null
+            ? null
+            : new BlockDeviceStream(fillerOrSeedDevice, leaveOpen: true);
+        using BlockDeviceStream? updateStream = updateDevice is null ? null : new BlockDeviceStream(updateDevice, leaveOpen: true);
+        using WritableBlockDeviceStream outputStream = new(outputDevice);
+        return RebuildRedump(xisoStream, videoStream, fillerStream, updateStream, outputStream,
+            securitySectorsPath, quiet, cancellationToken, options);
+    }
+
+    private static void ReadExactly(Stream stream, Span<byte> buffer)
+    {
+        int total = 0;
+        while (total < buffer.Length)
+        {
+            int read = stream.Read(buffer[total..]);
+            if (read <= 0)
+                throw new EndOfStreamException("Unexpected end of stream while reading the XGD1 seed.");
+            total += read;
+        }
+    }
 
     private static bool RebuildRedumpCore(
         string xisoPath,
@@ -614,7 +1056,7 @@ public static class XisoRedump
         return SecuritySectors.ParseFile(path, redumpLength, xgdType, quiet) ?? [];
     }
 
-    private static long GetExpectedFillerSize(FileStream isoFs, long xisoLength, bool quiet)
+    private static long GetExpectedFillerSize(Stream isoFs, long xisoLength, bool quiet)
     {
         (List<(uint Start, uint End)> sys, List<(uint Start, uint End)> file) =
             XisoRanges.GetXisoRanges(isoFs, 0, quiet);
@@ -625,8 +1067,8 @@ public static class XisoRedump
     }
 
     private static bool RebuildRedumpInternal(
-        FileStream isoFs, FileStream redumpFs, FileStream videoFs,
-        FileStream? fillerFs, FileStream? updateFs, XboxPrng? prng,
+        Stream isoFs, Stream redumpFs, Stream videoFs,
+        Stream? fillerFs, Stream? updateFs, XboxPrng? prng,
         int[] securitySectors, int videoType, bool quiet, CancellationToken ct, bool playable)
     {
         ct.ThrowIfCancellationRequested();
@@ -805,9 +1247,16 @@ public static class XisoRedump
         CancellationToken cancellationToken)
     {
         using FileStream isoFs = new(xisoPath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536);
+        using FileStream outFs = new(outputRedumpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
+        return WritePlayableGameOnly(isoFs, outFs, quiet, cancellationToken);
+    }
+
+    private static bool WritePlayableGameOnly(Stream isoFs, Stream outFs, bool quiet,
+        CancellationToken cancellationToken)
+    {
         if (!XisoReader.TryFindHeaderBase(isoFs, 0, out _))
         {
-            if (!quiet) Logger.LogErr($"[ERROR] Invalid XISO file: {xisoPath}\n");
+            if (!quiet) Logger.LogErr("[ERROR] Invalid XISO stream\n");
             return false;
         }
 
@@ -818,7 +1267,16 @@ public static class XisoRedump
         }
 
         isoFs.Seek(0, SeekOrigin.Begin);
-        using FileStream outFs = new(outputRedumpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536);
+        try
+        {
+            outFs.SetLength(0);
+        }
+        catch (NotSupportedException)
+        {
+            // Non-resizable destination writes from offset 0.
+        }
+
+        outFs.Seek(0, SeekOrigin.Begin);
         byte[] buffer = new byte[64 * Constants.SectorSize];
         long remaining = isoFs.Length;
         while (remaining > 0)
@@ -831,6 +1289,7 @@ public static class XisoRedump
             remaining -= read;
         }
 
+        outFs.Flush();
         return remaining == 0;
     }
 

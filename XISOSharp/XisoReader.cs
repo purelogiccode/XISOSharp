@@ -1834,6 +1834,71 @@ public static class XisoReader
             preserveAttributes: preserveAttributes, fileTime: fileTime);
 
     /// <summary>
+    /// Rewrites an already-open XISO stream directly onto a caller-supplied
+    /// output stream without creating a temporary host file. Both streams remain
+    /// open. Rewrite uses the backward-compatible traversal mode, matching
+    /// <see cref="Rewrite(string,string?,out string?,CancellationToken,string?,int?,int?,IProgress{ProgressInfo}?,bool)"/>.
+    /// </summary>
+    /// <param name="imageStream">Readable, seekable source image stream.</param>
+    /// <param name="imageName">Display/name source for volume naming and errors.</param>
+    /// <param name="outputStream">Writable, seekable destination image stream.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="skipSectors">Optional source partition offset in sectors.</param>
+    /// <param name="prependSectors">Optional sectors reserved before the filesystem.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <param name="preserveAttributes">Preserve source dirent attribute bits.</param>
+    /// <param name="fileTime">Optional fixed FILETIME for deterministic output.</param>
+    /// <param name="volumeName">Optional volume root name override.</param>
+    /// <returns>0 on success, non-zero on error.</returns>
+    public static int Rewrite(
+        Stream imageStream,
+        string imageName,
+        Stream outputStream,
+        CancellationToken cancellationToken = default,
+        int? skipSectors = null,
+        int? prependSectors = null,
+        IProgress<ProgressInfo>? progress = null,
+        bool preserveAttributes = false,
+        ulong? fileTime = null,
+        string? volumeName = null)
+    {
+        ArgumentNullException.ThrowIfNull(imageStream);
+        ArgumentNullException.ThrowIfNull(outputStream);
+        if (!imageStream.CanRead || !imageStream.CanSeek)
+            throw new ArgumentException("Image stream must be readable and seekable.", nameof(imageStream));
+        if (!outputStream.CanWrite || !outputStream.CanSeek)
+            throw new ArgumentException("Output stream must be writable and seekable.", nameof(outputStream));
+        if (ReferenceEquals(imageStream, outputStream))
+            throw new ArgumentException("Source and output streams must be different.", nameof(outputStream));
+
+        return DecodeXisoCore(imageStream, imageName, null, ExtractMode.Rewrite, out _, true, cancellationToken,
+            outputName: null, skipSectors, prependSectors, progress, unpackOptions: null,
+            preserveAttributes: preserveAttributes, fileTime: fileTime, rewriteOutputStream: outputStream,
+            volumeName: volumeName);
+    }
+
+    /// <summary>
+    /// Rewrites an XISO path directly onto a caller-supplied output stream.
+    /// </summary>
+    public static int Rewrite(
+        string xisoPath,
+        Stream outputStream,
+        CancellationToken cancellationToken = default,
+        int? skipSectors = null,
+        int? prependSectors = null,
+        IProgress<ProgressInfo>? progress = null,
+        bool preserveAttributes = false,
+        ulong? fileTime = null,
+        string? volumeName = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(xisoPath);
+        ArgumentNullException.ThrowIfNull(outputStream);
+        using Stream fs = OpenImageStream(xisoPath);
+        return Rewrite(fs, xisoPath, outputStream, cancellationToken, skipSectors, prependSectors, progress,
+            preserveAttributes, fileTime, volumeName);
+    }
+
+    /// <summary>
     /// Converts a single-file XBLA/XBLIG STFS package to an optimized XISO by
     /// extracting the package file table to a temporary directory and packing
     /// that tree with <c>XisoWriter.CreateXiso</c>. The package itself is
@@ -1989,6 +2054,31 @@ public static class XisoReader
         IProgress<ProgressInfo>? progress = null) =>
         DecodeXiso(imageStream, imageName, outputPath, ExtractMode.Extract, out _, llCompat,
             cancellationToken, skipSectors: skipSectors, progress: progress, unpackOptions: options);
+
+    /// <summary>Asynchronous wrapper over <see cref="Extract(string,string?,bool,CancellationToken,int?,UnpackOptions?,IProgress{ProgressInfo}?)"/>.</summary>
+    public static Task<int> ExtractAsync(
+        string xisoPath,
+        string? outputPath,
+        bool llCompat,
+        CancellationToken cancellationToken = default,
+        int? skipSectors = null,
+        UnpackOptions? options = null,
+        IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => Extract(xisoPath, outputPath, llCompat, cancellationToken, skipSectors, options, progress),
+            cancellationToken);
+
+    /// <summary>Asynchronous wrapper over <see cref="Extract(Stream,string,string?,bool,CancellationToken,int?,UnpackOptions?,IProgress{ProgressInfo}?)"/>.</summary>
+    public static Task<int> ExtractAsync(
+        Stream imageStream,
+        string imageName,
+        string? outputPath,
+        bool llCompat,
+        CancellationToken cancellationToken = default,
+        int? skipSectors = null,
+        UnpackOptions? options = null,
+        IProgress<ProgressInfo>? progress = null) =>
+        Task.Run(() => Extract(imageStream, imageName, outputPath, llCompat, cancellationToken, skipSectors, options,
+            progress), cancellationToken);
 
     /// <summary>
     /// Unpacks an entire XISO image to a directory.
@@ -2548,6 +2638,57 @@ public static class XisoReader
     }
 
     /// <summary>
+    /// Stream rewrite overload: processes an already-open XISO image and
+    /// writes the rewritten image directly to <paramref name="outputStream"/>
+    /// instead of a host directory. Both streams remain open. Rewrite is the
+    /// only supported mode for this overload.
+    /// </summary>
+    /// <param name="imageStream">Readable, seekable source image stream.</param>
+    /// <param name="imageName">Display/name source for the volume and diagnostics.</param>
+    /// <param name="outputStream">Writable, seekable destination image stream.</param>
+    /// <param name="mode">Must be <see cref="ExtractMode.Rewrite"/>.</param>
+    /// <param name="llCompat">Backwards-compatible right-offset calculation.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="skipSectors">Optional source partition offset in sectors.</param>
+    /// <param name="prependSectors">Optional sectors reserved before the filesystem.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <param name="preserveAttributes">Preserve source dirent attribute bits.</param>
+    /// <param name="fileTime">Optional fixed FILETIME for deterministic output.</param>
+    /// <param name="volumeName">Optional volume root name override.</param>
+    /// <returns>0 on success, non-zero on error.</returns>
+    public static int DecodeXiso(
+        Stream imageStream,
+        string imageName,
+        Stream outputStream,
+        ExtractMode mode,
+        bool llCompat = false,
+        CancellationToken cancellationToken = default,
+        int? skipSectors = null,
+        int? prependSectors = null,
+        IProgress<ProgressInfo>? progress = null,
+        bool preserveAttributes = false,
+        ulong? fileTime = null,
+        string? volumeName = null)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        ArgumentNullException.ThrowIfNull(imageStream);
+        ArgumentNullException.ThrowIfNull(outputStream);
+        if (!imageStream.CanRead || !imageStream.CanSeek)
+            throw new ArgumentException("Image stream must be readable and seekable.", nameof(imageStream));
+        if (!outputStream.CanWrite || !outputStream.CanSeek)
+            throw new ArgumentException("Output stream must be writable and seekable.", nameof(outputStream));
+        if (ReferenceEquals(imageStream, outputStream))
+            throw new ArgumentException("Source and output streams must be different.", nameof(outputStream));
+        if (mode != ExtractMode.Rewrite)
+            throw new ArgumentException("A stream output is only supported with rewrite mode.", nameof(mode));
+
+        return DecodeXisoCore(imageStream, imageName, null, mode, out _, llCompat, cancellationToken,
+            outputName: null, skipSectors, prependSectors, progress, unpackOptions: null,
+            preserveAttributes: preserveAttributes, fileTime: fileTime, rewriteOutputStream: outputStream,
+            volumeName: volumeName);
+    }
+
+    /// <summary>
     /// Shared engine behind both <c>DecodeXiso</c> overloads. The path overload
     /// opens (and owns) the stream; the public stream overload validates it.
     /// The trailing <c>filesystem</c> parameter (extract mode) redirects the whole
@@ -2571,7 +2712,9 @@ public static class XisoReader
         UnpackOptions? unpackOptions = null,
         IFilesystem? filesystem = null,
         bool preserveAttributes = false,
-        ulong? fileTime = null)
+        ulong? fileTime = null,
+        Stream? rewriteOutputStream = null,
+        string? volumeName = null)
     {
         using IDisposable logScope = XisoLogScope.Begin(unpackOptions?.Log);
         outIsoPath = null;
@@ -2685,9 +2828,20 @@ public static class XisoReader
                     cancellationToken: cancellationToken, tableSize: rootDirSize,
                     preserveAttributes: preserveAttributes);
 
-                int rewriteResult = XisoWriter.CreateXiso(isoName, outputPath, avlRoot, fs, out outIsoPath,
-                    outputName, null, cancellationToken, prependSectors: prependSectors, progress: progress,
-                    fileTime: fileTime, sourceDiscLseek: discLseek);
+                int rewriteResult;
+                if (rewriteOutputStream != null)
+                {
+                    rewriteResult = XisoWriter.CreateXiso(isoName, avlRoot, fs, rewriteOutputStream,
+                        volumeName: volumeName ?? isoName, progressCallback: null, cancellationToken: cancellationToken,
+                        prependSectors: prependSectors, progress: progress, fileTime: fileTime,
+                        sourceDiscLseek: discLseek);
+                }
+                else
+                {
+                    rewriteResult = XisoWriter.CreateXiso(isoName, outputPath, avlRoot, fs, out outIsoPath,
+                        outputName, null, cancellationToken, prependSectors: prependSectors, progress: progress,
+                        fileTime: fileTime, sourceDiscLseek: discLseek);
+                }
 
                 // Surface write failures: callers (CLI, Rewrite) promise a
                 // non-zero result and must not report success for a rewrite
@@ -4204,10 +4358,48 @@ public static class XisoReader
     {
         // BUG-LIB-037: same CISO-aware routing as GetVolumeInfo above.
         using Stream fs = OpenImageStream(isoPath);
+        return GetSectorLayoutCore(fs, isoPath, skipSectors);
+    }
 
-        VolumeInfo volInfo = GetVolumeInfo(fs, isoPath, skipSectors);
+    /// <summary>
+    /// Returns the sector layout for an already-open image stream. The stream
+    /// must be readable and seekable and remains open.
+    /// </summary>
+    /// <param name="imageStream">Open logical image stream.</param>
+    /// <param name="imageName">Display name used in validation errors.</param>
+    /// <param name="skipSectors">Sectors to skip before the XISO filesystem, or <c>null</c> to probe.</param>
+    /// <returns>The image's per-entry and free/used sector layout.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="imageStream"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="imageStream"/> is not readable and seekable.</exception>
+    public static SectorLayout GetSectorLayout(Stream imageStream, string imageName, int? skipSectors = null)
+    {
+        ArgumentNullException.ThrowIfNull(imageStream);
+        if (!imageStream.CanRead || !imageStream.CanSeek)
+            throw new ArgumentException("Image stream must be readable and seekable.", nameof(imageStream));
+        return GetSectorLayoutCore(imageStream, imageName, skipSectors);
+    }
+
+    /// <summary>
+    /// Returns the sector layout for an <see cref="IBlockDevice"/>-backed image.
+    /// The device remains open.
+    /// </summary>
+    /// <param name="device">Readable block device.</param>
+    /// <param name="imageName">Display name used in validation errors.</param>
+    /// <param name="skipSectors">Sectors to skip before the XISO filesystem, or <c>null</c> to probe.</param>
+    /// <returns>The image's per-entry and free/used sector layout.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="device"/> is <c>null</c>.</exception>
+    public static SectorLayout GetSectorLayout(IBlockDevice device, string imageName, int? skipSectors = null)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        using BlockDeviceStream stream = new(device, leaveOpen: true);
+        return GetSectorLayoutCore(stream, imageName, skipSectors);
+    }
+
+    private static SectorLayout GetSectorLayoutCore(Stream fs, string isoName, int? skipSectors)
+    {
+        VolumeInfo volInfo = GetVolumeInfo(fs, isoName, skipSectors);
         if (!volInfo.IsValid)
-            throw new XisoFormatException($"Not a valid XISO: {isoPath}");
+            throw new XisoFormatException($"Not a valid XISO: {isoName}");
 
         long fileLength = fs.Length;
         long discLseek = volInfo.DiscLseek;
@@ -4665,6 +4857,21 @@ public static class XisoReader
         XisoPatcher.CopyIntoImage(isoPath, hostFile, internalPath, options);
 
     /// <summary>
+    /// Copies a file or directory from an <see cref="ISourceFilesystem"/> into
+    /// an XISO image path.
+    /// </summary>
+    public static void CopyIn(string isoPath, ISourceFilesystem sourceFilesystem, string sourcePath,
+        string internalPath, XisoPatchOptions? options = null) =>
+        XisoPatcher.CopyIntoImage(isoPath, sourceFilesystem, sourcePath, internalPath, options);
+
+    /// <summary>
+    /// Copies a single file from a caller-supplied stream into an XISO image path.
+    /// </summary>
+    public static void CopyIn(string isoPath, Stream sourceStream, string internalPath,
+        XisoPatchOptions? options = null) =>
+        XisoPatcher.CopyIntoImage(isoPath, sourceStream, internalPath, options);
+
+    /// <summary>
     /// Repairs the class-C issues of an XISO image in place (TODO #26, Phase 1;
     /// facade over <see cref="XisoRepairer.RepairInPlace"/>): reserved attribute
     /// bits, a missing optimized tag, and path separators in filenames.
@@ -4713,7 +4920,7 @@ public static class XisoReader
     /// <summary>
     /// Splits an XISO image into sector-aligned parts of at most
     /// <paramref name="partSizeBytes"/> bytes (TODO #17, xdvdfs #97; facade
-    /// over <see cref="XisoSplitter.Split"/>).
+    /// over <see cref="XisoSplitter.Split(string,string,long,CancellationToken,IProgress{ProgressInfo}?)"/>).
     /// </summary>
     /// <param name="isoPath">Path to the XISO image (plain <c>.iso</c>).</param>
     /// <param name="outputBase">Base path for the parts (<c>game</c> → <c>game.1.iso</c>, …).</param>
@@ -4727,7 +4934,7 @@ public static class XisoReader
 
     /// <summary>
     /// Splits an XISO image into two sector-aligned halves (TODO #17, xdvdfs
-    /// #97; facade over <see cref="XisoSplitter.SplitHalves"/>).
+    /// #97; facade over <see cref="XisoSplitter.SplitHalves(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>).
     /// </summary>
     /// <param name="isoPath">Path to the XISO image (plain <c>.iso</c>).</param>
     /// <param name="outputBase">Base path for the parts (<c>game</c> → <c>game.1.iso</c>, …).</param>
@@ -4740,7 +4947,7 @@ public static class XisoReader
 
     /// <summary>
     /// Reassembles a split image into <paramref name="outputPath"/> (TODO #17,
-    /// xdvdfs #97; facade over <see cref="XisoSplitter.Join"/>).
+    /// xdvdfs #97; facade over <see cref="XisoSplitter.Join(string,string,CancellationToken,IProgress{ProgressInfo}?)"/>).
     /// </summary>
     /// <param name="firstPartPath">Path of the first split part (<c>*.1.iso</c>).</param>
     /// <param name="outputPath">Destination for the reassembled image.</param>
@@ -5060,6 +5267,88 @@ public static class XisoReader
         }
 
         return entries;
+    }
+
+    /// <summary>
+    /// Computes a per-file hash sidecar for an already-open logical image stream
+    /// (plain ISO or any decompressed container view). The stream must be
+    /// readable and seekable and remains open.
+    /// </summary>
+    /// <param name="imageStream">Open logical image stream.</param>
+    /// <param name="imageName">Display name used in errors/progress.</param>
+    /// <param name="algorithm">Hash algorithm; SHA-1 by default.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <returns>One entry per regular file.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="imageStream"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException"><paramref name="imageStream"/> is not readable and seekable.</exception>
+    public static IReadOnlyList<FileHashEntry> ComputeFileHashSidecar(Stream imageStream, string imageName,
+        HashAlgorithmName? algorithm = null, CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(imageStream);
+        if (!imageStream.CanRead || !imageStream.CanSeek)
+            throw new ArgumentException("Image stream must be readable and seekable.", nameof(imageStream));
+
+        HashAlgorithmName hashAlgorithm = algorithm ?? HashAlgorithmName.SHA1;
+        string algorithmName = HashAlgorithmNameText(hashAlgorithm);
+        VolumeInfo volume = GetVolumeInfo(imageStream, imageName);
+        if (!volume.IsValid)
+            throw new XisoFormatException($"Not a valid XISO: {imageName}");
+
+        List<(string Path, long Offset, uint Size)> files =
+            XisoRanges.GetFileEntries(imageStream, volume.DiscLseek);
+        List<FileHashEntry> entries = new(files.Count);
+        byte[] buffer = new byte[Constants.ReadWriteBufferSize];
+        foreach ((string path, long offset, uint size) in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using IncrementalHash hasher = IncrementalHash.CreateHash(hashAlgorithm);
+            imageStream.Seek(offset, SeekOrigin.Begin);
+            long remaining = size;
+            while (remaining > 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int toRead = (int)Math.Min(buffer.Length, remaining);
+                int read = imageStream.Read(buffer, 0, toRead);
+                if (read <= 0)
+                {
+                    throw new IOException(
+                        $"Truncated file data for '{path}': expected {size} bytes, remaining {remaining}.");
+                }
+
+                hasher.AppendData(buffer, 0, read);
+                remaining -= read;
+            }
+
+            string digest = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+            entries.Add(new FileHashEntry(path, size, algorithmName, digest));
+            progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded,
+                Count: entries.Count, Path: path, Size: size));
+        }
+
+        return entries;
+    }
+
+    /// <summary>
+    /// Computes a per-file hash sidecar for an <see cref="IBlockDevice"/>-backed
+    /// sector image (plain ISO, memory or container device). The device remains
+    /// open.
+    /// </summary>
+    /// <param name="device">Readable block device.</param>
+    /// <param name="imageName">Display name used in errors/progress.</param>
+    /// <param name="algorithm">Hash algorithm; SHA-1 by default.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <returns>One entry per regular file.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="device"/> is <c>null</c>.</exception>
+    public static IReadOnlyList<FileHashEntry> ComputeFileHashSidecar(IBlockDevice device, string imageName,
+        HashAlgorithmName? algorithm = null, CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(device);
+        using BlockDeviceStream stream = new(device, leaveOpen: true);
+        return ComputeFileHashSidecar(stream, imageName, algorithm, cancellationToken, progress);
     }
 
     /// <summary>Lower-case CLI name for a supported hash algorithm.</summary>

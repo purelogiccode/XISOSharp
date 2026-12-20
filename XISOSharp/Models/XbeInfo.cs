@@ -1,3 +1,5 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace XISOSharp.Models;
 
 /// <summary>
@@ -26,6 +28,8 @@ namespace XISOSharp.Models;
 /// <param name="GameRatings">Game-ratings bitmask (ESRB etc., raw DWORD).</param>
 /// <param name="DiskNumber">Disc number of a multi-disc title.</param>
 /// <param name="Version">Game version from the certificate (raw DWORD).</param>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+    Justification = "Public metadata model: consumers and CLI/JSON read these fields.")]
 public sealed record XbeInfo(
     uint BaseAddress,
     uint EntryPoint,

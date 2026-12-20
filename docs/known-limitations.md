@@ -122,9 +122,17 @@ byte-preserving Latin-1. The OS must still have long paths enabled
   `XisoWriter`-created images (the tree/checksums are identical). ZAR extraction
   honors nested `$SystemUpdate` filtering, size-aware `skipExisting`,
   `ExtractNamePolicy`, `jobs` 1..64 (sequential for non-thread-safe
-  `IFilesystem` destinations), progress and cancellation; stream/`ISourceFilesystem`
+  `IFilesystem` destinations), progress and cancellation; stream/device/`ISourceFilesystem`
   create/list/extract/convert overloads are available. A `ZarBlockDevice` over a
   caller stream follows the standard `leaveOpen` ownership contract.
+- Plain writers/readers accept caller-owned streams and `IBlockDevice` views
+  (writer/rewrite/skeleton/split/redump/validator/hash/DAT/disc info); virtual
+  images from `VirtualXisoBlockDevice` exist in memory and require the caller to
+  materialize them (`WriteTo`/`OpenRead`) for path-only tools. Stream/device
+  targets of `XisoPatcher.CopyIntoImage` do not create `.old` backups (the
+  caller owns the snapshot). In-place patching still targets plain writable
+  sector images; container/STFS/GOD/split sources can be patched to a new plain
+  ISO with `XisoPatcher.CopyIntoNewImage`.
 
 ## Platforms and support
 

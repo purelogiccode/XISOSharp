@@ -145,13 +145,21 @@ not requests to duplicate those applications.
   moving between directories; name collision/type conflict; sector reuse after
   delete; root-table relocation cascade.
 
-### `INP-03` — Copy-in API completeness
+### `INP-03` - Copy-in API completeness
 
-- **Status (2026-12-19): Partially implemented.** Added `XisoPatchOptions`
+- **Status (2026-12-19): Implemented.** Earlier pass added `XisoPatchOptions`
   (backup, grow, dry-run, symlink mode, cancellation, structured progress,
   per-operation log scope), `--dry-run`/`--symlink-mode` support for
-  `--copy-in`, streaming file writes, and preflight validation. Remaining:
-  Stream/`ISourceFilesystem` sources, container repack output, delete/move/mkdir.
+  `--copy-in`, streaming file writes, preflight validation, and the
+  delete/move/mkdir/set-attrs mutations (`INP-02`). This pass adds
+  `ISourceFilesystem` and file-`Stream` sources plus writable `Stream` and
+  `IBlockDevice` targets to `XisoPatcher.CopyIntoImage` (path, stream and
+  device overload matrix; transaction/rollback generalized off `FileStream`),
+  stream-target options default `CreateBackup=false`, async wrappers, and
+  `XisoReader.CopyIn` source-store/stream facades. `CopyIntoNewImage` extracts
+  a container/split/GOD/STFS/ZAR source tree in memory, overlays the host
+  copy-in with merge/name-policy semantics and repacks a new plain ISO
+  (path or stream output) without mutating the source.
 - **Current behavior:** `XisoPatcher.CopyIntoImage`/`XisoReader.CopyIn` accept a
   host file or directory path; directory merging was added in `659ae8f`.
   Limitations:
@@ -261,9 +269,22 @@ not requests to duplicate those applications.
 | `API-05` | Unified image/explorer abstraction across ISO/split/CISO/CCI/GOD/STFS/ZAR | Enhancement | P2 |
 | `API-06` | Typed lookup/detection failures and probe diagnostics | Partial | P2 |
 
-### `API-01` — Stream / block-device I/O overload matrix
+### `API-01` - Stream / block-device I/O overload matrix
 
-Current path-only surfaces that force temporary files or custom duplication:
+- **Status (2026-12-19): Implemented (core).** Added direct `Stream` and
+  `IBlockDevice` output overloads for `XisoWriter.CreateXiso`/`PackFromDirectory`
+  (local, `ISourceFilesystem` and rewrite modes) and stream-rewrite overloads on
+  `XisoReader.Rewrite`/`DecodeXiso`; `XisoSkeleton` path/stream/device
+  `Petrify`/`Apply`/`VerifyHashes`; stream/generator and `IBlockDevice`
+  variants for `XisoSplitter.Split`/`SplitHalves`/`Join`; stream/device
+  `XisoRedump.TryExtractVideo`/`TryExtractUpdate`/`RebuildRedump`/
+  `RebuildPlayable` (plus path `TryExtractUpdate` cancellation); `IBlockDevice`
+  ZAR create/list/extract overloads; `XisoPatcher` stream/device targets and
+  stream/`ISourceFilesystem` sources; `XisoImageHash.Compute(IBlockDevice)` and
+  device/stream `XisoDat.Verify`/`XisoDiscInfo.Read`/`XisoValidator.ValidateConversion`/
+  `XisoReader.GetSectorLayout`/`ComputeFileHashSidecar`; and async wrappers
+  across extract/split/skeleton/redump/copy-in/ZAR extraction. CCI stream
+  compression/decompression was completed in the prior pass.
 
 | API | Current state | Proposed overload(s) |
 |---|---|---|
@@ -280,9 +301,19 @@ Current path-only surfaces that force temporary files or custom duplication:
 Add `CancellationToken` and structured `ProgressInfo` consistently to every new
 heavy path.
 
-### `API-02` — Virtual/in-memory XISO source
+### `API-02` - Virtual/in-memory XISO source
 
-SimpleXisoDrive's `VirtualXisoImageSource` builds an XDVDFS image over a ZAR
+- **Status (2026-12-19): Implemented.** Added public
+  `VirtualXisoBlockDevice` (`XISOSharp.BlockDevice`) creating a read-only
+  in-memory XDVDFS sector image from an `ISourceFilesystem` or `FromDirectory`
+  via an internal directory-backed source adapter. Directory tables,
+  descriptors, optimized tag and deterministic sector layout are materialized
+  without host temp files; file extents are served lazily under an internal
+  lock (small seekable files cached, larger files streamed via seek, empty
+  files/directories preserved, pad bytes and unaligned/out-of-range reads
+  handled per `IBlockDevice`). Exposes `OpenRead(leaveOpen)` for a seekable
+  stream view and `WriteTo(Stream, ct, progress)` for materialization; tested
+  against reader extraction/hashing and existing `ZarBlockDevice` conventions.
 archive tree in memory by writing directory tables and extents with XISOSharp
 layout primitives. Promote this pattern into the library:
 
@@ -297,8 +328,18 @@ layout primitives. Promote this pattern into the library:
 
 This also supports in-memory test fixtures and network/cloud streaming targets.
 
-### `API-03` — Complete device/stream + async overload matrix
+### `API-03` - Complete device/stream + async overload matrix
 
+- **Status (2026-12-19): Implemented (core).** Added `IBlockDevice`/`Stream`
+  overloads for `XisoReader.GetSectorLayout`/`ComputeFileHashSidecar`,
+  `XisoImageHash.Compute` + async, `XisoDiscInfo.Read`, `XisoDat.Verify`,
+  `XisoValidator.ValidateConversion`, `XisoSplitter` and `XisoSkeleton`, with
+  path overloads routing through the same stream-based implementation. Added
+  `ExtractAsync`, splitter async methods, `VerifyHashesAsync`, Redump async
+  methods, `CopyIntoImageAsync` and `ExtractZarAsync` wrappers; existing
+  operations already carry cancellation/progress. Remaining niche overloads
+  (e.g. every permission-helper/validator helper over `IBlockDevice`) can be
+  added opportunistically without changing core paths.
 - Several reader APIs currently have path/stream overloads but no
   `IBlockDevice` overload (for example `GetSectorLayout`,
   `ComputeFileHashSidecar`, `XisoImageHash.Compute`, `XisoDiscInfo.Read`,
@@ -1111,6 +1152,12 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-19 (ninth): `API-01` stream/device overload matrix
+  (writer/rewrite/skeleton/splitter/redump/ZAR/patcher/checksum/DAT/disc/
+  validator helpers), `API-02` `VirtualXisoBlockDevice` in-memory virtual XISO
+  source over `ISourceFilesystem`/directory, `API-03` device overloads and
+  async wrappers, and `INP-03` copy-in sources/targets plus
+  `CopyIntoNewImage` container/split/GOD/STFS/ZAR repack output.
 - Backlog pass 2026-12-19 (eighth): `FMT-07` CP1252/Latin-1 mapping helpers
   (`XisoNameRules`) and create/pack/copy-in `CreateNamePolicy`
   (`Warn`/`Sanitize`/`AutoRename`) across writer, patcher and CLI with shared

@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml;
 using System.Xml.Linq;
+using XISOSharp.Interfaces;
 
 namespace XISOSharp;
 
@@ -371,6 +372,66 @@ public static class XisoDat
         IReadOnlyList<string> imagePaths, CancellationToken ct = default) =>
         VerifyCore(ParseText(xml, datSource, ct), datSource, imagePaths, ct);
 
+    /// <summary>
+    /// Verifies an <see cref="IBlockDevice"/>-backed image against
+    /// <paramref name="datPath"/> without a host image path.
+    /// </summary>
+    public static DatVerificationResult Verify(string datPath, IBlockDevice imageDevice, string imageName,
+        CancellationToken ct = default) =>
+        VerifyCore(Parse(datPath, ct), datPath, imageDevice, imageName, ct);
+
+    /// <summary>
+    /// Verifies an <see cref="IBlockDevice"/>-backed image against an
+    /// already-parsed DAT.
+    /// </summary>
+    public static DatVerificationResult Verify(IReadOnlyList<DatRom> roms, string datSource,
+        IBlockDevice imageDevice, string imageName, CancellationToken ct = default) =>
+        VerifyCore(roms, datSource, imageDevice, imageName, ct);
+
+    /// <summary>
+    /// Verifies a logical image stream against <paramref name="datPath"/>.
+    /// The stream must be readable and seekable and remains open.
+    /// </summary>
+    public static DatVerificationResult Verify(string datPath, Stream imageStream, string imageName,
+        CancellationToken ct = default) =>
+        VerifyCore(Parse(datPath, ct), datPath, imageStream, imageName, ct);
+
+    /// <summary>
+    /// Verifies a logical image stream against an already-parsed DAT.
+    /// </summary>
+    public static DatVerificationResult Verify(IReadOnlyList<DatRom> roms, string datSource,
+        Stream imageStream, string imageName, CancellationToken ct = default) =>
+        VerifyCore(roms, datSource, imageStream, imageName, ct);
+
+    private static DatVerificationResult VerifyCore(IReadOnlyList<DatRom> roms, string datSource,
+        IBlockDevice imageDevice, string imageName, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(imageDevice);
+        ArgumentException.ThrowIfNullOrEmpty(imageName);
+        ct.ThrowIfCancellationRequested();
+        return VerifySingle(roms, datSource, imageName, XisoImageHash.Compute(imageDevice, ct));
+    }
+
+    private static DatVerificationResult VerifyCore(IReadOnlyList<DatRom> roms, string datSource,
+        Stream imageStream, string imageName, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(imageStream);
+        ArgumentException.ThrowIfNullOrEmpty(imageName);
+        ct.ThrowIfCancellationRequested();
+        return VerifySingle(roms, datSource, imageName, XisoImageHash.Compute(imageStream, ct));
+    }
+
+    private static DatVerificationResult VerifySingle(IReadOnlyList<DatRom> roms, string datSource,
+        string imageName, XisoImageHashResult hash)
+    {
+        ArgumentNullException.ThrowIfNull(roms);
+        ArgumentException.ThrowIfNullOrEmpty(datSource);
+        DatImageMatch match = MatchImage(roms, imageName, hash);
+        HashSet<DatRom> matched = new(match.Matches);
+        List<DatRom> missing = roms.Where(rom => !matched.Contains(rom)).ToList();
+        return new DatVerificationResult(datSource, [match], missing);
+    }
+
     private static DatVerificationResult VerifyCore(IReadOnlyList<DatRom> roms, string datSource,
         IReadOnlyList<string> imagePaths, CancellationToken ct)
     {
@@ -386,65 +447,71 @@ public static class XisoDat
         {
             ct.ThrowIfCancellationRequested();
             XisoImageHashResult hash = XisoImageHash.Compute(imagePath, ct);
-            List<DatRom> imageMatches = [];
-            foreach (DatRom rom in roms)
-            {
-                if (rom.Size > 0 && rom.Size != hash.TotalBytes)
-                {
-                    continue;
-                }
-
-                bool hasHash = false;
-                if (rom.Md5 is not null)
-                {
-                    hasHash = true;
-                    if (!string.Equals(rom.Md5, hash.Md5, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                }
-
-                if (rom.Sha1 is not null)
-                {
-                    hasHash = true;
-                    if (!string.Equals(rom.Sha1, hash.Sha1, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                }
-
-                if (rom.Crc is not null)
-                {
-                    hasHash = true;
-                    if (!string.Equals(rom.Crc, hash.Crc32, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-                }
-
-                if (hasHash)
-                {
-                    imageMatches.Add(rom);
-                }
-            }
-
-            foreach (DatRom rom in imageMatches)
+            DatImageMatch match = MatchImage(roms, imagePath, hash);
+            foreach (DatRom rom in match.Matches)
             {
                 matchedRoms.Add(rom);
             }
 
-            DatMatchStatus status = imageMatches.Count switch
-            {
-                0 => DatMatchStatus.NotInDat,
-                1 => DatMatchStatus.Verified,
-                _ => DatMatchStatus.Ambiguous,
-            };
-            matches.Add(new DatImageMatch(imagePath, status, hash.TotalBytes, hash.Md5, hash.Sha1,
-                hash.Crc32, imageMatches));
+            matches.Add(match);
         }
 
         List<DatRom> missing = roms.Where(rom => !matchedRoms.Contains(rom)).ToList();
         return new DatVerificationResult(datSource, matches, missing);
+    }
+
+    private static DatImageMatch MatchImage(IReadOnlyList<DatRom> roms, string imageName, XisoImageHashResult hash)
+    {
+        List<DatRom> imageMatches = [];
+        foreach (DatRom rom in roms)
+        {
+            if (rom.Size > 0 && rom.Size != hash.TotalBytes)
+            {
+                continue;
+            }
+
+            bool hasHash = false;
+            if (rom.Md5 is not null)
+            {
+                hasHash = true;
+                if (!string.Equals(rom.Md5, hash.Md5, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
+            if (rom.Sha1 is not null)
+            {
+                hasHash = true;
+                if (!string.Equals(rom.Sha1, hash.Sha1, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
+            if (rom.Crc is not null)
+            {
+                hasHash = true;
+                if (!string.Equals(rom.Crc, hash.Crc32, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+            }
+
+            if (hasHash)
+            {
+                imageMatches.Add(rom);
+            }
+        }
+
+        DatMatchStatus status = imageMatches.Count switch
+        {
+            0 => DatMatchStatus.NotInDat,
+            1 => DatMatchStatus.Verified,
+            _ => DatMatchStatus.Ambiguous,
+        };
+        return new DatImageMatch(imageName, status, hash.TotalBytes, hash.Md5, hash.Sha1,
+            hash.Crc32, imageMatches);
     }
 
     /// <summary>

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using XISOSharp.Logging;
 
 namespace XISOSharp.Models;
@@ -9,6 +10,8 @@ namespace XISOSharp.Models;
 /// a hostile destination can log per-file failures and finish the rest, and
 /// independent files can be written by several workers at once.
 /// </summary>
+[SuppressMessage("ReSharper", "UnusedAutoPropertyAccessor.Global",
+    Justification = "Public options: callers initialize and extraction consumes these properties.")]
 public sealed class UnpackOptions
 {
     /// <summary>

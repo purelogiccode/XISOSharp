@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using XISOSharp.BlockDevice;
+using XISOSharp.Interfaces;
 using XISOSharp.Models;
 
 namespace XISOSharp;
@@ -50,6 +52,58 @@ public static class XisoValidator
 
         ValidationSide sourceSide = ValidationSide.Open(sourcePath, options, isSource: true);
         ValidationSide outputSide = ValidationSide.Open(outputPath, options, isSource: false);
+        return ValidateSides(sourceSide, outputSide, options);
+    }
+
+    /// <summary>
+    /// Validates a conversion between two already-open logical image streams.
+    /// Both streams must be readable and seekable and remain open.
+    /// </summary>
+    public static ValidationResult ValidateConversion(
+        Stream sourceStream,
+        string sourceName,
+        Stream outputStream,
+        string outputName,
+        XisoValidationOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceStream);
+        ArgumentNullException.ThrowIfNull(outputStream);
+        ArgumentException.ThrowIfNullOrEmpty(sourceName);
+        ArgumentException.ThrowIfNullOrEmpty(outputName);
+        if (!sourceStream.CanRead || !sourceStream.CanSeek)
+            throw new ArgumentException("Source stream must be readable and seekable.", nameof(sourceStream));
+        if (!outputStream.CanRead || !outputStream.CanSeek)
+            throw new ArgumentException("Output stream must be readable and seekable.", nameof(outputStream));
+        if (ReferenceEquals(sourceStream, outputStream))
+            throw new ArgumentException("Source and output streams must be different.", nameof(outputStream));
+
+        options ??= new XisoValidationOptions();
+        ValidationSide sourceSide = ValidationSide.OpenStream(sourceStream, sourceName);
+        ValidationSide outputSide = ValidationSide.OpenStream(outputStream, outputName);
+        return ValidateSides(sourceSide, outputSide, options);
+    }
+
+    /// <summary>
+    /// Validates a conversion between two <see cref="IBlockDevice"/> image views.
+    /// Devices remain open.
+    /// </summary>
+    public static ValidationResult ValidateConversion(
+        IBlockDevice sourceDevice,
+        string sourceName,
+        IBlockDevice outputDevice,
+        string outputName,
+        XisoValidationOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceDevice);
+        ArgumentNullException.ThrowIfNull(outputDevice);
+        using BlockDeviceStream sourceStream = new(sourceDevice, leaveOpen: true);
+        using BlockDeviceStream outputStream = new(outputDevice, leaveOpen: true);
+        return ValidateConversion(sourceStream, sourceName, outputStream, outputName, options);
+    }
+
+    private static ValidationResult ValidateSides(ValidationSide sourceSide, ValidationSide outputSide,
+        XisoValidationOptions options)
+    {
         List<FileTreeEntry> sourceTree = sourceSide.Entries;
         List<FileTreeEntry> outputTree = outputSide.Entries;
 
@@ -225,7 +279,7 @@ public static class XisoValidator
         // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
         int depth = 0)
     {
-        // Hardening (#16): bound subdirectory descent — a corrupt subdir cycle
+        // Hardening (#16): bound subdirectory descent - a corrupt subdir cycle
         // previously recursed until the stack overflowed.
         if (depth > Constants.MaxTocDepth)
         {
@@ -249,6 +303,49 @@ public static class XisoValidator
                 entries.Add(new FileTreeEntry(fullPath, entry.FileSize, false));
             }
         }
+    }
+
+    // ReSharper disable once ParameterOnlyUsedForPreconditionCheck.Local
+    private static void CollectEntries(Stream imageStream, string imageName, string currentPath,
+        List<FileTreeEntry> entries, int depth = 0)
+    {
+        if (depth > Constants.MaxTocDepth)
+        {
+            throw new XisoFormatException(
+                $"invalid TOC entry at '{currentPath}': maximum directory depth {Constants.MaxTocDepth} exceeded (possible directory cycle).");
+        }
+
+        IReadOnlyList<EntryInfo> dirEntries = XisoReader.ListDirectory(imageStream, imageName, currentPath);
+        foreach (EntryInfo entry in dirEntries)
+        {
+            string fullPath = currentPath.TrimEnd('/') + "/" + entry.Name;
+            if (entry.IsDirectory)
+            {
+                entries.Add(new FileTreeEntry(fullPath, 0, true));
+                CollectEntries(imageStream, imageName, fullPath, entries, depth + 1);
+            }
+            else
+            {
+                entries.Add(new FileTreeEntry(fullPath, entry.FileSize, false));
+            }
+        }
+    }
+
+    private static byte[]? ComputeStreamFileHashWithMediaEnablePatch(Stream imageStream, string imageName,
+        string internalPath)
+    {
+        EntryInfo? entry = XisoReader.GetEntryInfo(imageStream, imageName, internalPath);
+        if (entry is null || entry.IsDirectory)
+            return null;
+        if (entry.FileSize == 0)
+            return MediaEnableHasher.ComputeHash(HashAlgorithmName.SHA256, 0, static (_, _, _) => 0);
+
+        VolumeInfo volume = XisoReader.GetVolumeInfo(imageStream, imageName);
+        if (!volume.IsValid)
+            throw new XisoFormatException($"Not a valid XISO: {imageName}");
+        imageStream.Seek(((long)entry.StartSector * Constants.SectorSize) + volume.DiscLseek, SeekOrigin.Begin);
+        return MediaEnableHasher.ComputeHash(HashAlgorithmName.SHA256, entry.FileSize,
+            (buffer, offset, count) => imageStream.Read(buffer, offset, count));
     }
 
     /// <summary>
@@ -423,6 +520,16 @@ public static class XisoValidator
         internal byte[]? ComputeHash(string internalPath) => _computeHash(internalPath);
 
         internal byte[]? ComputePatchedHash(string internalPath) => _computePatchedHash(internalPath);
+
+        internal static ValidationSide OpenStream(Stream imageStream, string imageName)
+        {
+            List<FileTreeEntry> entries = [];
+            CollectEntries(imageStream, imageName, "/", entries);
+            return new ValidationSide(
+                entries,
+                path => XisoReader.ComputeFileHash(imageStream, imageName, path, HashAlgorithmName.SHA256),
+                path => ComputeStreamFileHashWithMediaEnablePatch(imageStream, imageName, path));
+        }
 
         internal static ValidationSide Open(string path, XisoValidationOptions options, bool isSource)
         {
