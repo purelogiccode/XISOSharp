@@ -440,21 +440,28 @@ public static class XisoNameRules
     /// </summary>
     internal static string MakeUniqueCreateComponent(string candidate, HashSet<string> usedNames)
     {
-        if (usedNames.Add(candidate))
+        ArgumentNullException.ThrowIfNull(usedNames);
+        string baseName = TruncateCreateComponent(candidate);
+        if (usedNames.Add(baseName))
         {
-            return candidate;
+            return baseName;
         }
 
-        int dot = candidate.LastIndexOf('.');
-        bool hasExtension = dot > 0 && dot < candidate.Length - 1;
-        string stem = hasExtension ? candidate[..dot] : candidate;
-        string extension = hasExtension ? candidate[dot..] : string.Empty;
+        int dot = baseName.LastIndexOf('.');
+        bool hasExtension = dot > 0 && dot < baseName.Length - 1;
+        string stem = hasExtension ? baseName[..dot] : baseName;
+        string extension = hasExtension ? baseName[dot..] : string.Empty;
         for (int index = 1; ; index++)
         {
             string suffix = "~" + index.ToString(CultureInfo.InvariantCulture);
-            int maxStemLength = Math.Max(1, MaxComponentLength - suffix.Length - extension.Length);
+            int suffixBudget = MaxComponentLength - suffix.Length;
+            int extensionLimit = Math.Max(0, suffixBudget - 1);
+            string effectiveExtension = extension.Length <= extensionLimit
+                ? extension
+                : extension[..extensionLimit];
+            int maxStemLength = Math.Max(1, suffixBudget - effectiveExtension.Length);
             string trimmedStem = stem.Length > maxStemLength ? stem[..maxStemLength] : stem;
-            string result = trimmedStem + suffix + extension;
+            string result = trimmedStem + suffix + effectiveExtension;
             if (result.Length <= MaxComponentLength && usedNames.Add(result))
             {
                 return result;

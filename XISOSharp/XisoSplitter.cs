@@ -234,16 +234,20 @@ public static class XisoSplitter
         if (!output.CanWrite)
             throw new ArgumentException("Output stream must be writable.", nameof(output));
 
-        try
+        if (output.CanSeek)
         {
-            output.SetLength(0);
-        }
-        catch (NotSupportedException)
-        {
-            // Fixed-size seekable output overwrites from the current position.
+            try
+            {
+                output.SetLength(0);
+            }
+            catch (NotSupportedException)
+            {
+                // Fixed-size seekable output overwrites from offset 0.
+            }
+
+            output.Seek(0, SeekOrigin.Begin);
         }
 
-        output.Seek(0, SeekOrigin.Begin);
         cancellationToken.ThrowIfCancellationRequested();
         byte[] buffer = new byte[65536];
         long total = 0;

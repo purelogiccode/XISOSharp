@@ -37,7 +37,9 @@ XISOSharp validate <source> <output> [--validate-checksums] [--validate-strict]
 
 Library callers can also set `XisoValidationOptions.ExpectedVolumeFileTime` to
 assert an exact output volume FILETIME (for example `0` for deterministic
-images). `VerifySectorGaps` can be set independently of `VerifySectorLayout`.
+images); it reports a timestamp mismatch when the output side has no valid
+volume descriptor (host directories, STFS or ZAR). `VerifySectorGaps` can be
+set independently of `VerifySectorLayout`.
 All policy checks are opt-in; the default comparison remains file/directory
 paths, sizes, empty directories, and optional checksums.
 

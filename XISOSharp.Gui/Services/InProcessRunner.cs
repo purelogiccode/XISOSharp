@@ -380,7 +380,7 @@ internal static class InProcessRunner
             ? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(iso)) ?? string.Empty,
                 Path.GetFileNameWithoutExtension(iso))
             : job.OutputBase.Trim();
-        List<string> collisions = FindExistingSplitParts(iso, splitBase, partSize, halves);
+        List<string> collisions = FindExistingSplitParts(iso, splitBase);
         foreach (string collider in collisions)
         {
             if (XisoPaths.AreSamePath(collider, iso))
@@ -856,7 +856,8 @@ internal static class InProcessRunner
             {
                 string name = Path.GetFileName(candidate);
                 if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
-                    !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
+                    !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ||
+                    name.Length <= prefix.Length + extension.Length)
                 {
                     continue;
                 }
@@ -880,7 +881,7 @@ internal static class InProcessRunner
         return found.Select(static item => item.Path).ToList();
     }
 
-    private static List<string> FindExistingSplitParts(string iso, string splitBase, long partSize, bool halves)
+    private static List<string> FindExistingSplitParts(string iso, string splitBase)
     {
         List<string> existing = [];
         try
@@ -890,37 +891,47 @@ internal static class InProcessRunner
                 return existing;
             }
 
-            long length = new FileInfo(iso).Length;
-            if (length <= 0)
+            string fullBase = Path.GetFullPath(splitBase);
+            if (fullBase.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+            {
+                fullBase = fullBase[..^4];
+            }
+
+            string directory = Path.GetDirectoryName(fullBase) ?? ".";
+            string stem = Path.GetFileName(fullBase);
+            if (stem.Length == 0)
             {
                 return existing;
             }
 
-            long chunk;
-            if (halves)
+            string prefix = stem + ".";
+            const string extension = ".iso";
+            List<(int Index, string Path)> found = [];
+            foreach (string candidate in Directory.EnumerateFiles(directory))
             {
-                long cut = (((length + 1) / 2) + Constants.SectorSize - 1) / Constants.SectorSize *
-                           Constants.SectorSize;
-                chunk = cut <= 0 || cut >= length ? length : cut;
-            }
-            else
-            {
-                chunk = partSize / Constants.SectorSize * Constants.SectorSize;
-                if (chunk <= 0)
+                string name = Path.GetFileName(candidate);
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ||
+                    name.Length <= prefix.Length + extension.Length)
                 {
-                    return existing;
+                    continue;
                 }
+
+                string digits = name[prefix.Length..^extension.Length];
+                if (digits.Length == 0 || digits[0] == '0' ||
+                    !int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+                    index < 1)
+                {
+                    continue;
+                }
+
+                found.Add((index, candidate));
             }
 
-            int partCount = (int)Math.Min(int.MaxValue, ((length - 1) / chunk) + 1);
-            for (int i = 0; i < partCount; i++)
-            {
-                string part = XisoSplitter.PartPath(splitBase, i);
-                if (File.Exists(part))
-                {
-                    existing.Add(part);
-                }
-            }
+            found.Sort(static (a, b) => a.Index != b.Index
+                ? a.Index.CompareTo(b.Index)
+                : StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
+            existing.AddRange(found.Select(static item => item.Path));
         }
         catch
         {

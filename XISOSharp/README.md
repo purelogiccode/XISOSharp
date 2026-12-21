@@ -1023,8 +1023,9 @@ XMID/XeMID, FILETIME, XOR key, Media ID, PFI CRC table, Xbox signature, final
 checksum, warnings including empty Media ID/non-printable XeMID).
 `XisoSecuritySector.Parse`/`ParseFile` parses full 2048-byte
 security sectors (PFI/LBA geometry, CPR_MAI, CCRT/challenge/response tables,
-timestamps/GUIDs, duplicated range tables, CRC32/Redump/abgx hashes and
-warnings). `XisoSecuritySector.Clean`, `.Repair` and `.Rebuild` provide the
+little-endian XGD1 FILETIME/Unix timestamps/GUIDs, duplicated range tables and
+per-entry range challenge IDs, CRC32/Redump/abgx hashes and warnings).
+`XisoSecuritySector.Clean`, `.Repair` and `.Rebuild` provide the
 clean-room fixed-angle cleaning, challenge-table repair and raw 2064-byte
 lead-out sector rebuild paths; `XisoDiscInfo.Read` discovers and cross-validates
 explicit or sibling `DMI.bin`/`SS.bin`/`SS_*.bin`/`*.ss` sidecars (PFI geometry
@@ -1032,7 +1033,8 @@ and layer break, DMI PFI CRC vs PVD wave/PFI metadata, Media ID/XeMID, SS PSN
 data start/final and range tables, lower-confidence XGD type/wave fallback only
 when the image size/PVD wave is inconclusive). `XisoSidecars.Discover`/`Resolve`
 provides the shared sidecar/companion discovery rules (explicit options win;
-ambiguous patterned sidecars are reported, not guessed).
+ambiguous patterned sidecars are reported, not guessed), and
+`XisoSidecars.DeriveBaseName` strips container extensions and split markers.
 
 ### Disc layout (`XisoDiscInfo`)
 
@@ -1080,7 +1082,8 @@ Console.WriteLine($"{result.Verified} verified, {result.Ambiguous} ambiguous, {r
 Parses Redump-style XML DATs (`datafile`/`datfile` → `game`/`machine` → `rom`)
 from plain, `.gz` or `.zip` files, streams or text (`Parse`, `ParseText`,
 `Verify` overloads), including namespaces and `software`/`disk`/`file`
-variants; DTDs and custom entities are rejected. Matches whole images by
+variants; `DOCTYPE` declarations are ignored without resolving external DTDs or
+entities, while custom entities are rejected. Matches whole images by
 declared size plus MD5/SHA-1/CRC32. Size-only entries are ignored because they
 cannot verify content. `ExpandImageInputs`/`verify-dat --recursive`
 deterministically scans directories for supported image extensions.
@@ -1986,8 +1989,9 @@ XisoReader.Rewrite("game.iso", "out", out _,
 
 `XisoLogOptions` also carries `Quiet`, `RealQuiet`, `Out`/`Error`,
 `RouteInfoToError`, `Warned`, `XboxDiscLseek` and forwarding hooks; scoped sinks
-honor `Quiet`/`RealQuiet`. `XisoLogScope` is `AsyncLocal`-based, so two tasks
-can log independently, and explicit `log` parameters (or `Log` properties on
+honor `Quiet`/`RealQuiet`, and nested policy-only scopes inherit the nearest
+enclosing sink and its static-output suppression. `XisoLogScope` is
+`AsyncLocal`-based, so two tasks can log independently, and explicit `log` parameters (or `Log` properties on
 `UnpackOptions`, `XisoPatchOptions`, `XisoConversionOptions`,
 `XisoValidationOptions`, `XisoAuditOptions` and `XisoRebuildOptions`) are
 available across writer, reader, validator, skeleton, Redump, ZAR, CISO/CCI,
@@ -2061,6 +2065,8 @@ XisoConverter.ConvertToIso(
 `XisoConversionFormat` selects `Iso`, `Ciso`, `Cci` or `Zar` explicitly (or
 `GetOutputFormat(path)` infers it from the extension). ZAR output is inherently
 deterministic and rejects prepended sectors or a non-zero `FileTime`.
+`XisoConversionOptions.Log` routes logs and policy overrides through every
+rewrite, pack, ZAR and CISO/CCI compression stage.
 `XisoValidationOptions` also provides opt-in policy checks:
 `VerifyAttributes` (entry attribute bytes, with canonical `0x10`/`0x20` for host
 directories), `RequireDeterministicAttributes` (canonical output attributes),

@@ -423,6 +423,30 @@ public class XisoSplitTests : IDisposable
     }
 
     [Fact]
+    public void CliSplit_Overwrite_RemovesStaleHigherParts()
+    {
+        string iso = CreateSplitIso();
+        string work = CreateTempDir("xiso_split_stale");
+        string basePath = Path.Combine(work, "game");
+        IReadOnlyList<string> initial = XisoSplitter.Split(iso, basePath, PartSize);
+        Assert.True(initial.Count >= 3);
+
+        Assert.Equal(0, Program.Main(
+            ["split", "--size", "half", "--output", basePath, iso, "-y"]));
+
+        Assert.True(File.Exists(basePath + ".1.iso"));
+        Assert.True(File.Exists(basePath + ".2.iso"));
+        for (int index = 3; index <= initial.Count; index++)
+        {
+            Assert.False(File.Exists(basePath + "." + index + ".iso"));
+        }
+
+        string joined = Path.Combine(work, "joined.iso");
+        Assert.Equal(0, Program.Main(["join", "--output", joined, basePath + ".1.iso"]));
+        Assert.Equal(Sha(File.ReadAllBytes(iso)), Sha(File.ReadAllBytes(joined)));
+    }
+
+    [Fact]
     public void Cli_Split_Halves_And_Defaults()
     {
         string iso = CreateSplitIso();
@@ -440,10 +464,74 @@ public class XisoSplitTests : IDisposable
         Assert.True(File.Exists(Path.Combine(work, "h.2.iso")));
     }
 
+    [Fact]
+    public void Join_NonSeekableOutput_WritesWithoutSeeking()
+    {
+        string iso = CreateSplitIso();
+        byte[] isoBytes = File.ReadAllBytes(iso);
+        using MemoryStream input = new(isoBytes, writable: false);
+        List<MemoryStream> parts = [];
+        int count = XisoSplitter.Split(input, PartSize, _ =>
+        {
+            MemoryStream part = new();
+            parts.Add(part);
+            return part;
+        });
+        Assert.True(count >= 2);
+
+        using NonSeekableWriteStream output = new();
+        long total = XisoSplitter.Join(parts.Cast<Stream>().ToList(), output);
+
+        Assert.Equal(isoBytes.Length, total);
+        Assert.Equal(Sha(isoBytes), Sha(output.ToArray()));
+        foreach (MemoryStream part in parts)
+            part.Dispose();
+    }
+
     /// <summary>Records structured progress events in order.</summary>
     private sealed class ProgressRecorder(List<ProgressInfo> events) : IProgress<ProgressInfo>
     {
         private readonly List<ProgressInfo> _events = events;
         public void Report(ProgressInfo value) => _events.Add(value);
+    }
+
+    private sealed class NonSeekableWriteStream : Stream
+    {
+        private readonly MemoryStream _inner = new();
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        internal byte[] ToArray() => _inner.ToArray();
+
+        public override void Flush() => _inner.Flush();
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            throw new NotSupportedException();
+
+        public override long Seek(long offset, SeekOrigin origin) =>
+            throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            _inner.Write(buffer, offset, count);
+
+        public override void Write(ReadOnlySpan<byte> buffer) => _inner.Write(buffer);
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+                _inner.Dispose();
+            base.Dispose(disposing);
+        }
     }
 }

@@ -434,7 +434,8 @@ public static class XisoPatcher
                 }
 
                 CopyHostFileToOverlay(target, entryPath, childRelative, options);
-                existing[name] = new SourceEntry(name, IsDirectory: false, new FileInfo(entryPath).Length);
+                existing[name] = new SourceEntry(name, IsDirectory: false,
+                    XisoWriter.PackedFileLength(new FileInfo(entryPath)));
             }
         }
     }
@@ -518,18 +519,19 @@ public static class XisoPatcher
         FileInfo info = new(hostFile);
         if (!info.Exists)
             throw new FileNotFoundException($"Host file not found: {hostFile}", hostFile);
-        if (info.Length > uint.MaxValue)
-            throw new XisoFileTooLargeException(Path.GetFileName(relativePath), info.Length);
+        long length = XisoWriter.PackedFileLength(info);
+        if (length > uint.MaxValue)
+            throw new XisoFileTooLargeException(Path.GetFileName(relativePath), length);
 
         using FileStream input = new(hostFile, FileMode.Open, FileAccess.Read, FileShare.Read, 65536,
             FileOptions.SequentialScan);
         if (Logger.MediaEnable &&
             string.Equals(Path.GetExtension(relativePath), ".xbe", StringComparison.OrdinalIgnoreCase))
         {
-            using Stream output = target.CreateFile(relativePath, info.Length);
-            long written = CopyPatchedStream(input, hostFile, info.Length, output,
+            using Stream output = target.CreateFile(relativePath, length);
+            long written = CopyPatchedStream(input, hostFile, length, output,
                 options.CancellationToken);
-            if (written != info.Length)
+            if (written != length)
             {
                 throw new IOException(
                     $"Host file '{hostFile}' ended early while copying into the image.");
@@ -538,14 +540,14 @@ public static class XisoPatcher
             return;
         }
 
-        using (Stream destination = target.CreateFile(relativePath, info.Length))
+        using (Stream destination = target.CreateFile(relativePath, length))
         {
             byte[] buffer = new byte[1 << 20];
             long copied = 0;
-            while (copied < info.Length)
+            while (copied < length)
             {
                 options.CancellationToken.ThrowIfCancellationRequested();
-                int toRead = (int)Math.Min(buffer.Length, info.Length - copied);
+                int toRead = (int)Math.Min(buffer.Length, length - copied);
                 int read = input.Read(buffer, 0, toRead);
                 if (read <= 0)
                     throw new IOException($"Host file '{hostFile}' ended early while copying into the image.");
@@ -576,7 +578,7 @@ public static class XisoPatcher
             throw new FileNotFoundException($"Host file not found: {hostFile}", hostFile);
 
         string fileName = SplitInternalPath(internalPath)[^1];
-        long length = new FileInfo(hostFile).Length;
+        long length = XisoWriter.PackedFileLength(new FileInfo(hostFile));
         if (length > uint.MaxValue)
             throw new XisoFileTooLargeException(fileName, length);
         PatchFileSource source = PatchFileSource.FromHostFile(hostFile);
@@ -1237,11 +1239,12 @@ public static class XisoPatcher
                     FileInfo current = new(hostPath);
                     if (!current.Exists)
                         throw new FileNotFoundException($"Host file not found: {hostPath}", hostPath);
-                    if (current.Length != expected)
+                    long currentLength = XisoWriter.PackedFileLength(current);
+                    if (currentLength != expected)
                     {
                         throw new IOException(
                             $"Host file '{hostPath}' changed size while copying into the image " +
-                            $"(expected {expected} bytes, now {current.Length}).");
+                            $"(expected {expected} bytes, now {currentLength}).");
                     }
                 });
         }

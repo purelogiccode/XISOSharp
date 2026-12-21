@@ -433,6 +433,7 @@ internal static class BatchConversion
     /// </summary>
     internal static IReadOnlyList<string> SplitTargets(string isoPath, string splitBase, long partSize, bool halves)
     {
+        List<string> targets;
         try
         {
             if (!File.Exists(isoPath))
@@ -457,16 +458,81 @@ internal static class BatchConversion
             }
 
             int count = (int)Math.Min(int.MaxValue, ((length - 1) / chunk) + 1);
-            List<string> parts = new(count);
+            targets = new List<string>(count);
             for (int i = 0; i < count; i++)
-                parts.Add(XisoSplitter.PartPath(splitBase, i));
-            return parts;
+                targets.Add(XisoSplitter.PartPath(splitBase, i));
         }
         catch
         {
             // Probing must never fail the command; Split reports real errors.
             return [];
         }
+
+        // Include stale higher-numbered parts from an earlier split of the same
+        // base so overwrite/skip policies and failure cleanup see every path.
+        foreach (string existing in FindExistingSplitParts(splitBase))
+        {
+            if (!targets.Any(target => XisoPaths.AreSamePath(target, existing)))
+                targets.Add(existing);
+        }
+
+        return targets;
+    }
+
+    /// <summary>
+    /// Enumerates every existing numbered part file for <paramref name="splitBase"/>
+    /// (<c>base.1.iso</c>, <c>base.2.iso</c>, ...), ordered by part index.
+    /// </summary>
+    internal static List<string> FindExistingSplitParts(string splitBase)
+    {
+        List<string> parts = [];
+        try
+        {
+            string fullBase = Path.GetFullPath(splitBase);
+            if (fullBase.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
+                fullBase = fullBase[..^4];
+
+            string directory = Path.GetDirectoryName(fullBase) ?? ".";
+            string stem = Path.GetFileName(fullBase);
+            if (stem.Length == 0)
+                return parts;
+
+            string prefix = stem + ".";
+            const string extension = ".iso";
+            List<(int Index, string Path)> found = [];
+            foreach (string candidate in Directory.EnumerateFiles(directory))
+            {
+                string name = Path.GetFileName(candidate);
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ||
+                    name.Length <= prefix.Length + extension.Length)
+                {
+                    continue;
+                }
+
+                string digits = name[prefix.Length..^extension.Length];
+                if (digits.Length == 0 || digits[0] == '0' ||
+                    !int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+                    index < 1)
+                {
+                    continue;
+                }
+
+                found.Add((index, candidate));
+            }
+
+            found.Sort(static (a, b) => a.Index != b.Index
+                ? a.Index.CompareTo(b.Index)
+                : StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
+            parts.AddRange(found.Select(static item => item.Path));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+                                       NotSupportedException)
+        {
+            parts.Clear();
+        }
+
+        return parts;
     }
 
     /// <summary>
@@ -483,6 +549,10 @@ internal static class BatchConversion
     /// <param name="worker">Performs one conversion; returns 0 on success.</param>
     /// <param name="guard">Optional input/output guard returning an error line to refuse the plan.</param>
     /// <param name="validate">Optional post-conversion validation returning 0 on pass, 2 on mismatch, or 1 on error.</param>
+    /// <param name="isComplete">
+    /// Optional extra completeness check for <c>--skip-existing</c>; the source/output pair must
+    /// return <c>true</c> in addition to every target existing.
+    /// </param>
     internal static int Run(
         string verb,
         BatchOptions options,
@@ -491,7 +561,8 @@ internal static class BatchConversion
         Func<string, string, IReadOnlyList<string>> targetsFor,
         Func<string, string, int> worker,
         Func<string, string, string?>? guard = null,
-        Func<string, string, int>? validate = null)
+        Func<string, string, int>? validate = null,
+        Func<string, string, bool>? isComplete = null)
     {
         if (options.DeleteSource && (options.AssumeNo || !options.AssumeYes))
         {
@@ -580,7 +651,8 @@ internal static class BatchConversion
             List<string> existing = targets
                 .Where(t => File.Exists(t) || Directory.Exists(t))
                 .ToList();
-            bool complete = targets.Count > 0 && existing.Count == targets.Count;
+            bool complete = targets.Count > 0 && existing.Count == targets.Count &&
+                            (isComplete?.Invoke(item.Source, item.Output) ?? true);
 
             // --skip-existing means "skip a finished conversion". For a split
             // output, every expected part must exist; a partial set is resumed

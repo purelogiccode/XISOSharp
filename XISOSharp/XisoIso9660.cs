@@ -191,6 +191,11 @@ public static class XisoIso9660
 
                 case Iso9660DescriptorKind.PrimaryVolume:
                     volume = ParseVolumeDescriptor(sector, sectorNumber, isSupplementary: false, warnings);
+                    if (version != 1)
+                    {
+                        warnings.Add($"Primary volume descriptor at sector {sectorNumber} has unexpected version {version}.");
+                    }
+
                     if (primary is null)
                     {
                         primary = new Iso9660Descriptor(sectorNumber, offset, typeCode, kind,
@@ -207,6 +212,11 @@ public static class XisoIso9660
 
                 case Iso9660DescriptorKind.SupplementaryVolume:
                     volume = ParseVolumeDescriptor(sector, sectorNumber, isSupplementary: true, warnings);
+                    if (version != 1)
+                    {
+                        warnings.Add($"Supplementary volume descriptor at sector {sectorNumber} has unexpected version {version}.");
+                    }
+
                     if (supplementary is null)
                     {
                         supplementary = new Iso9660Descriptor(sectorNumber, offset, typeCode, kind,

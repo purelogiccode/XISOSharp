@@ -286,28 +286,28 @@ public sealed record SecuritySectorInfo
     /// <summary>Marker byte at <c>0x65F</c>.</summary>
     public int? Marker65F { get; init; }
 
-    /// <summary>Raw XGD1 creation FILETIME (big-endian at <c>0x41F..0x427</c>).</summary>
+    /// <summary>Raw XGD1 creation FILETIME (little-endian at <c>0x41F..0x427</c>).</summary>
     public ulong CreationFileTimeRaw { get; init; }
 
     /// <summary>Decoded creation timestamp.</summary>
     public DateTimeOffset? CreationTime { get; init; }
 
-    /// <summary>Raw authoring FILETIME (big-endian at <c>0x49F..0x4A7</c>).</summary>
+    /// <summary>Raw authoring FILETIME (little-endian at <c>0x49F..0x4A7</c>).</summary>
     public ulong AuthoringFileTimeRaw { get; init; }
 
     /// <summary>Decoded authoring timestamp.</summary>
     public DateTimeOffset? AuthoringTime { get; init; }
 
-    /// <summary>Decoded XGD1 certificate timestamp (Unix seconds at <c>0x4A7</c>).</summary>
+    /// <summary>Decoded XGD1 certificate Unix timestamp (little-endian at <c>0x4A7..0x4AB</c>).</summary>
     public DateTimeOffset? CertificateTime { get; init; }
 
-    /// <summary>Raw mastering FILETIME (big-endian at <c>0x5DF..0x5E7</c>).</summary>
+    /// <summary>Raw mastering FILETIME (little-endian at <c>0x5DF..0x5E7</c>).</summary>
     public ulong MasteringFileTimeRaw { get; init; }
 
     /// <summary>Decoded mastering timestamp.</summary>
     public DateTimeOffset? MasteringTime { get; init; }
 
-    /// <summary>Decoded XGD1 mastering timestamp marker at <c>0x5E7..0x5EB</c>, when non-zero.</summary>
+    /// <summary>Decoded XGD1 mastering timestamp marker (little-endian Unix seconds at <c>0x5E7..0x5EB</c>), when non-zero.</summary>
     public DateTimeOffset? MasteringMarkerTime { get; init; }
 
     /// <summary>Certificate GUID bytes (<c>0x427..0x437</c>, XGD1).</summary>

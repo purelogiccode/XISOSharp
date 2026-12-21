@@ -164,6 +164,20 @@ public sealed class DiscMetadataTests
     }
 
     [Fact]
+    public void SecuritySector_AngleDistance_WrapsAcrossZero()
+    {
+        // 359 deg -> 0 deg is a 1 deg difference; the old modulo expression produced 359 deg.
+        byte[] wrapped = CreateXgd2SecuritySector(challengeAngle: 359, responseAngle: 0, responseAngle2: 0);
+        SecuritySectorInfo info = XisoSecuritySector.Parse(wrapped);
+
+        Assert.True(info.IsValid);
+        Assert.DoesNotContain(info.Warnings, w => w.Contains("varies significantly", StringComparison.Ordinal));
+        SecurityResponseEntry response = Assert.Single(info.ResponseEntries);
+        Assert.Equal(0, response.Angle);
+        Assert.Equal(359, info.Challenges[1].Angle);
+    }
+
+    [Fact]
     public void SecuritySector_Repair_FixesMismatchedResponseTable()
     {
         byte[] original = CreateXgd2SecuritySector();
@@ -225,6 +239,63 @@ public sealed class DiscMetadataTests
         Assert.True(info.DuplicateRangesMatch);
         Assert.Equal(XisoSecuritySector.Clean(rebuilt, ssv2: true), rebuilt);
         Assert.Throws<InvalidDataException>(() => XisoSecuritySector.Rebuild(new byte[10]));
+    }
+
+    [Fact]
+    public void Cli_SsTransform_RejectsYesNoConflict_AndEmitsJsonOnlyAfterWrite()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"xiso_ss_transform_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(root);
+        try
+        {
+            string ssPath = Path.Combine(root, "SS.bin");
+            File.WriteAllBytes(ssPath, CreateXgd2SecuritySector());
+
+            using (LogCapture capture = new())
+            {
+                Assert.Equal(1, Program.Main(["clean-ss", ssPath, "-y", "-n"]));
+                Assert.Contains("Cannot use both", capture.Output, StringComparison.Ordinal);
+            }
+
+            string outPath = Path.Combine(root, "out.bin");
+            File.WriteAllBytes(outPath, [1, 2, 3]);
+            using (LogCapture capture = new())
+            {
+                Assert.Equal(1, Program.Main(["repair-ss", ssPath, "-o", outPath, "-n", "--json"]));
+                Assert.Equal(string.Empty, capture.OutOnly);
+            }
+
+            Assert.Equal([1, 2, 3], File.ReadAllBytes(outPath));
+
+            using (LogCapture capture = new())
+            {
+                Assert.Equal(0, Program.Main(["repair-ss", ssPath, "-o", outPath, "-y", "--json"]));
+                using JsonDocument doc = JsonDocument.Parse(capture.OutOnly);
+                Assert.Equal("repair-ss", doc.RootElement.GetProperty("command").GetString());
+                Assert.True(doc.RootElement.GetProperty("written").GetBoolean());
+                Assert.Equal(outPath, doc.RootElement.GetProperty("output").GetString());
+            }
+
+            using (LogCapture capture = new())
+            {
+                Assert.Equal(0, Program.Main(["clean-ss", ssPath, "--dry-run", "--json"]));
+                using JsonDocument doc = JsonDocument.Parse(capture.OutOnly);
+                Assert.False(doc.RootElement.GetProperty("written").GetBoolean());
+                Assert.True(doc.RootElement.GetProperty("dryRun").GetBoolean());
+                Assert.False(doc.RootElement.TryGetProperty("output", out _));
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(root)) Directory.Delete(root, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best effort.
+            }
+        }
     }
 
     [Fact]
@@ -392,7 +463,8 @@ public sealed class DiscMetadataTests
         }
     }
 
-    private static byte[] CreateXgd2SecuritySector()
+    private static byte[] CreateXgd2SecuritySector(int challengeAngle = 0x0010,
+        int responseAngle = 0x0010, int responseAngle2 = 0x0010)
     {
         byte[] data = new byte[2048];
         data[13] = 0x20;
@@ -450,9 +522,9 @@ public sealed class DiscMetadataTests
         dcrt[12] = 0x24;
         dcrt[13] = 0x02;
         BinaryPrimitives.WriteUInt32BigEndian(dcrt.AsSpan(12 + 4, 4), 0x01020304);
-        // Angle 0x0010 in the final big-endian 2 bytes of the 12-byte record.
-        dcrt[12 + 10] = 0x00;
-        dcrt[12 + 11] = 0x10;
+        // Angle is stored in the final big-endian 2 bytes of the 12-byte record.
+        dcrt[12 + 10] = (byte)(challengeAngle >> 8);
+        dcrt[12 + 11] = (byte)challengeAngle;
         for (int i = 2; i < 21; i++)
         {
             int offset = i * 12;
@@ -472,16 +544,16 @@ public sealed class DiscMetadataTests
         data[0x736] = 0x04;
         data[0x737] = 0x05;
         data[0x738] = 0x06;
-        // Challenge-response data for entry 0: CD and response with angle 0x0010.
+        // Challenge-response data for entry 0: CD and response angles.
         data[0x200] = 0x01;
         data[0x201] = 0x02;
         data[0x202] = 0x03;
         data[0x203] = 0x04;
-        data[0x204] = 0x10;
-        data[0x205] = 0x00;
+        data[0x204] = (byte)responseAngle;
+        data[0x205] = (byte)(responseAngle >> 8);
         data[0x206] = 0x00;
-        data[0x207] = 0x10;
-        data[0x208] = 0x00;
+        data[0x207] = (byte)responseAngle2;
+        data[0x208] = (byte)(responseAngle2 >> 8);
         // Duplicate the range table at 0x661..0x730.
         data.AsSpan(0x730, 0xCF).CopyTo(data.AsSpan(0x661));
 

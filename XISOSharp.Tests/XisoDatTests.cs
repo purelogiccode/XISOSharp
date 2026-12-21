@@ -137,6 +137,33 @@ public sealed class XisoDatTests : IDisposable
     }
 
     [Fact]
+    public void Parse_IgnoresDoctypeDeclarations_ButStillRejectsCustomEntities()
+    {
+        string withDoctype =
+            "<?xml version=\"1.0\"?>\n" +
+            "<!DOCTYPE datafile SYSTEM \"http://example.invalid/reference.dtd\">\n" +
+            "<datafile><game name=\"Game\">" +
+            "<rom name=\"game.iso\" size=\"123\" md5=\"" + new string('a', 32) +
+            "\" sha1=\"" + new string('b', 40) + "\" crc=\"1234abcd\"/>" +
+            "</game></datafile>";
+
+        IReadOnlyList<DatRom> roms = XisoDat.ParseText(withDoctype);
+
+        DatRom rom = Assert.Single(roms);
+        Assert.Equal("game.iso", rom.Name);
+        Assert.Equal(123, rom.Size);
+        Assert.Equal(new string('a', 32), rom.Md5);
+
+        string withEntity =
+            "<?xml version=\"1.0\"?>\n" +
+            "<!DOCTYPE datafile [<!ENTITY boom \"expanded\">]>\n" +
+            "<datafile><game name=\"&boom;\">" +
+            "<rom name=\"game.iso\" size=\"123\" crc=\"1234abcd\"/>" +
+            "</game></datafile>";
+        Assert.Throws<InvalidDataException>(() => XisoDat.ParseText(withEntity));
+    }
+
+    [Fact]
     public void Parse_RejectsNonDatRoot()
     {
         string work = CreateTempDir("xiso_dat");

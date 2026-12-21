@@ -110,8 +110,11 @@ default remains byte-preserving Latin-1. The OS must still have long paths enabl
 - `verify-hashes` validates the per-file `.hash` sidecar and detects MD5,
   SHA-1 and SHA-256 digests; `file-hashes` generates the sidecar for any
   supported container. `verify-dat` matches whole images against a Redump-style
-  XML DAT by size and MD5/SHA-1/CRC32; no DAT source is bundled, so callers
-  supply their own file.
+  XML DAT by size and MD5/SHA-1/CRC32 (DOCTYPE declarations are ignored without
+  resolving DTDs/entities; custom entities are rejected); no DAT source is
+  bundled, so callers supply their own file. STFS packages are not sector
+  images, so full-image `hash`/`verify-dat` report them as per-item errors; use
+  `checksum` or `file-hashes` for STFS trees.
 
 ## Compression
 

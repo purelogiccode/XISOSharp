@@ -1,5 +1,80 @@
 # Release Notes
 
+## 2.3.0 (unreleased)
+
+**Status:** post-2.2.1 `master` work; no tag or package has been published for
+this version yet.
+
+### Highlights
+
+- CLI reporting and batch coverage (`CLI-01`-`CLI-04`): versioned JSON,
+  NDJSON progress and report files; multi-image extract/unpack destination and
+  naming policy; mixed-container batch discovery for checksum/hash/hashes/
+  verify-dat; consistent `--jobs`, `--skip-existing` and `--continue-on-error`.
+- Per-operation logging completion (`FIX-02`): explicit `XisoLogOptions`
+  parameters and `Log` properties across writer/reader/validator/skeleton/
+  Redump/ZAR/CISO/CCI/splitter/remap/patcher/operations/disc/security-sector
+  APIs, with scoped policy flags and correctly inherited nested policy scopes.
+- Validation and sidecar automation (`ARC-02`/`ARC-04`/`DISC-04`/`DISC-06`):
+  `XisoValidationOptions` policy checks (attributes, deterministic attributes,
+  volume timestamp, sector-layout overlaps and internal gaps) across
+  container-aware views; DMI/security-sector parsers, cleaning/repair/rebuild
+  transforms and shared sidecar discovery/atomic exports.
+- Direct conversion pipelines (`INP-05`/`STF-03`): `XisoConverter` converts
+  plain/split ISO, CISO, CCI, GOD/SVOD, ZAR virtual views and STFS packages to
+  ISO/CISO/CCI/ZAR with `Log`, timestamp and filtering options.
+- STFS/GOD extraction progress and cancellation parity (`STF-02`), public
+  `GodVolumeBlockDevice` factories and `StfsFile` helper reuse (`STF-04`).
+- Unified `IXisoImage`/`IXisoExplorer` adapters, typed path-miss diagnostics and
+  bounded streaming copy-in (`API-05`/`API-06`/`PERF-01`/`SEC-01`/`TEST-01`).
+- GUI Explorer and tool panels (`GUI-02`/`GUI-03`) plus in-process conversion
+  execution with typed progress/cancellation (`GUI-04`).
+- XRD version-2 video file table, ZAR update filtering and contract docs
+  (`FMT-01`); CLI `--offset`/`--charset` compatibility flags and CP1252 name
+  mapping (`CLI-07`); read-only ISO9660 descriptor inspector (`FMT-10`).
+
+### Post-2.2.1 review fixes
+
+- Security-sector parsing: XGD1 creation/authoring/mastering/certificate
+  timestamps are decoded little-endian; XGD1 range-table challenge matching uses
+  the 9-byte entry stride; response/challenge angle differences wrap correctly
+  across 0°; effective XGD3 (non-SSv2) layouts skip SSv2-only angle warnings.
+- Name disambiguation: create and extraction `~N` collision suffixes truncate
+  the base/extension to always stay within the 42-character Xbox limit and the
+  255-character host filename limit.
+- `XisoPatcher` host symlinks now use the packed target length for copy-in and
+  host-directory overlays, so symlinked files copy their target bytes and size.
+- Validation: `VerifySectorGaps` works independently of `VerifySectorLayout`,
+  and `ExpectedVolumeFileTime` reports a mismatch when the output side has no
+  valid volume descriptor.
+- DAT parsing: `DOCTYPE` declarations (common in Redump/No-Intro DATs) are
+  ignored with external DTD/entity resolution disabled; custom entity expansion
+  is still rejected. ISO9660 descriptor version warnings now cover primary and
+  supplementary descriptors.
+- ZArchive listing rejects unsafe entry names (`.`, `..`, separators, NUL);
+  split/ISO container discovery skips single-container names that merely share
+  a prefix; `XisoImageSource.TryDetect` honors the caller's `FileShare` for
+  `.zar`; `XisoSplitter.Join` supports non-seekable outputs; `XisoImageHash`
+  rejects non-seekable streams with a clear error.
+- `XisoSidecars.DeriveBaseName` strips split markers (`.1.iso`, `.1.cso`, any
+  numbered `.cci`) so split-set sidecar/companion discovery finds `game.video.iso`
+  and related companions.
+- Logging: nested policy-only scopes inherit the nearest outer sink and its
+  static-output suppression; `XisoConverter` routes `Log` through ZAR, rewrite
+  and CISO/CCI compression stages without leaking to static writers.
+- CLI: `clean-ss`/`repair-ss`/`rebuild-ss` reject `-y`/`-n` conflicts and emit
+  JSON only after a successful write (dry-run reports `written: false`);
+  `disc-info` catches access errors cleanly.
+- Split output: overwriting (`-y`) removes stale higher-numbered `.N.iso` parts
+  in single, batch and GUI splits; batch split CCI `--skip-existing` verifies
+  existing part coverage against the logical source length so missing trailing
+  parts are recompressed.
+- `StfsImage.Open` disposes the package if adapter construction fails, and
+  `StfsImage.CopyOut` writes through a temp file and cleans it up on
+  cancellation/failure instead of leaving a partial destination.
+- `XisoDat`/`verify-dat` documentation clarifies STFS package handling: full
+  sector-image hashing rejects STFS per-item (use `checksum`/`file-hashes`).
+
 ## 2.2.1
 
 **Release date:** 2026-12-18.

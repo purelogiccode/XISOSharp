@@ -135,7 +135,8 @@ public static class XisoImageSource
         {
             try
             {
-                using ZArchiveReader? reader = ZArchiveReader.TryOpen(path, out ZArchiveOpenFailure failure);
+                using ZArchiveReader? reader = ZArchiveReader.TryOpen(path,
+                    new ZArchiveReaderOptions { FileShare = share }, out ZArchiveOpenFailure failure);
                 if (reader is null || failure != ZArchiveOpenFailure.None) return false;
                 if (reader.TotalUncompressedSize > long.MaxValue) return false;
 

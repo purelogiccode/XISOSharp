@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using XISOSharp.Cli;
 using XISOSharp.Models;
 
@@ -329,6 +330,38 @@ public class XisoSymlinkTests : IDisposable
 
         Assert.Equal(1, rc);
         Assert.Contains("alias.txt", capture.ToString(), StringComparison.Ordinal);
+    }
+
+    [RequiresSymlinkFact(SymlinkKind.FileLink)]
+    public void Patcher_CopyInFileSymlink_UsesTargetLengthAndContent()
+    {
+        string source = CreateTempDir("xiso_link_patch_src");
+        File.WriteAllText(Path.Combine(source, "existing.txt"), "base");
+        string iso = Path.Combine(CreateTempDir("xiso_link_patch_iso"), "game.iso");
+        Assert.Equal(0, XisoWriter.PackFromDirectory(source, iso, fileTime: 0));
+
+        string hostDir = CreateTempDir("xiso_link_patch_host");
+        string target = Path.Combine(hostDir, "target.txt");
+        File.WriteAllText(target, "symlink payload");
+        string link = Path.Combine(hostDir, "alias.txt");
+        Assert.True(TryCreateFileLink(link, target),
+            "Symlink privilege unavailable for 'FileLink'.");
+
+        XisoPatcher.CopyIntoImage(iso, link, "/alias.txt",
+            new XisoPatchOptions { CreateBackup = false });
+        Assert.Equal("symlink payload", ReadEntryText(iso, "/alias.txt"));
+        Assert.Equal((uint)"symlink payload"u8.Length, XisoReader.GetEntryInfo(iso, "/alias.txt")!.FileSize);
+
+        XisoPatcher.CopyIntoImage(iso, hostDir, "/links",
+            new XisoPatchOptions { CreateBackup = false });
+        Assert.Equal("symlink payload", ReadEntryText(iso, "/links/alias.txt"));
+    }
+
+    private static string ReadEntryText(string iso, string path)
+    {
+        byte[] buffer = new byte[4096];
+        int read = XisoReader.ReadFileBytes(iso, path, buffer, 0);
+        return Encoding.UTF8.GetString(buffer, 0, read);
     }
 
     [RequiresSymlinkFact(SymlinkKind.FileLink)]

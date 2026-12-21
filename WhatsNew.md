@@ -1,3 +1,41 @@
+# What's New in 2.3.0 (unreleased)
+
+_Status: post-2.2.1 `master` work; no tag or package has been published yet._
+
+The post-2.2.1 line adds CLI reporting/batch coverage, direct conversion
+pipelines (`XisoConverter`), per-operation logging completion, validation
+policy checks and sidecar automation, STFS/GOD progress parity, GUI Explorer
+and tool panels with an in-process conversion backend, XRD video-file metadata,
+ZAR update filtering, compatibility aliases/CP1252 name mapping and the
+read-only ISO9660 descriptor inspector.
+
+This review pass also fixed the newly introduced and surrounding edge cases:
+- XGD1 security-sector timestamps/range challenge matching and angled
+  response wrapping across 0°; effective XGD3 angle guards.
+- Name collision suffixes always fit the 42-character Xbox and 255-character
+  host limits; host symlink copy-in uses the packed target length.
+- Independent `VerifySectorGaps` validation and missing-output volume timestamp
+  reporting; DAT `DOCTYPE` declarations ignored without resolving external
+  DTDs/entities (custom entities still rejected); primary/supplementary ISO9660
+  version warnings.
+- Safe ZAR entry-name listing; `.zar` caller share propagation; non-seekable
+  join output and non-seekable hash-stream validation.
+- Split-set companion base names strip split markers; nested policy-only log
+  scopes inherit the outer sink/suppression; converter `Log` reaches every
+  stage.
+- SS transform JSON is emitted only after a successful write (and conflicts
+  `-y`/`-n`); stale split parts are replaced on overwrite; split-CCI
+  `--skip-existing` detects missing trailing parts; STFS copy-out cleans up
+  partial/temp files on cancellation.
+
+See [docs/release-notes.md](docs/release-notes.md) for the full list.
+
+## Verification
+
+The full suite is **2603 passed / 5 skipped** on `net11.0` and **2495 passed
+/ 5 skipped** on each of `net8.0`, `net9.0` and `net10.0`. Build, formatting,
+InspectCode, docs/completion checks and package packs are clean.
+
 # What's New in 2.2.1
 
 _Release date: 2026-12-18._

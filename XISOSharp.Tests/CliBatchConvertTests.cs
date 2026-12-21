@@ -74,6 +74,39 @@ public sealed class CliBatchConvertTests : IDisposable
     }
 
     [Fact]
+    public void CompressBatch_CciSkipExisting_DetectsMissingTrailingPart()
+    {
+        string work = CreateTempDir("xiso_cli_batch");
+        string isoDir = Path.Combine(work, "iso");
+        CreateLargeIso(work, isoDir, "game");
+
+        using (LogCapture capture = new())
+        {
+            Assert.Equal(0, Program.Main(
+                ["compress", "--batch", isoDir, "--format", "cci", "--cci-split", "200000", "-y"]));
+            Assert.True(File.Exists(Path.Combine(isoDir, "game.1.cci")), capture.Output);
+        }
+
+        string[] parts = Directory.GetFiles(isoDir, "game.*.cci")
+            .OrderBy(static path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        Assert.True(parts.Length >= 2, "fixture should split into multiple CCI parts");
+
+        File.Delete(parts[^1]);
+
+        using (LogCapture capture = new())
+        {
+            Assert.Equal(0, Program.Main([
+                "compress", "--batch", isoDir, "--format", "cci", "--cci-split", "200000",
+                "--skip-existing", "-y"
+            ]));
+            Assert.Contains("1 converted, 0 skipped", capture.Output, StringComparison.Ordinal);
+        }
+
+        Assert.All(parts, static part => Assert.True(File.Exists(part)));
+    }
+
+    [Fact]
     public void CompressBatch_SkipExisting_LeavesExistingOutputsAlone()
     {
         string work = CreateTempDir("xiso_cli_batch");
@@ -639,6 +672,28 @@ public sealed class CliBatchConvertTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(isoDir, "a.1.iso")));
         Assert.True(File.Exists(Path.Combine(isoDir, "a.2.iso")));
+    }
+
+    [Fact]
+    public void SplitBatch_Overwrite_RemovesStaleHigherParts()
+    {
+        string work = CreateTempDir("xiso_cli_batch");
+        string isoDir = Path.Combine(work, "iso");
+        string iso = CreateIso(work, isoDir, "a");
+        string stale = Path.Combine(isoDir, "a.3.iso");
+        File.WriteAllText(stale, "stale part");
+
+        List<string> targets = [.. BatchConversion.SplitTargets(iso, Path.Combine(isoDir, "a"), 65_536, halves: true)];
+        Assert.Contains(targets, target => XisoPaths.AreSamePath(target, stale));
+
+        using (LogCapture capture = new())
+        {
+            Assert.Equal(0, Program.Main(["split", "--batch", isoDir, "--size", "half", "-y"]));
+            Assert.True(File.Exists(Path.Combine(isoDir, "a.1.iso")), capture.Output);
+            Assert.True(File.Exists(Path.Combine(isoDir, "a.2.iso")), capture.Output);
+        }
+
+        Assert.False(File.Exists(stale));
     }
 
     [Fact]

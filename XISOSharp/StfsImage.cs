@@ -95,7 +95,16 @@ public sealed class StfsImage : IXisoImage
     {
         ArgumentException.ThrowIfNullOrEmpty(path);
         XisoImageOptions opts = options ?? new XisoImageOptions();
-        return new StfsImage(path, StfsSharp.StfsFile.OpenPackage(path, opts.Share));
+        StfsPackage package = StfsSharp.StfsFile.OpenPackage(path, opts.Share);
+        try
+        {
+            return new StfsImage(path, package);
+        }
+        catch
+        {
+            package.Dispose();
+            throw;
+        }
     }
 
     /// <inheritdoc />
@@ -511,29 +520,51 @@ public sealed class StfsImage : IXisoImage
         if (!string.IsNullOrEmpty(directory))
             Directory.CreateDirectory(directory);
         CopyProgressState state = new(node, progress, cancellationToken);
-        using (FileStream output = new(destinationPath, FileMode.Create, FileAccess.Write, FileShare.None,
-                   65536, FileOptions.SequentialScan))
+        string tempPath = destinationPath + ".tmp-" + Guid.NewGuid().ToString("N");
+        bool committed = false;
+        try
         {
-            state.Output = output;
-            _package.ReadFileChunks(entry, state, static (s, buffer, offset, count) =>
+            using (FileStream output = new(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                       65536, FileOptions.SequentialScan))
             {
-                s.CancellationToken.ThrowIfCancellationRequested();
-                s.Output!.Write(buffer, offset, count);
-                s.Written += count;
-                s.Progress?.Report(new ProgressInfo(
-                    ProgressInfoType.FileProgress,
-                    Count: s.Node.Size,
-                    Path: s.Node.FullPath,
-                    Size: s.Written));
-            });
-            output.Flush();
-        }
+                state.Output = output;
+                _package.ReadFileChunks(entry, state, static (s, buffer, offset, count) =>
+                {
+                    s.CancellationToken.ThrowIfCancellationRequested();
+                    s.Output!.Write(buffer, offset, count);
+                    s.Written += count;
+                    s.Progress?.Report(new ProgressInfo(
+                        ProgressInfoType.FileProgress,
+                        Count: s.Node.Size,
+                        Path: s.Node.FullPath,
+                        Size: s.Written));
+                });
+                output.Flush();
+            }
 
-        if (state.Written != node.Size)
+            if (state.Written != node.Size)
+            {
+                throw new IOException(
+                    $"STFS file '{node.FullPath}' changed size while copying out " +
+                    $"(expected {node.Size} bytes, wrote {state.Written}).");
+            }
+
+            File.Move(tempPath, destinationPath, overwrite: true);
+            committed = true;
+        }
+        finally
         {
-            throw new IOException(
-                $"STFS file '{node.FullPath}' changed size while copying out " +
-                $"(expected {node.Size} bytes, wrote {state.Written}).");
+            if (!committed)
+            {
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Best-effort cleanup of a failed copy.
+                }
+            }
         }
 
         progress?.Report(new ProgressInfo(ProgressInfoType.FileAdded, Path: node.FullPath, Size: node.Size));

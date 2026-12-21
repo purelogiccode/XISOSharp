@@ -227,8 +227,9 @@ public static class XisoDat
         ct.ThrowIfCancellationRequested();
         XmlReaderSettings settings = new()
         {
-            // DATs are data-only XML: never process DTDs or external entities.
-            DtdProcessing = DtdProcessing.Prohibit,
+            // DATs are data-only XML: skip DOCTYPE declarations (common in
+            // Logiqx/No-Intro DATs) without resolving external DTDs/entities.
+            DtdProcessing = DtdProcessing.Ignore,
             XmlResolver = null,
             IgnoreComments = true,
             IgnoreProcessingInstructions = true,

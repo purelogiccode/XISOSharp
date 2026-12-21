@@ -96,11 +96,12 @@ public sealed record XisoValidationOptions
     public bool VerifySectorLayout { get; init; }
 
     /// <summary>
-    /// When <c>true</c> (together with <see cref="VerifySectorLayout"/>), compare
-    /// the internal free-sector gaps between the source and output image sides.
-    /// Leading/trailing free space outside the first/last allocated sector is
-    /// ignored so a Redump image and its extracted game-partition XISO compare
-    /// equal when their internal packing matches.
+    /// When <c>true</c>, compare the internal free-sector gaps between the
+    /// source and output image sides; may be set independently of
+    /// <see cref="VerifySectorLayout"/>. Leading/trailing free space outside
+    /// the first/last allocated sector is ignored so a Redump image and its
+    /// extracted game-partition XISO compare equal when their internal packing
+    /// matches.
     /// </summary>
     public bool VerifySectorGaps { get; init; }
 }

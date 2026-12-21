@@ -210,6 +210,11 @@ public sealed class GuiInProcessTests : IDisposable
         Assert.Equal(0, InProcessRunner.Run(new JoinJob(firstPart, joined, Overwrite: true)));
         Assert.Equal(1, InProcessRunner.Run(new SplitJob(iso, splitBase, "64K", Overwrite: false)));
         Assert.Equal(0, InProcessRunner.Run(new SplitJob(iso, splitBase, "64K", Overwrite: true)));
+
+        string stalePart = Path.Combine(Path.GetDirectoryName(splitBase)!, "game.3.iso");
+        File.WriteAllText(stalePart, "stale");
+        Assert.Equal(0, InProcessRunner.Run(new SplitJob(iso, splitBase, "1G", Overwrite: true)));
+        Assert.False(File.Exists(stalePart));
     }
 
     [Fact]

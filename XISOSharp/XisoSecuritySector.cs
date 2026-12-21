@@ -191,23 +191,23 @@ public static class XisoSecuritySector
         DateTimeOffset? creationTime = null;
         if (xgd == 1)
         {
-            creationRaw = BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(0x41F, 8));
+            creationRaw = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(0x41F, 8));
             creationTime = XisoDmi.DecodeFileTime(creationRaw, warnings, "Creation");
         }
 
         DateTimeOffset? certificateTime = null;
         if (xgd == 1)
         {
-            uint certRaw = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(0x4A7, 4));
+            uint certRaw = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x4A7, 4));
             certificateTime = XisoDmi.DecodeUnixTime(certRaw, warnings, "Certificate");
         }
 
-        ulong authoringRaw = BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(0x49F, 8));
+        ulong authoringRaw = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(0x49F, 8));
         DateTimeOffset? authoringTime = XisoDmi.DecodeFileTime(authoringRaw, warnings, "Authoring");
-        ulong masteringRaw = BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(0x5DF, 8));
+        ulong masteringRaw = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(0x5DF, 8));
         DateTimeOffset? masteringTime = XisoDmi.DecodeFileTime(masteringRaw, warnings, "Mastering");
         DateTimeOffset? masteringMarkerTime = null;
-        uint masteringMarker = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(0x5E7, 4));
+        uint masteringMarker = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(0x5E7, 4));
         if (masteringMarker != 0)
         {
             masteringMarkerTime = XisoDmi.DecodeUnixTime(masteringMarker, warnings, "Mastering marker");
@@ -637,17 +637,18 @@ public static class XisoSecuritySector
 
         for (int i = 0; i < 23; i++)
         {
+            int offset = RangeTableOffset + (i * 9);
             int matches = 0;
             for (int entry = 0; entry < entries.Count; entry++)
             {
-                if (data[0x661 + i + 1] == entries[entry].ChallengeId)
+                if (data[offset + 1] == entries[entry].ChallengeId)
                     matches++;
             }
 
             if (matches == 0) warnings.Add($"No matching response ID for range entry {i + 1}.");
             else if (matches > 1) warnings.Add($"More than one matching response ID for range entry {i + 1}.");
 
-            if (i >= 16 && data[0x661 + i] != 0 && (data[0x661 + i] & 0xF0) != 0xF0)
+            if (i >= 16 && data[offset] != 0 && (data[offset] & 0xF0) != 0xF0)
                 warnings.Add($"Unexpected Challenge ID in range table entry {i + 1}.");
         }
     }
@@ -748,8 +749,9 @@ public static class XisoSecuritySector
             }
         }
 
-        bool isKreonSs = data[555] == 0 && data[556] == 0 && data[564] == 0 && data[565] == 0 &&
-                         data[573] == 0 && data[574] == 0 && data[582] == 0 && data[583] == 0;
+        bool isKreonSs = effective == 3 ||
+                         (data[555] == 0 && data[556] == 0 && data[564] == 0 && data[565] == 0 &&
+                          data[573] == 0 && data[574] == 0 && data[582] == 0 && data[583] == 0);
         foreach (SecurityResponseEntry responseEntry in responses)
         {
             foreach (Xgd2ChallengeEntry challenge in challenges)
@@ -784,11 +786,11 @@ public static class XisoSecuritySector
                         warnings.Add("Invalid angle (>359deg) in challenge.");
                     if (effective != 3 && (responseEntry.Angle > 359 || responseEntry.Angle2 > 359))
                         warnings.Add("Invalid angle (>359deg) in response.");
-                    int angleDiff = Math.Abs(((responseEntry.Angle - challenge.Angle + 180) % 360) - 180);
+                    int angleDiff = AngleDistance(responseEntry.Angle, challenge.Angle);
                     if (!zeroedAngles && angleDiff > 9)
                         warnings.Add($"Angle {responseEntry.Angle} varies significantly from expected {challenge.Angle}.");
-                    int angle2Diff = Math.Abs(((responseEntry.Angle2 - challenge.Angle + 180) % 360) - 180);
-                    if (!zeroedAngles && (effective != 2 || !isKreonSs) && angle2Diff > 9)
+                    int angle2Diff = AngleDistance(responseEntry.Angle2, challenge.Angle);
+                    if (!zeroedAngles && effective != 3 && (effective != 2 || !isKreonSs) && angle2Diff > 9)
                         warnings.Add($"Angle2 {responseEntry.Angle2} varies significantly from expected {challenge.Angle}.");
                     if (responseEntry.Angle != responseEntry.Angle2 && responseEntry.Angle == 0 &&
                         responseEntry.Angle2 == 359)
@@ -825,6 +827,14 @@ public static class XisoSecuritySector
                 }
             }
         }
+    }
+
+    private static int AngleDistance(int responseAngle, int challengeAngle)
+    {
+        int delta = (responseAngle - challengeAngle) % 360;
+        if (delta < 0)
+            delta += 360;
+        return delta > 180 ? 360 - delta : delta;
     }
 
     private static byte[] DecryptChallengeTable(byte[] data)

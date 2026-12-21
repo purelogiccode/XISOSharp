@@ -1349,6 +1349,13 @@ public static class XisoZarchive
             if (removeUpdate && IsSystemUpdateEntry(entry))
                 continue;
 
+            if (string.IsNullOrEmpty(entry.Name) || entry.Name is "." or ".." ||
+                entry.Name.IndexOfAny(['/', '\\', '\0']) >= 0)
+            {
+                throw new InvalidDataException(
+                    $"Unsafe ZArchive entry name '{entry.Name}' under '{parent}'.");
+            }
+
             string path = parent + "/" + entry.Name;
             entries.Add(new ZarEntry(path, entry.IsDirectory, entry.Size));
             if (entry.IsDirectory)

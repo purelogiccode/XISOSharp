@@ -392,15 +392,16 @@ public static class Logger
     {
         bool quiet = Quiet;
         bool realQuiet = RealQuiet;
-        XisoLogScope.ScopeState? scope = XisoLogScope.Current;
-        if (scope is not null)
+        XisoLogScope.ScopeState? sinkScope =
+            XisoLogScope.ResolveSinkScope(XisoLogScope.Current);
+        if (sinkScope is { Sink: { } sink })
         {
-            if (scope.Sink is { } sink && !quiet && !realQuiet)
+            if (!quiet && !realQuiet)
             {
                 WriteScoped(sink.Log, message, args);
             }
 
-            if (scope.SuppressStaticOutput)
+            if (sinkScope.SuppressStaticOutput)
             {
                 return;
             }
@@ -429,15 +430,16 @@ public static class Logger
     {
         bool quiet = Quiet;
         bool realQuiet = RealQuiet;
-        XisoLogScope.ScopeState? scope = XisoLogScope.Current;
-        if (scope is not null)
+        XisoLogScope.ScopeState? sinkScope =
+            XisoLogScope.ResolveSinkScope(XisoLogScope.Current);
+        if (sinkScope is { Sink: { } sink })
         {
-            if (scope.Sink is { } sink && !quiet && !realQuiet)
+            if (!quiet && !realQuiet)
             {
                 WriteScoped(sink.Log, message, Array.Empty<object?>());
             }
 
-            if (scope.SuppressStaticOutput)
+            if (sinkScope.SuppressStaticOutput)
             {
                 return;
             }
@@ -455,15 +457,12 @@ public static class Logger
     /// <param name="message">The diagnostic message.</param>
     public static void LogDebug(string message)
     {
-        XisoLogScope.ScopeState? scope = XisoLogScope.Current;
-        if (scope is not null)
+        XisoLogScope.ScopeState? sinkScope =
+            XisoLogScope.ResolveSinkScope(XisoLogScope.Current);
+        if (sinkScope is { Sink: { } sink })
         {
-            if (scope.Sink is { } sink)
-            {
-                WriteScoped(sink.LogDebug, message, Array.Empty<object?>());
-            }
-
-            if (scope.SuppressStaticOutput) return;
+            WriteScoped(sink.LogDebug, message, Array.Empty<object?>());
+            if (sinkScope.SuppressStaticOutput) return;
         }
 
         Forward(ForwardDebug, message, Array.Empty<object?>());
@@ -476,15 +475,12 @@ public static class Logger
     /// <param name="message">The warning message.</param>
     public static void LogWarn(string message)
     {
-        XisoLogScope.ScopeState? scope = XisoLogScope.Current;
-        if (scope is not null)
+        XisoLogScope.ScopeState? sinkScope =
+            XisoLogScope.ResolveSinkScope(XisoLogScope.Current);
+        if (sinkScope is { Sink: { } sink })
         {
-            if (scope.Sink is { } sink)
-            {
-                WriteScoped(sink.LogWarning, message, Array.Empty<object?>());
-            }
-
-            if (scope.SuppressStaticOutput) return;
+            WriteScoped(sink.LogWarning, message, Array.Empty<object?>());
+            if (sinkScope.SuppressStaticOutput) return;
         }
 
         Forward(ForwardWarning, message, Array.Empty<object?>());
@@ -496,22 +492,20 @@ public static class Logger
     /// </summary>
     public static void Flush()
     {
-        XisoLogScope.ScopeState? scope = XisoLogScope.Current;
-        if (scope is not null)
+        XisoLogScope.ScopeState? sinkScope =
+            XisoLogScope.ResolveSinkScope(XisoLogScope.Current);
+        if (sinkScope is { Sink: { } sink })
         {
-            if (scope.Sink is { } sink)
+            try
             {
-                try
-                {
-                    sink.Flush();
-                }
-                catch
-                {
-                    // Per-call sinks must not break library output.
-                }
+                sink.Flush();
+            }
+            catch
+            {
+                // Per-call sinks must not break library output.
             }
 
-            if (scope.SuppressStaticOutput) return;
+            if (sinkScope.SuppressStaticOutput) return;
         }
 
         if (!Quiet && !RealQuiet) InfoWriter.Flush();
@@ -526,15 +520,16 @@ public static class Logger
     public static void LogErr(string message, params object?[] args)
     {
         bool realQuiet = RealQuiet;
-        XisoLogScope.ScopeState? scope = XisoLogScope.Current;
-        if (scope is not null)
+        XisoLogScope.ScopeState? sinkScope =
+            XisoLogScope.ResolveSinkScope(XisoLogScope.Current);
+        if (sinkScope is { Sink: { } sink })
         {
-            if (scope.Sink is { } sink && !realQuiet)
+            if (!realQuiet)
             {
                 WriteScoped(sink.LogError, message, args);
             }
 
-            if (scope.SuppressStaticOutput) return;
+            if (sinkScope.SuppressStaticOutput) return;
         }
 
         if (!realQuiet)

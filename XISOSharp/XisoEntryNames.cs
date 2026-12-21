@@ -199,17 +199,24 @@ internal static class XisoEntryNames
             return name;
         }
 
-        int dot = name.LastIndexOf('.');
-        bool hasExtension = dot > 0 && dot < name.Length - 1;
-        string stem = hasExtension ? name[..dot] : name;
-        string extension = hasExtension ? name[dot..] : string.Empty;
+        string baseName = name.Length <= MaxHostFileNameLength ? name : name[..MaxHostFileNameLength];
+        int dot = baseName.LastIndexOf('.');
+        bool hasExtension = dot > 0 && dot < baseName.Length - 1;
+        string stem = hasExtension ? baseName[..dot] : baseName;
+        string extension = hasExtension ? baseName[dot..] : string.Empty;
 
         for (int index = 1; ; index++)
         {
             string suffix = "~" + index.ToString(CultureInfo.InvariantCulture);
-            int maxStemLength = Math.Max(1, MaxHostFileNameLength - suffix.Length - extension.Length);
-            string candidate = (stem.Length > maxStemLength ? stem[..maxStemLength] : stem) + suffix + extension;
-            if (usedNames.Add(candidate))
+            int suffixBudget = MaxHostFileNameLength - suffix.Length;
+            int extensionLimit = Math.Max(0, suffixBudget - 1);
+            string effectiveExtension = extension.Length <= extensionLimit
+                ? extension
+                : extension[..extensionLimit];
+            int maxStemLength = Math.Max(1, suffixBudget - effectiveExtension.Length);
+            string candidate = (stem.Length > maxStemLength ? stem[..maxStemLength] : stem) +
+                               suffix + effectiveExtension;
+            if (candidate.Length <= MaxHostFileNameLength && usedNames.Add(candidate))
             {
                 return candidate;
             }

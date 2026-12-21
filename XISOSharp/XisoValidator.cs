@@ -332,20 +332,34 @@ public static class XisoValidator
                 });
             }
 
-            if (options.ExpectedVolumeFileTime is { } expected &&
-                outputVolume is { IsValid: true } &&
-                outputVolume.FileTimeRaw != expected)
+            if (options.ExpectedVolumeFileTime is { } expected)
             {
-                issues.Add(new ValidationIssue(
-                    ValidationIssueType.VolumeTimestampMismatch,
-                    "/",
-                    0,
-                    0,
-                    null,
-                    null)
+                if (outputVolume is not { IsValid: true })
                 {
-                    Detail = $"expected 0x{expected:X16}, output 0x{outputVolume.FileTimeRaw:X16}",
-                });
+                    issues.Add(new ValidationIssue(
+                        ValidationIssueType.VolumeTimestampMismatch,
+                        "/",
+                        0,
+                        0,
+                        null,
+                        null)
+                    {
+                        Detail = $"expected 0x{expected:X16}, output has no valid volume descriptor",
+                    });
+                }
+                else if (outputVolume.FileTimeRaw != expected)
+                {
+                    issues.Add(new ValidationIssue(
+                        ValidationIssueType.VolumeTimestampMismatch,
+                        "/",
+                        0,
+                        0,
+                        null,
+                        null)
+                    {
+                        Detail = $"expected 0x{expected:X16}, output 0x{outputVolume.FileTimeRaw:X16}",
+                    });
+                }
             }
         }
 
@@ -353,28 +367,28 @@ public static class XisoValidator
         {
             AddSectorLayoutOverlapIssues(sourceSide, "source", issues);
             AddSectorLayoutOverlapIssues(outputSide, "output", issues);
+        }
 
-            if (options.VerifySectorGaps)
+        if (options.VerifySectorGaps)
+        {
+            SectorLayout? sourceLayout = sourceSide.GetLayout();
+            SectorLayout? outputLayout = outputSide.GetLayout();
+            if (sourceLayout is not null && outputLayout is not null)
             {
-                SectorLayout? sourceLayout = sourceSide.GetLayout();
-                SectorLayout? outputLayout = outputSide.GetLayout();
-                if (sourceLayout is not null && outputLayout is not null)
+                List<(long Start, long Count)> sourceGaps = GetInternalGaps(sourceLayout);
+                List<(long Start, long Count)> outputGaps = GetInternalGaps(outputLayout);
+                if (!sourceGaps.SequenceEqual(outputGaps))
                 {
-                    List<(long Start, long Count)> sourceGaps = GetInternalGaps(sourceLayout);
-                    List<(long Start, long Count)> outputGaps = GetInternalGaps(outputLayout);
-                    if (!sourceGaps.SequenceEqual(outputGaps))
+                    issues.Add(new ValidationIssue(
+                        ValidationIssueType.SectorLayoutGapMismatch,
+                        "/",
+                        0,
+                        0,
+                        null,
+                        null)
                     {
-                        issues.Add(new ValidationIssue(
-                            ValidationIssueType.SectorLayoutGapMismatch,
-                            "/",
-                            0,
-                            0,
-                            null,
-                            null)
-                        {
-                            Detail = $"source gaps: {FormatGaps(sourceGaps)}; output gaps: {FormatGaps(outputGaps)}",
-                        });
-                    }
+                        Detail = $"source gaps: {FormatGaps(sourceGaps)}; output gaps: {FormatGaps(outputGaps)}",
+                    });
                 }
             }
         }

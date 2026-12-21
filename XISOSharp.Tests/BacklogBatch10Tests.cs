@@ -430,6 +430,26 @@ public sealed class BacklogBatch10Tests : IDisposable
     }
 
     [Fact]
+    public void Iso9660Info_UnexpectedPrimaryAndSupplementaryVersions_Warn()
+    {
+        string work = CreateTempDir("xiso_iso9660_versions");
+        string iso = CreateSyntheticIso9660(work, "versions.iso");
+        byte[] image = File.ReadAllBytes(iso);
+        image[(17 * Constants.SectorSize) + 6] = 2;
+        image[(18 * Constants.SectorSize) + 6] = 3;
+        File.WriteAllBytes(iso, image);
+
+        Iso9660ImageInfo info = XisoIso9660.Read(iso);
+
+        Assert.Equal(17, info.Primary?.Sector);
+        Assert.Equal(18, info.Supplementary?.Sector);
+        Assert.Contains(info.Warnings, w => w.Contains(
+            "Primary volume descriptor at sector 17 has unexpected version 2", StringComparison.Ordinal));
+        Assert.Contains(info.Warnings, w => w.Contains(
+            "Supplementary volume descriptor at sector 18 has unexpected version 3", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void Iso9660Info_NoDescriptors_IsNamedError()
     {
         string work = CreateTempDir("xiso_iso9660_bad");

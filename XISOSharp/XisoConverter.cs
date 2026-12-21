@@ -100,6 +100,8 @@ public static class XisoConverter
 
         ValidateOutputOptions(options, outputFormat);
 
+        using IDisposable logScope = XisoLogScope.Begin(MergeLogOptions(options));
+
         string? outputDirectory = Path.GetDirectoryName(fullOutput);
         if (!string.IsNullOrEmpty(outputDirectory))
             Directory.CreateDirectory(outputDirectory);
@@ -161,6 +163,7 @@ public static class XisoConverter
         options ??= new XisoConversionOptions();
         ValidateOptions(options);
         ValidateOutputOptions(options, outputFormat);
+        using IDisposable logScope = XisoLogScope.Begin(MergeLogOptions(options));
         ConvertSectorStream(sourceImageStream, sourceName, outputStream, outputFormat, options);
     }
 
@@ -201,7 +204,8 @@ public static class XisoConverter
                 quiet: IsQuiet(options),
                 ct: options.CancellationToken,
                 compressor: options.ZarCompressor,
-                progress: options.ZarProgress);
+                progress: options.ZarProgress,
+                log: MergeLogOptions(options));
             if (!created)
                 throw new IOException($"Failed to create ZArchive output for '{sourceName}'.");
             output.Seek(0, SeekOrigin.End);
@@ -236,7 +240,8 @@ public static class XisoConverter
                 quiet: IsQuiet(options),
                 ct: options.CancellationToken,
                 compressor: options.ZarCompressor,
-                progress: options.ZarProgress);
+                progress: options.ZarProgress,
+                log: MergeLogOptions(options));
             if (!created)
                 throw new IOException($"Failed to create ZArchive output for '{packagePath}'.");
             return;
@@ -314,6 +319,7 @@ public static class XisoConverter
         source.Seek(0, SeekOrigin.Begin);
         output.Seek(0, SeekOrigin.Begin);
         output.SetLength(0);
+        XisoLogOptions? log = MergeLogOptions(options);
         if (format == XisoConversionFormat.Ciso)
         {
             CisoWriter.CompressStream(
@@ -323,7 +329,8 @@ public static class XisoConverter
                 options.CisoVersion,
                 options.Jobs,
                 options.Progress,
-                options.CancellationToken);
+                options.CancellationToken,
+                log);
         }
         else if (format == XisoConversionFormat.Cci)
         {
@@ -333,7 +340,8 @@ public static class XisoConverter
                 options.CciLevel,
                 options.Jobs,
                 options.Progress,
-                options.CancellationToken);
+                options.CancellationToken,
+                log);
         }
         else
         {

@@ -427,6 +427,28 @@ public sealed class ArchitectureHardeningBatchTests : IDisposable
     }
 
     [Fact]
+    public void StfsImage_CopyOut_CancellationLeavesNoPartialOrTempFile()
+    {
+        string work = CreateTempDir("xiso_stfs_cancel_copy");
+        string packagePath = Path.Combine(work, "package");
+        byte[] payload = PatternStream.Generate((1024 * 1024) + 123);
+        SyntheticStfsPackage.Create(packagePath, [
+            new SyntheticStfsFile("data/large.bin", payload),
+        ]);
+
+        using StfsImage image = StfsImage.Open(packagePath);
+        string destination = Path.Combine(work, "out.bin");
+        using CancellationTokenSource cts = new();
+
+        Assert.ThrowsAny<OperationCanceledException>(() =>
+            image.CopyOut("/data/large.bin", destination,
+                progress: new CancelAfterFileProgress(cts), cancellationToken: cts.Token));
+
+        Assert.False(File.Exists(destination));
+        Assert.Empty(Directory.GetFiles(work, "out.bin*"));
+    }
+
+    [Fact]
     public void CopyIn_LargeHostFile_UsesBoundedAllocation()
     {
         string iso = CreateSimpleIso("xiso_copyin_alloc");
@@ -689,6 +711,15 @@ public sealed class ArchitectureHardeningBatchTests : IDisposable
     /// Allocation-free synthetic stream (seekable or forward-only) used to prove
     /// stream copy-in does not buffer the whole source in memory.
     /// </summary>
+    private sealed class CancelAfterFileProgress(CancellationTokenSource cts) : IProgress<ProgressInfo>
+    {
+        public void Report(ProgressInfo value)
+        {
+            if (value.Type == ProgressInfoType.FileProgress)
+                cts.Cancel();
+        }
+    }
+
     private sealed class PatternStream(int length, bool seekable) : Stream
     {
         private long _position;

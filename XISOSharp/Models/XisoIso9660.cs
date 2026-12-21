@@ -181,7 +181,7 @@ public sealed record Iso9660VolumePartitionDescriptor(
 /// <summary>
 /// One descriptor in an ISO9660 volume descriptor sequence.
 /// </summary>
-/// <param name="Sector">Logical sector relative to the start of the volume (the sequence normally starts at sector 16).</param>
+/// <param name="Sector">Logical 2048-byte sector within the source stream where the descriptor was found (includes <c>baseSector</c>; with no base offset the sequence starts at sector 16).</param>
 /// <param name="ByteOffset">Absolute byte offset of the descriptor within the source stream.</param>
 /// <param name="TypeCode">Raw volume descriptor type byte.</param>
 /// <param name="Kind">Classified descriptor kind.</param>

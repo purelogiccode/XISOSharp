@@ -189,6 +189,35 @@ public sealed class PerCallLoggingTests : IDisposable
     }
 
     [Fact]
+    public void NestedPolicyOnlyScope_InheritsOuterSinkAndSuppression()
+    {
+        StringWriter staticOut = new();
+        Logger.Out = staticOut;
+        Logger.Error = staticOut;
+        Logger.Quiet = false;
+        Logger.RealQuiet = false;
+
+        RecordingSink outer = new();
+        using (XisoLogScope.Begin(new XisoLogOptions { Sink = outer }))
+        using (XisoLogScope.Begin(new XisoLogOptions { MediaEnable = false }))
+        {
+            Logger.LogLine("policy-only-line");
+            Logger.Log("policy-only-format {0}", 7);
+            Logger.LogErr("policy-only-error");
+            Logger.LogDebug("policy-only-debug");
+            Logger.LogWarn("policy-only-warning");
+            Logger.Flush();
+        }
+
+        Assert.Contains("policy-only-line", outer.Info, StringComparer.Ordinal);
+        Assert.Contains("policy-only-format 7", outer.Info, StringComparer.Ordinal);
+        Assert.Contains("policy-only-error", outer.Errors, StringComparer.Ordinal);
+        Assert.Contains("policy-only-debug", outer.Debug, StringComparer.Ordinal);
+        Assert.Contains("policy-only-warning", outer.Warnings, StringComparer.Ordinal);
+        Assert.Equal(string.Empty, staticOut.ToString());
+    }
+
+    [Fact]
     public void ThrowingSink_DoesNotBreakTheOperation()
     {
         string work = CreateTempDir();

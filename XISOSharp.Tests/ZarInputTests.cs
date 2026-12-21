@@ -118,6 +118,31 @@ public sealed class ZarInputTests : IDisposable
     }
 
     [Fact]
+    public void Zar_UnsafeEntryNames_AreRejected()
+    {
+        string work = CreateTempDir("xiso_zar_unsafe");
+        string zar = Path.Combine(work, "unsafe.zar");
+        using (FileStream output = File.Create(zar))
+        using (ZArchiveWriter writer = new(output))
+        {
+            Assert.True(writer.StartNewFile(".."));
+            writer.AppendData("evil"u8);
+            writer.Finalize();
+        }
+
+        InvalidDataException listError = Assert.Throws<InvalidDataException>(() =>
+            XisoZarchive.ListZar(zar));
+        Assert.Contains("Unsafe ZArchive entry name", listError.Message, StringComparison.Ordinal);
+
+        string extracted = Path.Combine(work, "extracted");
+        InvalidDataException extractError = Assert.Throws<InvalidDataException>(() =>
+            XisoZarchive.ExtractZar(zar, extracted));
+        Assert.Contains("invalid", extractError.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(Directory.Exists(extracted) &&
+                     Directory.EnumerateFiles(extracted, "*", SearchOption.AllDirectories).Any());
+    }
+
+    [Fact]
     public void ZarChecksum_MatchesIsoChecksum()
     {
         string work = CreateTempDir("xiso_zar");

@@ -103,7 +103,8 @@ Highlights:
 | Public GOD adapter/factories and `StfsFile` container-helper reuse (`GodVolumeBlockDevice` path/`GodVolume` factories, `OpenGodBlockDevice`/`OpenBlockDevice`, GOD/STFS detection) | `StfsContainerHelpersTests.cs`, `GodBlockDeviceTests.cs` |
 | CLI conversion FILETIME parity and GUI-01 safety/policy options | `CliConversionFileTimeTests.cs`, `BacklogBatch5Tests.cs`, `CliCommandsTests.cs`, `MainViewModelTests.cs` |
 | Direct container/STFS conversion pipelines (`INP-05`) | `XisoConverterTests.cs`, `CliConvertPipelineTests.cs` |
-| Per-operation log/policy isolation (`FIX-02`) | `PerOperationOptionsTests.cs` |
+| Per-operation log/policy isolation (`FIX-02`; nested policy-only scopes inherit the outer sink/suppression) | `PerOperationOptionsTests.cs`, `PerCallLoggingTests.cs` |
+| Post-2.2.1 review regressions (XGD1 SS little-endian timestamps/range challenge IDs, XGD2 angle wrap, name-collision truncation, symlink copy-in lengths, independent gap validation/missing-output volume timestamp, DAT DOCTYPE, ISO9660 descriptor versions, unsafe ZAR names, non-seekable join/hash inputs, nested log scopes, converter log routing, stale split parts, split-CCI trailing-part resume, SS transform JSON ordering) | `DiscMetadataTests.cs`, `ValidationSidecarBatchTests.cs`, `XisoNameRulesTests.cs`, `XisoSymlinkTests.cs`, `XisoDatTests.cs`, `BacklogBatch10Tests.cs`, `ZarInputTests.cs`, `XisoSplitTests.cs`, `ApiStreamBatch9Tests.cs`, `PerCallLoggingTests.cs`, `XisoConverterTests.cs`, `CliBatchConvertTests.cs`, `GuiInProcessTests.cs` |
 
 Conventions:
 

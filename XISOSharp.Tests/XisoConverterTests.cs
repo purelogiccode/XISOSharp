@@ -1,3 +1,4 @@
+using XISOSharp.Logging;
 using XISOSharp.Models;
 using XISOSharp.TestDataGenerator;
 
@@ -279,6 +280,67 @@ public sealed class XisoConverterTests : IDisposable
             }).Passed);
     }
 
+    [Fact]
+    public void Convert_LogOption_RoutesPackAndRewriteLogsWithoutStaticLeak()
+    {
+        string work = CreateTempDir("xiso_converter_log");
+        string sourceDir = CreateSource(work);
+        string iso = CreateIso(sourceDir, Path.Combine(work, "base.iso"));
+        StringWriter staticOut = new();
+        StringWriter staticErr = new();
+        TextWriter savedOut = Logger.Out;
+        TextWriter savedErr = Logger.Error;
+        bool savedQuiet = Logger.Quiet;
+        bool savedRealQuiet = Logger.RealQuiet;
+        Logger.Out = staticOut;
+        Logger.Error = staticErr;
+        Logger.Quiet = false;
+        Logger.RealQuiet = false;
+        try
+        {
+            string packagePath = Path.Combine(work, "package");
+            SyntheticStfsPackage.Create(packagePath, [
+                new SyntheticStfsFile("default.xex", [1, 2, 3]),
+                new SyntheticStfsFile("data/payload.bin", CreatePayload(30000)),
+            ], titleName: "Sink STFS");
+
+            RecordingSink zarSink = new();
+            XisoConverter.Convert(packagePath, Path.Combine(work, "direct.zar"), XisoConversionFormat.Zar,
+                new XisoConversionOptions
+                {
+                    Log = new XisoLogOptions { Sink = zarSink, Quiet = false },
+                });
+            Assert.Contains(zarSink.Info, static m => m.Contains("Writing ZArchive", StringComparison.Ordinal));
+
+            RecordingSink rewriteSink = new();
+            XisoConverter.Convert(iso, Path.Combine(work, "rewritten.iso"), XisoConversionFormat.Iso,
+                new XisoConversionOptions
+                {
+                    FileTime = 0,
+                    Log = new XisoLogOptions { Sink = rewriteSink, Quiet = false },
+                });
+            Assert.NotEmpty(rewriteSink.Info);
+
+            RecordingSink csoSink = new();
+            XisoConverter.Convert(iso, Path.Combine(work, "compressed.cso"), XisoConversionFormat.Ciso,
+                new XisoConversionOptions
+                {
+                    Log = new XisoLogOptions { Sink = csoSink, Quiet = true },
+                });
+            Assert.Empty(csoSink.Info);
+
+            Assert.Equal(string.Empty, staticOut.ToString());
+            Assert.Equal(string.Empty, staticErr.ToString());
+        }
+        finally
+        {
+            Logger.Out = savedOut;
+            Logger.Error = savedErr;
+            Logger.Quiet = savedQuiet;
+            Logger.RealQuiet = savedRealQuiet;
+        }
+    }
+
     private string CreateTempDir(string prefix)
     {
         string dir = Path.Combine(Path.GetTempPath(), $"{prefix}_{Guid.NewGuid():N}");
@@ -326,4 +388,23 @@ public sealed class XisoConverterTests : IDisposable
         XisoConversionFormat.Zar => "zar",
         _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),
     };
+
+    private sealed class RecordingSink : IXisoLogger
+    {
+        internal List<string> Info { get; } = [];
+
+        public void Log(string message) => Info.Add(message);
+
+        public void LogWarning(string message)
+        {
+        }
+
+        public void LogError(string message)
+        {
+        }
+
+        public void LogDebug(string message)
+        {
+        }
+    }
 }

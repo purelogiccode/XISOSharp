@@ -6022,6 +6022,7 @@ internal static class Program
                 string name = Path.GetFileName(candidate);
                 if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!name.EndsWith(extension, StringComparison.OrdinalIgnoreCase)) continue;
+                if (name.Length <= prefix.Length + extension.Length) continue;
 
                 string digits = name[prefix.Length..^extension.Length];
                 if (!int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
@@ -6123,7 +6124,37 @@ internal static class Program
             validation.Requested
                 ? (source, output) => CliValidation.Run(validation, source,
                     split ? SplitPartPath(output, cci ? ".cci" : ".cso", 1) : output)
-                : null);
+                : null,
+            split && cci ? IsCompleteCciSplit : null);
+    }
+
+    /// <summary>
+    /// Returns true when an existing split CCI set beside <paramref name="outputBase"/>
+    /// covers the full logical source length. CCISharp headers only describe each
+    /// part's own sectors, so a missing trailing part is detected by comparing the
+    /// combined existing length with the probed source image length.
+    /// </summary>
+    private static bool IsCompleteCciSplit(string sourcePath, string outputBase)
+    {
+        if (!XisoImageSource.TryDetect(sourcePath, out XisoImageSourceInfo? sourceInfo) ||
+            sourceInfo is null)
+        {
+            return true;
+        }
+
+        string firstPart = SplitPartPath(outputBase, ".cci", 1);
+        if (!File.Exists(firstPart))
+        {
+            return false;
+        }
+
+        if (!XisoImageSource.TryDetect(firstPart, out XisoImageSourceInfo? existingInfo) ||
+            existingInfo is null || existingInfo.Format != XisoImageFormat.SplitCci)
+        {
+            return false;
+        }
+
+        return existingInfo.Length == sourceInfo.Length;
     }
 
     private static IReadOnlyList<string> ContainerSplitTargets(string output, string extension, long? splitBytes)
@@ -9539,7 +9570,8 @@ internal static class Program
 
             return 0;
         }
-        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException)
+        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or
+                                       UnauthorizedAccessException)
         {
             Logger.LogErr($"Error reading disc layout from {source}: {ex.Message}\n");
             return 1;
@@ -10093,6 +10125,12 @@ internal static class Program
             }
         }
 
+        if (assumeYes && assumeNo)
+        {
+            Logger.LogErr("[ERROR] Cannot use both --no (-n) and --yes (-y)\n");
+            return 1;
+        }
+
         if (inputs.Count == 0)
         {
             Logger.LogErr($"Error: {verb} requires at least one file\n");
@@ -10136,15 +10174,14 @@ internal static class Program
                     _ => XisoSecuritySector.Rebuild(original),
                 };
 
-                if (json)
-                {
-                    WriteJson(new JsonSsTransform(1, verb, input, dryRun ? null : target, dryRun,
-                        Written: !dryRun, original.Length, transformed.Length));
-                }
-
                 if (dryRun)
                 {
-                    if (!json)
+                    if (json)
+                    {
+                        WriteJson(new JsonSsTransform(1, verb, input, null, DryRun: true,
+                            Written: false, original.Length, transformed.Length));
+                    }
+                    else
                     {
                         Logger.Log($"Dry run: would {verb} {input} -> {target} ({original.Length} -> {transformed.Length} bytes)\n");
                     }
@@ -10201,7 +10238,12 @@ internal static class Program
                     throw;
                 }
 
-                if (!json)
+                if (json)
+                {
+                    WriteJson(new JsonSsTransform(1, verb, input, target, DryRun: false,
+                        Written: true, original.Length, transformed.Length));
+                }
+                else
                 {
                     Logger.Log(
                         $"{verb}: {input} -> {target} ({original.Length} -> {transformed.Length} bytes)" +
@@ -10840,42 +10882,59 @@ internal static class Program
     }
 
     /// <summary>
-    /// CLI-008: the part paths a split of <paramref name="iso"/> would write
-    /// (same layout math as <see cref="XisoSplitter"/>), filtered to the ones
-    /// that already exist. Empty when the source cannot be probed — the split
-    /// call itself then reports the real error and nothing is deleted.
+    /// CLI-008: every existing numbered part path for <paramref name="splitBase"/>
+    /// (<c>base.1.iso</c>, <c>base.2.iso</c>, including stale parts beyond the
+    /// count the current split would produce). Empty when the source cannot be
+    /// probed - the split call itself then reports the real error and nothing
+    /// is deleted.
     /// </summary>
-    private static List<string> FindExistingSplitParts(string iso, string splitBase, long partSize, bool halves)
+    private static List<string> FindExistingSplitParts(string iso, string splitBase)
     {
-        List<string> existing = new();
+        List<string> existing = [];
         try
         {
             if (!File.Exists(iso) || !XisoReader.GetVolumeInfo(iso).IsValid)
                 return existing;
-            long length = new FileInfo(iso).Length;
-            if (length <= 0)
-                return existing;
-            long chunk;
-            if (halves)
+
+            string fullBase = Path.GetFullPath(splitBase);
+            if (fullBase.EndsWith(".iso", StringComparison.OrdinalIgnoreCase))
             {
-                long cut = (((length + 1) / 2) + Constants.SectorSize - 1) / Constants.SectorSize *
-                           Constants.SectorSize;
-                chunk = cut <= 0 || cut >= length ? length : cut;
-            }
-            else
-            {
-                chunk = (partSize / Constants.SectorSize) * Constants.SectorSize;
-                if (chunk <= 0)
-                    return existing;
+                fullBase = fullBase[..^4];
             }
 
-            int partCount = (int)Math.Min(int.MaxValue, ((length - 1) / chunk) + 1);
-            for (int i = 0; i < partCount; i++)
+            string directory = Path.GetDirectoryName(fullBase) ?? ".";
+            string stem = Path.GetFileName(fullBase);
+            if (stem.Length == 0)
+                return existing;
+
+            string prefix = stem + ".";
+            const string extension = ".iso";
+            List<(int Index, string Path)> found = [];
+            foreach (string candidate in Directory.EnumerateFiles(directory))
             {
-                string part = XisoSplitter.PartPath(splitBase, i);
-                if (File.Exists(part))
-                    existing.Add(part);
+                string name = Path.GetFileName(candidate);
+                if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                    !name.EndsWith(extension, StringComparison.OrdinalIgnoreCase) ||
+                    name.Length <= prefix.Length + extension.Length)
+                {
+                    continue;
+                }
+
+                string digits = name[prefix.Length..^extension.Length];
+                if (digits.Length == 0 || digits[0] == '0' ||
+                    !int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int index) ||
+                    index < 1)
+                {
+                    continue;
+                }
+
+                found.Add((index, candidate));
             }
+
+            found.Sort(static (a, b) => a.Index != b.Index
+                ? a.Index.CompareTo(b.Index)
+                : StringComparer.OrdinalIgnoreCase.Compare(a.Path, b.Path));
+            existing.AddRange(found.Select(static item => item.Path));
         }
         catch
         {
@@ -11492,7 +11551,7 @@ internal static class Program
                                        Path.GetFileNameWithoutExtension(iso));
                 // CLI-008: prompt before clobbering existing parts (-y deletes the
                 // confirmed colliders first, -n/refusal skips the image).
-                List<string> collisions = FindExistingSplitParts(iso, splitBase, partSize, halves);
+                List<string> collisions = FindExistingSplitParts(iso, splitBase);
                 bool refused = false;
                 foreach (string collider in collisions)
                 {

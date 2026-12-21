@@ -119,6 +119,19 @@ public sealed class XisoFileShareTests : IDisposable
     }
 
     [Fact]
+    public void Zar_ShareReadWrite_TryDetectOpensWhileWriterHoldsArchive()
+    {
+        string iso = CreateIso();
+        string zar = Path.Combine(Path.GetDirectoryName(iso)!, "game.zar");
+        Assert.True(XisoZarchive.CreateZar(iso, zar, quiet: true));
+
+        using FileStream writer = HoldWriterHandle(zar);
+        Assert.True(XisoImageSource.TryDetect(zar, FileShare.ReadWrite, out XisoImageSourceInfo? info));
+        Assert.NotNull(info);
+        Assert.Equal(XisoImageFormat.Zar, info.Format);
+    }
+
+    [Fact]
     public void Ciso_ShareReadWrite_OpensWhileWriterHoldsContainer()
     {
         string iso = CreateIso();

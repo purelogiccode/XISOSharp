@@ -1,4 +1,5 @@
 using XISOSharp.Cli;
+using XISOSharp.Models;
 
 namespace XISOSharp.Tests;
 
@@ -232,6 +233,45 @@ public sealed class XisoNameRulesTests : IDisposable
         Assert.Equal(0, exit);
         Assert.Contains("42", error, StringComparison.Ordinal);
         Assert.True(File.Exists(skeleton));
+    }
+
+    [Fact]
+    public void MakeUniqueCreateComponent_TruncatesBaseAndLongExtensionToLimit()
+    {
+        string longExtension = "a." + new string('b', 40);
+        Assert.Equal(42, longExtension.Length);
+        HashSet<string> used = new(StringComparer.OrdinalIgnoreCase) { longExtension };
+
+        string unique = XisoNameRules.MakeUniqueCreateComponent(longExtension, used);
+
+        Assert.True(unique.Length <= XisoNameRules.MaxComponentLength);
+        Assert.Contains("~1", unique, StringComparison.Ordinal);
+        Assert.Contains(unique, used);
+
+        HashSet<string> empty = new(StringComparer.OrdinalIgnoreCase);
+        string oversized = new string('c', 30) + "." + new string('d', 30);
+        string truncated = XisoNameRules.MakeUniqueCreateComponent(oversized, empty);
+        Assert.True(truncated.Length <= XisoNameRules.MaxComponentLength);
+        Assert.Contains(truncated, empty);
+    }
+
+    [Fact]
+    public void ExtractionNameUniqueness_TruncatesLongExtensionToHostLimit()
+    {
+        string longName = "a." + new string('b', 253);
+        Assert.Equal(255, longName.Length);
+        HashSet<string> used = new(StringComparer.OrdinalIgnoreCase);
+
+        Assert.True(XisoEntryNames.TryResolveExtractionName(longName, ExtractNamePolicy.Reject,
+            used, out string first, out _));
+        Assert.Equal(longName, first);
+
+        Assert.True(XisoEntryNames.TryResolveExtractionName(longName, ExtractNamePolicy.Reject,
+            used, out string second, out bool renamed));
+        Assert.True(renamed);
+        Assert.False(string.Equals(first, second, StringComparison.Ordinal));
+        Assert.True(second.Length <= 255);
+        Assert.Contains(second, used);
     }
 
     [Fact]

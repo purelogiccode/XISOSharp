@@ -169,13 +169,53 @@ public static class XisoSidecars
         string full = Path.GetFileName(imagePath);
         foreach (string suffix in CompanionSuffixes)
         {
-            if (full.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            if (!full.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
             {
-                return full[..^suffix.Length];
+                continue;
             }
+
+            string stem = full[..^suffix.Length];
+            if (suffix.Equals(".cci", StringComparison.OrdinalIgnoreCase))
+            {
+                // CCISharp accepts any numbered part as an entry into the set
+                // (game.1.cci, game.10.cci, ...).
+                int dot = stem.LastIndexOf('.');
+                if (dot > 0 && IsSplitPartNumber(stem[(dot + 1)..]))
+                {
+                    return stem[..dot];
+                }
+            }
+            else if ((suffix.Equals(".iso", StringComparison.OrdinalIgnoreCase) ||
+                      suffix.Equals(".cso", StringComparison.OrdinalIgnoreCase)) &&
+                     stem.EndsWith(".1", StringComparison.Ordinal))
+            {
+                // Plain split ISO and split CISO sets only enter through .1.
+                return stem[..^2];
+            }
+
+            return stem;
         }
 
         return Path.GetFileNameWithoutExtension(full);
+    }
+
+    private static bool IsSplitPartNumber(string digits)
+    {
+        if (digits.Length == 0 || digits[0] == '0')
+        {
+            return false;
+        }
+
+        foreach (char digit in digits)
+        {
+            if (digit is < '0' or > '9')
+            {
+                return false;
+            }
+        }
+
+        return int.TryParse(digits, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out int part) && part >= 1;
     }
 
     private static string? ResolveDirectory(string imagePath)

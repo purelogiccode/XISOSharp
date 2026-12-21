@@ -200,6 +200,12 @@ public sealed class ValidationSidecarBatchTests : IDisposable
         Assert.Equal(ValidationIssueType.SectorLayoutGapMismatch, gapIssue.Type);
         Assert.Contains("source gaps:", gapIssue.Detail, StringComparison.Ordinal);
 
+        // VerifySectorGaps is independent of VerifySectorLayout.
+        ValidationResult gapsOnly = XisoValidator.ValidateConversion(iso, gapIso,
+            new XisoValidationOptions { VerifySectorGaps = true });
+        Assert.False(gapsOnly.Passed);
+        Assert.Equal(ValidationIssueType.SectorLayoutGapMismatch, Assert.Single(gapsOnly.Issues).Type);
+
         string overlapIso = Path.Combine(TempDir("xiso_policy_overlap"), "overlap.iso");
         File.Copy(iso, overlapIso);
         EntryInfo a = XisoReader.GetEntryInfo(iso, "/a.txt")!;
@@ -211,6 +217,102 @@ public sealed class ValidationSidecarBatchTests : IDisposable
         ValidationIssue overlapIssue = Assert.Single(overlap.Issues);
         Assert.Equal(ValidationIssueType.SectorLayoutOverlap, overlapIssue.Type);
         Assert.Contains("overlaps", overlapIssue.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Validate_ExpectedVolumeTimestamp_RequiresOutputVolume()
+    {
+        string sourceDir = TempDir("xiso_policy_ts_dir_src");
+        File.WriteAllText(Path.Combine(sourceDir, "a.txt"), "a");
+        string outputDir = TempDir("xiso_policy_ts_dir_out");
+        File.WriteAllText(Path.Combine(outputDir, "a.txt"), "a");
+
+        ValidationResult result = XisoValidator.ValidateConversion(sourceDir, outputDir,
+            new XisoValidationOptions { ExpectedVolumeFileTime = 0 });
+
+        Assert.False(result.Passed);
+        ValidationIssue issue = Assert.Single(result.Issues);
+        Assert.Equal(ValidationIssueType.VolumeTimestampMismatch, issue.Type);
+        Assert.Contains("no valid volume descriptor", issue.Detail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SecuritySector_Xgd1_LittleEndianTimestampsAndMarkers()
+    {
+        byte[] ss = CreateXgd1SecuritySector([(0x100000, 0x100FFF)]);
+        const ulong fileTime = 0x01D0A00000000000UL;
+        const uint certificateUnix = 0x60000000u;
+        const uint masteringMarkerUnix = 0x60000001u;
+        BinaryPrimitives.WriteUInt64LittleEndian(ss.AsSpan(0x41F, 8), fileTime);
+        BinaryPrimitives.WriteUInt64LittleEndian(ss.AsSpan(0x49F, 8), fileTime);
+        BinaryPrimitives.WriteUInt64LittleEndian(ss.AsSpan(0x5DF, 8), fileTime);
+        BinaryPrimitives.WriteUInt32LittleEndian(ss.AsSpan(0x4A7, 4), certificateUnix);
+        BinaryPrimitives.WriteUInt32LittleEndian(ss.AsSpan(0x5E7, 4), masteringMarkerUnix);
+
+        SecuritySectorInfo info = XisoSecuritySector.Parse(ss);
+
+        Assert.True(info.IsValid);
+        Assert.Equal(fileTime, info.CreationFileTimeRaw);
+        Assert.Equal(fileTime, info.AuthoringFileTimeRaw);
+        Assert.Equal(fileTime, info.MasteringFileTimeRaw);
+        Assert.NotNull(info.CreationTime);
+        Assert.NotNull(info.AuthoringTime);
+        Assert.NotNull(info.MasteringTime);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(certificateUnix), info.CertificateTime);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(masteringMarkerUnix), info.MasteringMarkerTime);
+        Assert.Contains(info.Warnings, w => w.Contains("Unexpected Mastering Timestamp", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void SecuritySector_Xgd1_RangeEntryMatchingUsesPerEntryOffsets()
+    {
+        byte[] ss = CreateXgd1SecuritySector([(0x100000, 0x100FFF)]);
+        SecuritySectorInfo baseline = XisoSecuritySector.Parse(ss);
+        byte challengeId = baseline.Xgd1Challenges
+            .GroupBy(static entry => entry.ChallengeId)
+            .First(static group => group.Count() == 1)
+            .Key;
+
+        for (int i = 0; i < 23; i++)
+        {
+            int offset = 0x661 + (i * 9);
+            ss[offset + 1] = challengeId;
+            if (i >= 16)
+            {
+                ss[offset] = 0;
+            }
+        }
+
+        ss.AsSpan(0x661, 0xCF).CopyTo(ss.AsSpan(0x730));
+
+        SecuritySectorInfo info = XisoSecuritySector.Parse(ss);
+
+        Assert.DoesNotContain(info.Warnings, w => w.Contains("No matching response ID for range entry",
+            StringComparison.Ordinal));
+        Assert.DoesNotContain(info.Warnings, w => w.Contains("More than one matching response ID for range entry",
+            StringComparison.Ordinal));
+        Assert.DoesNotContain(info.Warnings, w => w.Contains("Unexpected Challenge ID in range table entry",
+            StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sidecars_DeriveBaseName_StripsSplitMarkersAndFindsCompanions()
+    {
+        Assert.Equal("game", XisoSidecars.DeriveBaseName(Path.Combine("dir", "game.1.iso")));
+        Assert.Equal("game", XisoSidecars.DeriveBaseName(Path.Combine("dir", "game.1.cso")));
+        Assert.Equal("game", XisoSidecars.DeriveBaseName(Path.Combine("dir", "game.2.cci")));
+        Assert.Equal("game", XisoSidecars.DeriveBaseName(Path.Combine("dir", "game.10.cci")));
+        Assert.Equal("game", XisoSidecars.DeriveBaseName(Path.Combine("dir", "game.redump.iso")));
+        Assert.Equal("game.2024", XisoSidecars.DeriveBaseName(Path.Combine("dir", "game.2024.iso")));
+        Assert.Equal("archive.1", XisoSidecars.DeriveBaseName(Path.Combine("dir", "archive.1.zar")));
+
+        string dir = TempDir("xiso_discovery_split");
+        string image = Path.Combine(dir, "game.1.iso");
+        File.WriteAllBytes(image, [0]);
+        string video = Path.Combine(dir, "game.video.iso");
+        File.WriteAllBytes(video, [1]);
+        XisoSidecarDiscovery discovered = XisoSidecars.Discover(image);
+        Assert.Equal(video, discovered.VideoPath);
     }
 
     [Fact]
@@ -855,9 +957,9 @@ public sealed class ValidationSidecarBatchTests : IDisposable
         cpr.CopyTo(data, 0x2D0);
         data[0x300] = 1;
         data[0x301] = 23;
-        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(0x41F, 8), 0x01D0A00000000000UL);
-        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(0x49F, 8), 0x01D0A00000000000UL);
-        BinaryPrimitives.WriteUInt64BigEndian(data.AsSpan(0x5DF, 8), 0x01D0A00000000000UL);
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(0x41F, 8), 0x01D0A00000000000UL);
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(0x49F, 8), 0x01D0A00000000000UL);
+        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(0x5DF, 8), 0x01D0A00000000000UL);
         data[0x5FA] = 0xFF;
         data[0x65F] = 0x01;
         data[0x660] = (byte)ranges.Length;

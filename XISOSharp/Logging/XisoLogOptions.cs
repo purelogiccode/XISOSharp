@@ -233,6 +233,25 @@ public static class XisoLogScope
     internal static ScopeState? Current => CurrentState.Value;
 
     /// <summary>
+    /// Resolves the nearest enclosing scope that carries a sink. Policy-only
+    /// scopes are transparent so nested operations keep routing to the outer
+    /// sink (and inherit its static-output suppression) instead of falling
+    /// through to the process-wide writers.
+    /// </summary>
+    internal static ScopeState? ResolveSinkScope(ScopeState? scope)
+    {
+        for (; scope is not null; scope = scope.Parent)
+        {
+            if (scope.Sink is not null)
+            {
+                return scope;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Starts a logging scope. A <c>null</c> options object or one without any
     /// sink or policy override is a no-op, so callers can pass an optional value
     /// unconditionally.

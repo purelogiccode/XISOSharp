@@ -83,6 +83,11 @@ public static class XisoImageHash
             throw new ArgumentException("Image stream must be readable.", nameof(imageStream));
         }
 
+        if (!imageStream.CanSeek)
+        {
+            throw new ArgumentException("Image stream must be seekable.", nameof(imageStream));
+        }
+
         imageStream.Seek(0, SeekOrigin.Begin);
 
         using IncrementalHash md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
