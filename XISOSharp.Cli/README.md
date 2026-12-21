@@ -23,13 +23,15 @@ Command-line tool for creating, extracting, listing, and rewriting Xbox ISO (XIS
 
 This project is a direct conversion of the [extract-xiso](https://github.com/XboxDev/extract-xiso) CLI tool (reference build [202609111233](https://github.com/XboxDev/extract-xiso/releases/tag/build-202609111233)) from C to C#. It provides the same interface and produces byte-identical output for all operations, plus 40+ extra modes (Redump archival, xdvdfs parity, audit/repair/salvage, CISO/CCI, disc/DAT inspection, skeleton overlay, per-file hashes, checksums).
 
-Version 2.2.1 is a patch release with broad correctness hardening across the
-library, CLI and GUI, plus a dependency refresh; the 2.2.0 publication of the
-CLI as the `XISOSharp.Cli` .NET tool (`dotnet tool install --global
-XISOSharp.Cli`, command `xisosharp`) carries forward. The CLI behavior is
-unchanged apart from fixes, and the `net8.0`/`net9.0` SourceLink pin stays at
-10.0.403 so Release builds remain warning-free. The 2.1.0 feature set adds
-**STFS-to-ISO conversion**
+Version 2.3.0 is a minor release adding CLI versioned JSON/NDJSON reports,
+multi-image extract/unpack destinations and mixed-container batch collection
+verbs, `iso9660-info` (read-only ISO9660/ECMA-119 descriptors),
+`--offset`/`--charset`/`--name-charset` compatibility mapping and direct
+conversion stage options; the 2.2.0 publication of the CLI as the
+`XISOSharp.Cli` .NET tool (`dotnet tool install --global XISOSharp.Cli`,
+command `xisosharp`) and the 2.2.1 hardening fixes carry forward. The
+`net8.0`/`net9.0` SourceLink pin stays at 10.0.403 so Release builds remain
+warning-free. The 2.1.0 feature set adds **STFS-to-ISO conversion**
 (`XISOSharp convert <package> <out.iso>`; direct streaming conversion now also
 targets `.cso`/`.cci`/`.zar` through `XisoConverter`) and content-based STFS
 detection, including packages misnamed `.iso`. Host-I/O diagnostics now recognize the FAT32 4 GB

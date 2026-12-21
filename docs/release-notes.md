@@ -1,9 +1,13 @@
 # Release Notes
 
-## 2.3.0 (unreleased)
+## 2.3.0
 
-**Status:** post-2.2.1 `master` work; no tag or package has been published for
-this version yet.
+**Release date:** 2026-12-21.
+
+**Minor release: additive public APIs and CLI flags across reporting/batch
+coverage, direct conversion pipelines, per-operation logging,
+validation/sidecar automation, STFS/GOD access, GUI panels and ISO9660
+inspection, plus post-2.2.1 review hardening.**
 
 ### Highlights
 
@@ -33,7 +37,7 @@ this version yet.
   (`FMT-01`); CLI `--offset`/`--charset` compatibility flags and CP1252 name
   mapping (`CLI-07`); read-only ISO9660 descriptor inspector (`FMT-10`).
 
-### Post-2.2.1 review fixes
+### Review hardening
 
 - Security-sector parsing: XGD1 creation/authoring/mastering/certificate
   timestamps are decoded little-endian; XGD1 range-table challenge matching uses
@@ -74,6 +78,13 @@ this version yet.
   cancellation/failure instead of leaving a partial destination.
 - `XisoDat`/`verify-dat` documentation clarifies STFS package handling: full
   sector-image hashing rejects STFS per-item (use `checksum`/`file-hashes`).
+
+### Verification
+
+- `net11.0`: **2603 passed / 5 skipped**
+- `net8.0`, `net9.0`, `net10.0`: **2495 passed / 5 skipped** each
+- Release build 0 warnings; formatted, InspectCode 0, docs/completion checks
+  clean; library/CLI package validation against the 2.2.1 baseline passes.
 
 ## 2.2.1
 

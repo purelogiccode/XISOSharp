@@ -1,15 +1,15 @@
-# What's New in 2.3.0 (unreleased)
+# What's New in 2.3.0
 
-_Status: post-2.2.1 `master` work; no tag or package has been published yet._
+_Release date: 2026-12-21._
 
-The post-2.2.1 line adds CLI reporting/batch coverage, direct conversion
-pipelines (`XisoConverter`), per-operation logging completion, validation
-policy checks and sidecar automation, STFS/GOD progress parity, GUI Explorer
-and tool panels with an in-process conversion backend, XRD video-file metadata,
-ZAR update filtering, compatibility aliases/CP1252 name mapping and the
-read-only ISO9660 descriptor inspector.
+XISOSharp 2.3.0 is a minor release that adds CLI reporting/batch coverage,
+direct conversion pipelines (`XisoConverter`), per-operation logging completion,
+validation policy checks and sidecar automation, STFS/GOD progress parity, GUI
+Explorer and tool panels with an in-process conversion backend, XRD video-file
+metadata, ZAR update filtering, compatibility aliases/CP1252 name mapping and
+the read-only ISO9660 descriptor inspector.
 
-This review pass also fixed the newly introduced and surrounding edge cases:
+This release also includes review hardening fixes:
 - XGD1 security-sector timestamps/range challenge matching and angled
   response wrapping across 0°; effective XGD3 angle guards.
 - Name collision suffixes always fit the 42-character Xbox and 255-character

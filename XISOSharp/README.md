@@ -46,31 +46,24 @@ metadata for GOD/STFS, XEX thumbnail export, loose `.xex`/`.xbe` parsing,
 The reviewed 1.9.0 API cleanup also removes the 1.x StfsSharp compatibility
 facades; reference the `StfsSharp` package directly.
 
-XISOSharp 2.2.1 is a patch release with broad correctness hardening across
-validation, readers/writers, containers, the CLI and the GUI; the 2.2.0 release
-that publishes the CLI as the `XISOSharp.Cli` .NET tool carries forward, and
-the library API is unchanged. Release builds stay warning-free on
-`net8.0`/`net9.0` by keeping `Microsoft.SourceLink.GitHub` 10.0.403. Validation
-now compares directory trees and accepts the deterministic `.xbe` media-enable
-patch for checksum comparisons when `Logger.MediaEnable` is enabled; disable it
-for strict byte-for-byte comparison. The 2.1.0 feature set adds
+XISOSharp 2.3.0 is a minor release adding CLI reporting/batch coverage,
+direct conversion pipelines (`XisoConverter`), per-operation logging,
+validation policy checks and sidecar automation, STFS/GOD progress and public
+`GodVolumeBlockDevice` factories, GUI Explorer/tool panels and in-process
+conversion, XRD video file tables, compatibility aliases (`--offset`,
+`--charset`/`--name-charset`) and the read-only ISO9660/ECMA-119 descriptor
+inspector (`XisoIso9660` / `iso9660-info`). The 2.2.1 hardening fixes carry
+forward, `XISOSharp.Cli` remains available as the .NET tool, and release builds
+stay warning-free on `net8.0`/`net9.0` by keeping
+`Microsoft.SourceLink.GitHub` 10.0.403. The 2.1.0 feature set adds
 **STFS-to-ISO conversion**: `XisoReader.Rewrite` (and the CLI's `convert`)
 extracts a single-file XBLA/XBLIG package's file table and repacks it as an
 optimized XISO, leaving the package untouched. Detection is content-based (the
 new `XisoImageFormat.Stfs`), so a package misnamed `.iso` is refused by the
-sector-image APIs with an actionable message. New **direct conversion pipelines**
-(`XisoConverter`) convert plain/split ISO, CISO, CCI, GOD/SVOD, ZAR and STFS
-sources to ISO, CISO, CCI or ZAR without extracting a host directory, applying
-skip/prepend sectors, `$SystemUpdate` filtering, deterministic FILETIME and
-optional CLI validation. The 2.0.1 compatibility matrix
+sector-image APIs with an actionable message. The 2.0.1 compatibility matrix
 remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15.
 The 1.9.1 GUI folder-picker fixes carry forward, and the drive-root/non-local
 selection fix resolves Avalonia's relative URIs through `TryGetLocalPath`.
-
-Post-2.2.1 additions include a read-only ISO9660/ECMA-119 volume descriptor
-inspector (`XisoIso9660` / `iso9660-info`), `--charset`/`--name-charset`
-(`XisoNameCharset`) CP1252 name-boundary support and the `--offset` compatibility
-alias for `--skip-sectors`.
 
 ## Companion projects
 

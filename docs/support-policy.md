@@ -12,8 +12,9 @@
 2.0.1 restored the `net8.0`/`net9.0`/`net10.0` assets that 2.0.0 accidentally
 dropped; 2.1.0 keeps that matrix and adds STFS-to-ISO conversion, 2.1.1 is a
 maintenance release with no target changes, 2.2.0 adds the `XISOSharp.Cli`
-dotnet tool package on the same matrix, and 2.2.1 is a patch release with
-correctness fixes and a dependency refresh.
+dotnet tool package on the same matrix, 2.2.1 is a patch release with
+correctness fixes and a dependency refresh, and 2.3.0 is a minor release adding
+APIs, CLI flags and behavior fixes on the same target matrix.
 `netstandard2.0`/`net6.0` are **not** targets: the library uses
 `Span<T>`/`FileStreamOptions`/`SHA3_256` and modern BCL APIs. Consumers on
 older frameworks can use the 1.4.x package line.
@@ -28,7 +29,7 @@ older frameworks can use the 1.4.x package line.
 
 The package validates against `PackageValidationBaselineVersion` (currently
 2.2.1). `XISOSharp/CompatibilitySuppressions.xml` contains reviewed `CP0002`
-entries for the source-compatible post-2.2.1 optional-parameter/signature
+entries for the source-compatible 2.3.0 optional-parameter/signature
 extensions (per-operation `XisoLogOptions` parameters, symlink/name policies and
 other additive options that changed CLR signatures); no accidental removals or
 renames are suppressed. The `FAC-01` facade removals remain part of the baseline

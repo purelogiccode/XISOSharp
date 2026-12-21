@@ -125,11 +125,12 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.3.2
 
 ### Versioning facts
 
-- **2.2.1 is published (2026-12-18).** Do not reuse the version or move the
-  `2.2.1` tag again. It is a patch release with broad correctness hardening and
-  a dependency refresh on top of 2.2.0's `XISOSharp.Cli` dotnet tool package
-  and 2.1.0's STFS-to-ISO conversion; the next release must use a new tag
-  (e.g. `2.2.2` or later).
+- **2.3.0 is published (2026-12-21).** Do not reuse the version or move the
+  `2.3.0` tag again. It is a minor release with additive APIs/CLI flags
+  (reporting/batch coverage, direct conversion, per-operation logging,
+  validation sidecars, STFS/GOD access, GUI Explorer/tool panels, ISO9660
+  inspection) plus post-2.2.1 review hardening; the next release must use a new
+  tag (e.g. `2.3.1` or later).
 - Version comes from git tags via **MinVer**. Never add or edit a `Version`
   property in a csproj.
 - Release tags are bare semver: `1.0.0`, `1.0.1`, `1.0.2` (`v1.0.2` also
@@ -154,7 +155,7 @@ dotnet tool update --global JetBrains.ReSharper.GlobalTools --version 2026.3.2
      `202609111233`), not `v2.7.1`. Never change the on-disk optimized tag
      `in!xiso!2.7.1 (01.11.14)` or `Constants.ExisoVersion`.
 2. Run the full suite: `dotnet test XISOSharp.Tests/XISOSharp.Tests.csproj -c Release`
-   (currently 2384 passed / 1 skipped on net11.0; 2300 / 1 on each of
+   (currently 2603 passed / 5 skipped on net11.0; 2495 / 5 on each of
    net8.0/net9.0/net10.0).
 3. Commit + push `master` (only when the user asks), then tag and push:
    `git tag <version> && git push origin <version>`.

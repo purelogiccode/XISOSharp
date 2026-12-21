@@ -31,18 +31,22 @@ Beyond the C baseline it merges the archival power of
 [xdvdfs](https://github.com/antangelo/xdvdfs) into one trimmable,
 AOT-compatible library + CLI.
 
-**2.2.1** is the latest release. It is a patch release with broad correctness
-hardening across validation, the reader/writer engines, containers, the CLI and
-the GUI, plus a dependency refresh (Avalonia 12.2.2, Serilog 4.4.2,
-Meziantou.Analyzer 3.0.357, Roslynator.Analyzers 5.1.0, ZArchiveSharp 1.5.0,
-GitHub Actions). Validation now compares directory trees and accepts the
-deterministic `.xbe` media-enable patch for checksum checks when enabled;
-`XisoSkeleton.Apply` applies the same patch and requires complete `.hash`
-coverage. The 2.2.0 `XISOSharp.Cli` .NET tool release (`dotnet tool install
---global XISOSharp.Cli`, command `xisosharp`) carries forward, with the
-warning-free SourceLink 10.0.403 pin on `net8.0`/`net9.0` restored after a
-post-release regression. The 2.1.0 feature set remains: **STFS-to-ISO
-conversion** via
+**2.3.0** is the latest release. It is a minor release adding CLI
+reporting/batch coverage (versioned JSON/NDJSON reports, multi-image
+destinations and mixed-container batch verbs), direct conversion pipelines
+(`XisoConverter` from ISO/split/CISO/CCI/GOD/SVOD/ZAR/STFS to ISO/CISO/CCI/ZAR),
+per-operation `XisoLogOptions`, validation policy checks and sidecar automation,
+STFS/GOD progress and public `GodVolumeBlockDevice` factories, GUI Explorer/tool
+panels with in-process conversion, XRD v2 video file tables, `--offset`/`--charset`
+compatibility flags and the read-only ISO9660/ECMA-119 descriptor inspector
+(`iso9660-info`). The 2.2.1 hardening fixes (directory-tree validation and
+media-enable checksum acceptance, skeleton Apply, reader/writer/container
+edge-case fixes and ProcessRunner pipe drain) carry forward. `XISOSharp.Cli`
+remains available as the `XISOSharp.Cli` .NET tool (`dotnet tool install
+--global XISOSharp.Cli`, command `xisosharp`), with the warning-free SourceLink
+10.0.403 pin on `net8.0`/`net9.0` and the compatibility matrix
+`net8.0`/`net9.0`/`net10.0`/`net11.0` with C# 15.
+The 2.1.0 feature set remains: **STFS-to-ISO conversion** via
 `convert` and `XisoReader.Rewrite`, which turn a single-file XBLA/XBLIG package
 (even one misnamed `.iso`) into an optimized XISO by extracting its file table
 and repacking it, leaving the package untouched. STFS detection is
@@ -50,18 +54,14 @@ content-based, the new `XisoImageFormat.Stfs` makes every sector-image API
 refuse a package with an actionable message, host-I/O diagnostics recognize the
 FAT32 4 GB limit, and truncated reads preserve the short read as an inner
 `IOException`.
-The 2.0.1 compatibility matrix remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`
-with C# 15. The 1.9.0 feature set carries forward: `disc-info`,
+The 1.9.0 feature set carries forward: `disc-info`,
 `apply-skeleton`, `file-hashes`, `verify-dat`, parallel collection verbs,
 `--symlink-mode`, actionable host-I/O diagnostics, embedded `default.xex`
 metadata for GOD/STFS, XEX thumbnail export, loose `.xex`/`.xbe` inputs,
 `--zar-level`, Xbox 42-character name validation (`--strict-names`),
 deterministic packing (`--deterministic`), package-manager manifests, shell
-completions, a man page and a container image. Post-2.2.1 additions include the
-read-only ISO9660/ECMA-119 descriptor inspector (`iso9660-info`), the
-`--charset`/`--name-charset` CP1252 name-boundary policy and the `--offset`
-compatibility alias for `--skip-sectors`. The GUI picker fixes carry
-forward, including drive-root and non-local selection handling. Post-2.2.1
+completions, a man page and a container image. The GUI picker fixes carry
+forward, including drive-root and non-local selection handling. This release's
 review hardening also fixes security-sector timestamps/angles, name-collision
 truncation, symlink copy-in lengths, independent gap/timestamp validation, DAT
 DOCTYPE handling, ISO9660 descriptor-version warnings, ZAR name safety,
@@ -155,7 +155,7 @@ as a container image:
 
 ```powershell
 winget settings --enable LocalManifestFiles
-winget install --manifest .\packaging\winget\manifests\p\purelogiccode\XISOSharp\2.2.1
+winget install --manifest .\packaging\winget\manifests\p\purelogiccode\XISOSharp\2.3.0
 
 scoop bucket add xisosharp https://github.com/purelogiccode/XISOSharp
 scoop install xisosharp/xisosharp
