@@ -1,7 +1,7 @@
 # XISOSharp.Tests
 
 [![CI](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml/badge.svg)](https://github.com/purelogiccode/XISOSharp/actions/workflows/ci.yml)
-![Tests](https://img.shields.io/badge/tests-2572-brightgreen)
+![Tests](https://img.shields.io/badge/tests-2582-brightgreen)
 [![.NET](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010%20%7C%2011-512BD4)](https://dotnet.microsoft.com/)
 [![xUnit](https://img.shields.io/badge/xUnit-2.9.3-blueviolet)](https://xunit.net/)
 [![Test SDK](https://img.shields.io/badge/test--sdk-18.13.0-blueviolet)](https://www.nuget.org/packages/Microsoft.NET.Test.Sdk)
@@ -63,6 +63,7 @@ Unit tests for the XISOSharp.Core library. Uses xUnit to verify the correctness 
 - **Parallel extraction** - `UnpackOptions.MaxDegreeOfParallelism` queues independent files during the tree walk and copies them on a bounded pool with ordered `FileAdded` progress; byte-identical ISO/CISO/split output, `MemoryFilesystem` destinations, `--skip-existing` resume, `--continue-on-error` summaries, fail-fast named errors, cancellation cleanup, and CLI `-x`/`--unpack --jobs` contracts
 - **Safe-extract name policy** - `ExtractNamePolicy.Reject`/`Sanitize`/`Skip` through `UnpackOptions.NamePolicy`, collision-safe `~N` renames, unsafe directory subtrees, parallel/filesystem destinations, STFS and ZAR overloads, and CLI `--name-policy` contracts
 - **Charset/create-name policy and ZAR polish** - CP1252/Latin-1 mapping helpers; `CreateNamePolicy` warn/sanitize/auto-rename across writer, patcher and CLI with shared collision diagnostics; nested `$SystemUpdate` filtering across ZAR create/list/extract/hash/convert, parallel `ExtractZar` jobs/progress/cancellation/size-aware skip-existing, and stream/`ISourceFilesystem` overloads (`BacklogBatch8Tests.cs`)
+- **CLI compatibility aliases and ISO9660 descriptor inspector (`CLI-07`/`FMT-10`)** - `--offset` alias for `--skip-sectors`, `--charset`/`--name-charset` CP1252 boundary for extract/copy-out/create/copy-in and `--strict-names`, `--quiet`; read-only `XisoIso9660`/`iso9660-info` boot/PVD/SVD/partition/terminator parsing with Joliet, El Torito catalog, `--base-sector`, JSON/text output and named no-descriptor errors (`BacklogBatch10Tests.cs`)
 - **Stream/device and virtual-image APIs** - `VirtualXisoBlockDevice` round-trips, stream/device writer and rewrite outputs, skeleton stream/device apply/verify, splitter stream/device round-trips, Redump playable stream rebuild, copy-in from `ISourceFilesystem`/streams to stream/device targets, container/split repack, and device/stream DAT/hash/disc/validator overloads (`ApiStreamBatch9Tests.cs`)
 - **Explicit sector-layout packing** - `XisoLayoutSpec` JSON/text parsing, `FromSectorLayout`, fixed-extent placement, first-fit allocation around reserved gaps, byte-identical JSON round-trips, total-sector preservation, prepended partitions, `build-image`/`-c`/`--pack --layout`, and overlap/out-of-range/system-area/too-small/unknown-path failures
 - **In-place repair** - `XisoRepairer` class-C/ARC-05 fixes (reserved/empty attributes, tag, separator renames + collision refusal, malformed padding, zero-length empty directory normalization, duplicate/case-collision reporting), convergence, backup/dry-run semantics, progress/cancellation, structured `Fixes`, CISO/CCI/split refusals, `--repair` CLI JSON
@@ -99,7 +100,7 @@ Unit tests for the XISOSharp.Core library. Uses xUnit to verify the correctness 
 - **Xbox 360 metadata** - embedded `default.xex` XDBF/XSRC fields for GOD/STFS, thumbnail export and loose `.xex`/`.xbe` parsing
 - **Parallel collection verbs** - `--jobs 1..64` output/JSON parity for checksum/hash/file-hashes/verify-hashes/verify-dat/audit/batch extract/list/tree/rewrite; parallel copy-out directories and STFS `--jobs` acceptance
 - **Name/link/determinism policy** - 42-character Latin-1 rules, `--strict-names`, symlink follow/skip/reject, host-I/O diagnostics and deterministic rewrite FILETIME
-- **Counts** - 2572 passed / 4 skipped on `net11.0`; 2464 / 4 on each of `net8.0`/`net9.0`/`net10.0`
+- **Counts** - 2582 passed / 5 skipped on `net11.0`; 2474 / 5 on each of `net8.0`/`net9.0`/`net10.0`
 
 ## Running Tests
 

@@ -8,7 +8,7 @@ function __xisosharp_complete
     set -l verbs validate rebuild build-image image-spec compress cso cci \
         decompress uncso decso uncci checksum split join joinsplit convert \
         hash verify-hashes verify-hash verify-dat verify-dats title-info title stfs-info god-info xrd xbe-image xex-image \
-        disc-info apply-skeleton file-hashes
+        disc-info iso9660-info apply-skeleton file-hashes
 
     set -l short_flags -h -v -c -x -l -t -i -V -r -q -Q -s -D -m -y -n \
         -d -o -O -X -f
@@ -19,7 +19,8 @@ function __xisosharp_complete
         --validate-checksums --validate-report --validate-attrs --validate-deterministic-attrs \
         --validate-layout --validate-timestamp --repair --salvage \
         --repair-out --salvage-manifest --manifest --dry-run --dryrun --copy-out --copy-in --no-backup --allow-grow --grow \
-        --yes --no --skip-sectors --prepend-sectors --preserve-attrs \
+        --yes --no --quiet --skip-sectors --offset --prepend-sectors --preserve-attrs \
+        --charset --name-charset --base-sector --iso9660-info \
         --file-time --filetime --get-filetime --set-filetime --layout \
         --sector-layout --ranges --is-optimized --checksum --silent --json \
         --progress-json --report-json \
@@ -58,6 +59,8 @@ function __xisosharp_complete
         complete -c $cmd -l cci-level -x -a "0 1 2 3 4 5 6 7 8 9 10 11 12"
         complete -c $cmd -l level -x -a "0 1 2 3 4 5 6 7 8 9"
         complete -c $cmd -l name-policy -x -a "reject sanitize skip auto-rename warn"
+        complete -c $cmd -l charset -x -a "latin1 cp1252"
+        complete -c $cmd -l name-charset -x -a "latin1 cp1252"
         complete -c $cmd -l symlink-mode -x -a "follow skip reject"
         complete -c $cmd -l policy -x -a "skip overwrite auto-rename"
         complete -c $cmd -l type -x -a "logo title save"

@@ -57,6 +57,12 @@ C:XISOSharp.Models.FileHashEntry(System.String,System.Int64,System.String,System
 C:XISOSharp.Models.FileSectorExtent(System.String,System.Boolean,System.UInt32,System.UInt32,System.UInt32)
 C:XISOSharp.Models.HashVerificationEntry(System.String,System.String,System.String,XISOSharp.Models.HashVerificationStatus)
 C:XISOSharp.Models.HashVerificationResult(System.Int32,System.Int32,System.Int32,System.Int32,System.Int32,System.Collections.Generic.IReadOnlyList<XISOSharp.Models.HashVerificationEntry>)
+C:XISOSharp.Models.Iso9660BootRecord(System.String,System.String,System.Nullable<System.Int64>)
+C:XISOSharp.Models.Iso9660Descriptor(System.Int64,System.Int64,System.Byte,XISOSharp.Models.Iso9660DescriptorKind,System.String,System.Byte,XISOSharp.Models.Iso9660BootRecord,XISOSharp.Models.Iso9660VolumeDescriptor,XISOSharp.Models.Iso9660VolumePartitionDescriptor)
+C:XISOSharp.Models.Iso9660DirectoryRecord(System.Int64,System.Int32,System.Int64,System.Byte,System.Byte,System.Byte,System.Int32,System.String)
+C:XISOSharp.Models.Iso9660ImageInfo(System.String,System.Int64,System.Int64,System.Int64,System.Collections.Generic.IReadOnlyList<XISOSharp.Models.Iso9660Descriptor>,XISOSharp.Models.Iso9660Descriptor,XISOSharp.Models.Iso9660Descriptor,System.Collections.Generic.IReadOnlyList<System.String>)
+C:XISOSharp.Models.Iso9660VolumeDescriptor(System.String,System.String,System.Int64,System.Int32,System.Int32,System.Int32,System.Int64,System.Int64,System.Int64,System.Int64,System.Int64,XISOSharp.Models.Iso9660DirectoryRecord,System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.String,System.Byte,System.String,System.String)
+C:XISOSharp.Models.Iso9660VolumePartitionDescriptor(System.String,System.String,System.Int64,System.Int64)
 C:XISOSharp.Models.ProcessRunResult()
 C:XISOSharp.Models.ProgressInfo(XISOSharp.Models.ProgressInfoType,System.Int64,System.String,System.Int64,System.Int64)
 C:XISOSharp.Models.RemapRule()
@@ -269,6 +275,13 @@ F:XISOSharp.Models.HashVerificationStatus.Match:XISOSharp.Models.HashVerificatio
 F:XISOSharp.Models.HashVerificationStatus.Mismatch:XISOSharp.Models.HashVerificationStatus
 F:XISOSharp.Models.HashVerificationStatus.Missing:XISOSharp.Models.HashVerificationStatus
 F:XISOSharp.Models.HashVerificationStatus.value__:System.Int32
+F:XISOSharp.Models.Iso9660DescriptorKind.BootRecord:XISOSharp.Models.Iso9660DescriptorKind
+F:XISOSharp.Models.Iso9660DescriptorKind.PrimaryVolume:XISOSharp.Models.Iso9660DescriptorKind
+F:XISOSharp.Models.Iso9660DescriptorKind.SupplementaryVolume:XISOSharp.Models.Iso9660DescriptorKind
+F:XISOSharp.Models.Iso9660DescriptorKind.Terminator:XISOSharp.Models.Iso9660DescriptorKind
+F:XISOSharp.Models.Iso9660DescriptorKind.Unknown:XISOSharp.Models.Iso9660DescriptorKind
+F:XISOSharp.Models.Iso9660DescriptorKind.VolumePartition:XISOSharp.Models.Iso9660DescriptorKind
+F:XISOSharp.Models.Iso9660DescriptorKind.value__:System.Int32
 F:XISOSharp.Models.ProgressInfoType.DirAdded:XISOSharp.Models.ProgressInfoType
 F:XISOSharp.Models.ProgressInfoType.DirCount:XISOSharp.Models.ProgressInfoType
 F:XISOSharp.Models.ProgressInfoType.FileAdded:XISOSharp.Models.ProgressInfoType
@@ -322,6 +335,9 @@ F:XISOSharp.Models.XisoCciEncoder.value__:System.Int32
 F:XISOSharp.Models.XisoCciParity.BestEffort:XISOSharp.Models.XisoCciParity
 F:XISOSharp.Models.XisoCciParity.Exact:XISOSharp.Models.XisoCciParity
 F:XISOSharp.Models.XisoCciParity.value__:System.Int32
+F:XISOSharp.Models.XisoNameCharset.Cp1252:XISOSharp.Models.XisoNameCharset
+F:XISOSharp.Models.XisoNameCharset.Latin1:XISOSharp.Models.XisoNameCharset
+F:XISOSharp.Models.XisoNameCharset.value__:System.Int32
 F:XISOSharp.XgdTables.RedumpIsoLength:System.Int64[]
 F:XISOSharp.XgdTables.VideoL0Length:System.Int64[]
 F:XISOSharp.XgdTables.VideoL1Length:System.Int64[]
@@ -356,6 +372,9 @@ F:XISOSharp.XisoImageFormat.SplitIso:XISOSharp.XisoImageFormat
 F:XISOSharp.XisoImageFormat.Stfs:XISOSharp.XisoImageFormat
 F:XISOSharp.XisoImageFormat.Zar:XISOSharp.XisoImageFormat
 F:XISOSharp.XisoImageFormat.value__:System.Int32
+F:XISOSharp.XisoIso9660.DescriptorSize:System.Int32
+F:XISOSharp.XisoIso9660.DescriptorStartSector:System.Int32
+F:XISOSharp.XisoIso9660.MaxDescriptors:System.Int32
 F:XISOSharp.XisoNameRules.MaxComponentLength:System.Int32
 F:XISOSharp.XisoPathErrors.DataKey:System.String
 F:XISOSharp.XisoSplitter.DefaultPartSizeBytes:System.Int64
@@ -611,6 +630,42 @@ M:XISOSharp.Models.HashVerificationResult.Equals(System.Object)->System.Boolean
 M:XISOSharp.Models.HashVerificationResult.Equals(XISOSharp.Models.HashVerificationResult)->System.Boolean
 M:XISOSharp.Models.HashVerificationResult.GetHashCode()->System.Int32
 M:XISOSharp.Models.HashVerificationResult.ToString()->System.String
+M:XISOSharp.Models.Iso9660BootRecord.<Clone>$()->XISOSharp.Models.Iso9660BootRecord
+M:XISOSharp.Models.Iso9660BootRecord.Deconstruct(out System.String,out System.String,out System.Nullable<System.Int64>)->System.Void
+M:XISOSharp.Models.Iso9660BootRecord.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.Iso9660BootRecord.Equals(XISOSharp.Models.Iso9660BootRecord)->System.Boolean
+M:XISOSharp.Models.Iso9660BootRecord.GetHashCode()->System.Int32
+M:XISOSharp.Models.Iso9660BootRecord.ToString()->System.String
+M:XISOSharp.Models.Iso9660Descriptor.<Clone>$()->XISOSharp.Models.Iso9660Descriptor
+M:XISOSharp.Models.Iso9660Descriptor.Deconstruct(out System.Int64,out System.Int64,out System.Byte,out XISOSharp.Models.Iso9660DescriptorKind,out System.String,out System.Byte,out XISOSharp.Models.Iso9660BootRecord,out XISOSharp.Models.Iso9660VolumeDescriptor,out XISOSharp.Models.Iso9660VolumePartitionDescriptor)->System.Void
+M:XISOSharp.Models.Iso9660Descriptor.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.Iso9660Descriptor.Equals(XISOSharp.Models.Iso9660Descriptor)->System.Boolean
+M:XISOSharp.Models.Iso9660Descriptor.GetHashCode()->System.Int32
+M:XISOSharp.Models.Iso9660Descriptor.ToString()->System.String
+M:XISOSharp.Models.Iso9660DirectoryRecord.<Clone>$()->XISOSharp.Models.Iso9660DirectoryRecord
+M:XISOSharp.Models.Iso9660DirectoryRecord.Deconstruct(out System.Int64,out System.Int32,out System.Int64,out System.Byte,out System.Byte,out System.Byte,out System.Int32,out System.String)->System.Void
+M:XISOSharp.Models.Iso9660DirectoryRecord.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.Iso9660DirectoryRecord.Equals(XISOSharp.Models.Iso9660DirectoryRecord)->System.Boolean
+M:XISOSharp.Models.Iso9660DirectoryRecord.GetHashCode()->System.Int32
+M:XISOSharp.Models.Iso9660DirectoryRecord.ToString()->System.String
+M:XISOSharp.Models.Iso9660ImageInfo.<Clone>$()->XISOSharp.Models.Iso9660ImageInfo
+M:XISOSharp.Models.Iso9660ImageInfo.Deconstruct(out System.String,out System.Int64,out System.Int64,out System.Int64,out System.Collections.Generic.IReadOnlyList<XISOSharp.Models.Iso9660Descriptor>,out XISOSharp.Models.Iso9660Descriptor,out XISOSharp.Models.Iso9660Descriptor,out System.Collections.Generic.IReadOnlyList<System.String>)->System.Void
+M:XISOSharp.Models.Iso9660ImageInfo.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.Iso9660ImageInfo.Equals(XISOSharp.Models.Iso9660ImageInfo)->System.Boolean
+M:XISOSharp.Models.Iso9660ImageInfo.GetHashCode()->System.Int32
+M:XISOSharp.Models.Iso9660ImageInfo.ToString()->System.String
+M:XISOSharp.Models.Iso9660VolumeDescriptor.<Clone>$()->XISOSharp.Models.Iso9660VolumeDescriptor
+M:XISOSharp.Models.Iso9660VolumeDescriptor.Deconstruct(out System.String,out System.String,out System.Int64,out System.Int32,out System.Int32,out System.Int32,out System.Int64,out System.Int64,out System.Int64,out System.Int64,out System.Int64,out XISOSharp.Models.Iso9660DirectoryRecord,out System.String,out System.String,out System.String,out System.String,out System.String,out System.String,out System.String,out System.String,out System.String,out System.String,out System.String,out System.Byte,out System.String,out System.String)->System.Void
+M:XISOSharp.Models.Iso9660VolumeDescriptor.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.Iso9660VolumeDescriptor.Equals(XISOSharp.Models.Iso9660VolumeDescriptor)->System.Boolean
+M:XISOSharp.Models.Iso9660VolumeDescriptor.GetHashCode()->System.Int32
+M:XISOSharp.Models.Iso9660VolumeDescriptor.ToString()->System.String
+M:XISOSharp.Models.Iso9660VolumePartitionDescriptor.<Clone>$()->XISOSharp.Models.Iso9660VolumePartitionDescriptor
+M:XISOSharp.Models.Iso9660VolumePartitionDescriptor.Deconstruct(out System.String,out System.String,out System.Int64,out System.Int64)->System.Void
+M:XISOSharp.Models.Iso9660VolumePartitionDescriptor.Equals(System.Object)->System.Boolean
+M:XISOSharp.Models.Iso9660VolumePartitionDescriptor.Equals(XISOSharp.Models.Iso9660VolumePartitionDescriptor)->System.Boolean
+M:XISOSharp.Models.Iso9660VolumePartitionDescriptor.GetHashCode()->System.Int32
+M:XISOSharp.Models.Iso9660VolumePartitionDescriptor.ToString()->System.String
 M:XISOSharp.Models.ProgressInfo.Deconstruct(out XISOSharp.Models.ProgressInfoType,out System.Int64,out System.String,out System.Int64,out System.Int64)->System.Void
 M:XISOSharp.Models.ProgressInfo.Equals(System.Object)->System.Boolean
 M:XISOSharp.Models.ProgressInfo.Equals(XISOSharp.Models.ProgressInfo)->System.Boolean
@@ -1082,12 +1137,18 @@ M:XISOSharp.XisoImageSourceInfo.Equals(System.Object)->System.Boolean
 M:XISOSharp.XisoImageSourceInfo.Equals(XISOSharp.XisoImageSourceInfo)->System.Boolean
 M:XISOSharp.XisoImageSourceInfo.GetHashCode()->System.Int32
 M:XISOSharp.XisoImageSourceInfo.ToString()->System.String
+M:XISOSharp.XisoIso9660.Read(System.IO.Stream,System.String,System.Int32,System.Boolean,XISOSharp.Logging.XisoLogOptions)->XISOSharp.Models.Iso9660ImageInfo
+M:XISOSharp.XisoIso9660.Read(System.String,System.Int32,System.Boolean,XISOSharp.Logging.XisoLogOptions)->XISOSharp.Models.Iso9660ImageInfo
 M:XISOSharp.XisoNameRules.DecodeCp1252(System.ReadOnlySpan<System.Byte>)->System.String
 M:XISOSharp.XisoNameRules.DecodeLatin1(System.ReadOnlySpan<System.Byte>)->System.String
+M:XISOSharp.XisoNameRules.DecodeName(System.ReadOnlySpan<System.Byte>,XISOSharp.Models.XisoNameCharset)->System.String
 M:XISOSharp.XisoNameRules.EncodeCp1252(System.String)->System.Byte[]
 M:XISOSharp.XisoNameRules.EncodeLatin1(System.String)->System.Byte[]
+M:XISOSharp.XisoNameRules.EncodeName(System.String,XISOSharp.Models.XisoNameCharset)->System.Byte[]
 M:XISOSharp.XisoNameRules.GetComponentError(System.String)->System.String
+M:XISOSharp.XisoNameRules.GetComponentError(System.String,XISOSharp.Models.XisoNameCharset)->System.String
 M:XISOSharp.XisoNameRules.GetPathError(System.String)->System.String
+M:XISOSharp.XisoNameRules.GetPathError(System.String,XISOSharp.Models.XisoNameCharset)->System.String
 M:XISOSharp.XisoNameRules.IsValidComponent(System.String)->System.Boolean
 M:XISOSharp.XisoOperations.ExtractFiller(System.IO.FileStream,System.Int64,System.Int64,System.String,System.Boolean,System.Threading.CancellationToken,XISOSharp.Logging.XisoLogOptions)->System.Boolean
 M:XISOSharp.XisoOperations.ExtractFiller(System.String,System.String,System.Int64,System.Nullable<System.Int64>,System.Boolean,System.Threading.CancellationToken,XISOSharp.Logging.XisoLogOptions)->System.Boolean
@@ -1294,6 +1355,7 @@ M:XISOSharp.XisoValidator.ValidateConversion(System.String,System.String,XISOSha
 M:XISOSharp.XisoValidator.ValidateConversion(XISOSharp.Interfaces.IBlockDevice,System.String,XISOSharp.Interfaces.IBlockDevice,System.String,XISOSharp.Models.XisoValidationOptions)->XISOSharp.Models.ValidationResult
 M:XISOSharp.XisoValidator.WriteReport(XISOSharp.Models.ValidationResult,System.String,System.String,System.String)->System.Void
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.IO.Stream,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Models.CreateNamePolicy,XISOSharp.Logging.XisoLogOptions)->System.Int32
+M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.Models.CreateNamePolicy,XISOSharp.Models.XisoNameCharset,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.Models.CreateNamePolicy,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.CreateXiso(System.String,System.String,XISOSharp.DataStructures.AvlNode,System.IO.Stream,out System.String,System.String,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.Nullable<System.Int32>,System.Collections.Generic.IReadOnlyList<System.String>,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,System.Int64,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Logging.XisoLogOptions)->System.Int32
@@ -1309,6 +1371,7 @@ M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.IO.Stream,System.S
 M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.String,XISOSharp.Models.CreateNamePolicy,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Logging.XisoLogOptions)->System.Int32
+M:XISOSharp.XisoWriter.PackFromDirectory(System.String,System.String,XISOSharp.Models.CreateNamePolicy,XISOSharp.Models.XisoNameCharset,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectory(System.String,XISOSharp.Interfaces.IBlockDevice,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Models.SymlinkMode,XISOSharp.Models.CreateNamePolicy,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectory(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.IO.Stream,System.String,XISOSharp.Models.CreateNamePolicy,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
 M:XISOSharp.XisoWriter.PackFromDirectory(XISOSharp.Interfaces.ISourceFilesystem,System.String,System.String,System.Collections.Generic.IReadOnlyList<System.String>,XISOSharp.ProgressCallback,System.Threading.CancellationToken,System.IProgress<XISOSharp.Models.ProgressInfo>,System.Nullable<System.UInt64>,XISOSharp.Models.XisoLayoutSpec,XISOSharp.Logging.XisoLogOptions)->System.Int32
@@ -1551,6 +1614,73 @@ P:XISOSharp.Models.HashVerificationResult.Matched:System.Int32:get;set;
 P:XISOSharp.Models.HashVerificationResult.Mismatched:System.Int32:get;set;
 P:XISOSharp.Models.HashVerificationResult.Missing:System.Int32:get;set;
 P:XISOSharp.Models.HashVerificationResult.Passed:System.Boolean:get;
+P:XISOSharp.Models.Iso9660BootRecord.BootCatalogSector:System.Nullable<System.Int64>:get;set;
+P:XISOSharp.Models.Iso9660BootRecord.BootIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660BootRecord.BootSystemIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.BootRecord:XISOSharp.Models.Iso9660BootRecord:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.ByteOffset:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.Kind:XISOSharp.Models.Iso9660DescriptorKind:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.Partition:XISOSharp.Models.Iso9660VolumePartitionDescriptor:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.Sector:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.StandardIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.TypeCode:System.Byte:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.Version:System.Byte:get;set;
+P:XISOSharp.Models.Iso9660Descriptor.Volume:XISOSharp.Models.Iso9660VolumeDescriptor:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.DataLength:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.DataStartSector:System.Int64:get;
+P:XISOSharp.Models.Iso9660DirectoryRecord.ExtendedAttributeSectors:System.Int32:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.ExtentSector:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.FileUnitSize:System.Byte:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.Flags:System.Byte:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.InterleaveGap:System.Byte:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.IsAssociatedFile:System.Boolean:get;
+P:XISOSharp.Models.Iso9660DirectoryRecord.IsDirectory:System.Boolean:get;
+P:XISOSharp.Models.Iso9660DirectoryRecord.IsHidden:System.Boolean:get;
+P:XISOSharp.Models.Iso9660DirectoryRecord.IsMultiExtent:System.Boolean:get;
+P:XISOSharp.Models.Iso9660DirectoryRecord.IsProtected:System.Boolean:get;
+P:XISOSharp.Models.Iso9660DirectoryRecord.IsRecord:System.Boolean:get;
+P:XISOSharp.Models.Iso9660DirectoryRecord.Name:System.String:get;set;
+P:XISOSharp.Models.Iso9660DirectoryRecord.VolumeSequenceNumber:System.Int32:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.BaseSector:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.DescriptorByteOffset:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.Descriptors:System.Collections.Generic.IReadOnlyList<XISOSharp.Models.Iso9660Descriptor>:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.FileLength:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.HasTerminator:System.Boolean:get;
+P:XISOSharp.Models.Iso9660ImageInfo.Primary:XISOSharp.Models.Iso9660Descriptor:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.Source:System.String:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.Supplementary:XISOSharp.Models.Iso9660Descriptor:get;set;
+P:XISOSharp.Models.Iso9660ImageInfo.Warnings:System.Collections.Generic.IReadOnlyList<System.String>:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.AbstractFileIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.ApplicationIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.ApplicationUse:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.BibliographicFileIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.CopyrightFileIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.CreationDate:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.DataPreparerIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.EffectiveDate:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.EscapeSequences:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.ExpirationDate:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.FileStructureVersion:System.Byte:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.IsJoliet:System.Boolean:get;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.LogicalBlockSize:System.Int32:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.ModificationDate:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.OptionalTypeLPathTableSector:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.OptionalTypeMPathTableSector:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.PathTableSize:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.PublisherIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.RootDirectory:XISOSharp.Models.Iso9660DirectoryRecord:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.SystemIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.TypeLPathTableSector:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.TypeMPathTableSector:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.VolumeIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.VolumeSequenceNumber:System.Int32:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.VolumeSetIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.VolumeSetSize:System.Int32:get;set;
+P:XISOSharp.Models.Iso9660VolumeDescriptor.VolumeSpaceSize:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660VolumePartitionDescriptor.SystemIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumePartitionDescriptor.VolumePartitionIdentifier:System.String:get;set;
+P:XISOSharp.Models.Iso9660VolumePartitionDescriptor.VolumePartitionSize:System.Int64:get;set;
+P:XISOSharp.Models.Iso9660VolumePartitionDescriptor.VolumePartitionStartSector:System.Int64:get;set;
 P:XISOSharp.Models.ProcessRunResult.ExitCode:System.Int32:get;set;
 P:XISOSharp.Models.ProcessRunResult.StandardError:System.String:get;set;
 P:XISOSharp.Models.ProcessRunResult.StandardOutput:System.String:get;set;
@@ -1692,6 +1822,7 @@ P:XISOSharp.Models.TitleInfo.Xex:XISOSharp.Models.XexTitleInfo:get;set;
 P:XISOSharp.Models.UnpackOptions.ContinueOnError:System.Boolean:get;set;
 P:XISOSharp.Models.UnpackOptions.Log:XISOSharp.Logging.XisoLogOptions:get;set;
 P:XISOSharp.Models.UnpackOptions.MaxDegreeOfParallelism:System.Int32:get;set;
+P:XISOSharp.Models.UnpackOptions.NameCharset:XISOSharp.Models.XisoNameCharset:get;set;
 P:XISOSharp.Models.UnpackOptions.NamePolicy:XISOSharp.Models.ExtractNamePolicy:get;set;
 P:XISOSharp.Models.UnpackOptions.SkipExisting:System.Boolean:get;set;
 P:XISOSharp.Models.ValidationIssue.Detail:System.String:get;set;
@@ -1862,6 +1993,7 @@ P:XISOSharp.Models.XisoPatchOptions.CancellationToken:System.Threading.Cancellat
 P:XISOSharp.Models.XisoPatchOptions.CreateBackup:System.Boolean:get;set;
 P:XISOSharp.Models.XisoPatchOptions.DryRun:System.Boolean:get;set;
 P:XISOSharp.Models.XisoPatchOptions.Log:XISOSharp.Logging.XisoLogOptions:get;set;
+P:XISOSharp.Models.XisoPatchOptions.NameCharset:XISOSharp.Models.XisoNameCharset:get;set;
 P:XISOSharp.Models.XisoPatchOptions.NamePolicy:XISOSharp.Models.CreateNamePolicy:get;set;
 P:XISOSharp.Models.XisoPatchOptions.Progress:System.IProgress<XISOSharp.Models.ProgressInfo>:get;set;
 P:XISOSharp.Models.XisoPatchOptions.SymlinkMode:XISOSharp.Models.SymlinkMode:get;set;
@@ -2098,6 +2230,13 @@ T:XISOSharp.Models.FileSectorExtent
 T:XISOSharp.Models.HashVerificationEntry
 T:XISOSharp.Models.HashVerificationResult
 T:XISOSharp.Models.HashVerificationStatus
+T:XISOSharp.Models.Iso9660BootRecord
+T:XISOSharp.Models.Iso9660Descriptor
+T:XISOSharp.Models.Iso9660DescriptorKind
+T:XISOSharp.Models.Iso9660DirectoryRecord
+T:XISOSharp.Models.Iso9660ImageInfo
+T:XISOSharp.Models.Iso9660VolumeDescriptor
+T:XISOSharp.Models.Iso9660VolumePartitionDescriptor
 T:XISOSharp.Models.ProcessRunResult
 T:XISOSharp.Models.ProgressInfo
 T:XISOSharp.Models.ProgressInfoType
@@ -2138,6 +2277,7 @@ T:XISOSharp.Models.XisoDiscLayout
 T:XISOSharp.Models.XisoExplorerOptions
 T:XISOSharp.Models.XisoLayoutEntry
 T:XISOSharp.Models.XisoLayoutSpec
+T:XISOSharp.Models.XisoNameCharset
 T:XISOSharp.Models.XisoPatchOptions
 T:XISOSharp.Models.XisoRebuildOptions
 T:XISOSharp.Models.XisoSidecarDiscovery
@@ -2190,6 +2330,7 @@ T:XISOSharp.XisoImageHashResult
 T:XISOSharp.XisoImageOptions
 T:XISOSharp.XisoImageSource
 T:XISOSharp.XisoImageSourceInfo
+T:XISOSharp.XisoIso9660
 T:XISOSharp.XisoNameRules
 T:XISOSharp.XisoOperations
 T:XISOSharp.XisoPatcher

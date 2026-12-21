@@ -354,6 +354,85 @@ internal sealed record JsonDiscInfo(
     string? SecuritySectorSidecarPath = null,
     string? SectorsTxtPath = null);
 
+/// <summary>One ECMA-119 directory record in an <c>iso9660-info</c> payload.</summary>
+internal sealed record JsonIso9660DirectoryRecord(
+    long ExtentSector,
+    int ExtendedAttributeSectors,
+    long DataLength,
+    int Flags,
+    int FileUnitSize,
+    int InterleaveGap,
+    int VolumeSequenceNumber,
+    string Name,
+    bool IsDirectory);
+
+/// <summary>Parsed primary/supplementary volume descriptor payload.</summary>
+internal sealed record JsonIso9660VolumeDescriptor(
+    string SystemIdentifier,
+    string VolumeIdentifier,
+    long VolumeSpaceSize,
+    int VolumeSetSize,
+    int VolumeSequenceNumber,
+    int LogicalBlockSize,
+    long PathTableSize,
+    long TypeLPathTableSector,
+    long OptionalTypeLPathTableSector,
+    long TypeMPathTableSector,
+    long OptionalTypeMPathTableSector,
+    JsonIso9660DirectoryRecord? RootDirectory,
+    string VolumeSetIdentifier,
+    string PublisherIdentifier,
+    string DataPreparerIdentifier,
+    string ApplicationIdentifier,
+    string CopyrightFileIdentifier,
+    string AbstractFileIdentifier,
+    string BibliographicFileIdentifier,
+    string? CreationDate,
+    string? ModificationDate,
+    string? ExpirationDate,
+    string? EffectiveDate,
+    int FileStructureVersion,
+    string ApplicationUse,
+    string? EscapeSequences,
+    bool IsJoliet);
+
+/// <summary>Parsed boot record payload.</summary>
+internal sealed record JsonIso9660BootRecord(
+    string BootSystemIdentifier,
+    string BootIdentifier,
+    long? BootCatalogSector);
+
+/// <summary>Parsed volume partition descriptor payload.</summary>
+internal sealed record JsonIso9660PartitionDescriptor(
+    string SystemIdentifier,
+    string VolumePartitionIdentifier,
+    long VolumePartitionStartSector,
+    long VolumePartitionSize);
+
+/// <summary>One descriptor in an ISO9660 volume descriptor sequence.</summary>
+internal sealed record JsonIso9660Descriptor(
+    long Sector,
+    long ByteOffset,
+    int TypeCode,
+    string Kind,
+    string StandardIdentifier,
+    int Version,
+    JsonIso9660BootRecord? BootRecord = null,
+    JsonIso9660VolumeDescriptor? Volume = null,
+    JsonIso9660PartitionDescriptor? Partition = null);
+
+/// <summary><c>iso9660-info</c> command payload.</summary>
+internal sealed record JsonIso9660Info(
+    int SchemaVersion,
+    string Command,
+    string Source,
+    long FileLength,
+    long BaseSector,
+    long DescriptorByteOffset,
+    bool HasTerminator,
+    List<JsonIso9660Descriptor> Descriptors,
+    List<string> Warnings);
+
 /// <summary>Parsed DMI sidecar payload.</summary>
 internal sealed record JsonDmiInfo(
     int SchemaVersion,
@@ -795,6 +874,7 @@ internal sealed record JsonHashVerificationBatch(
 [JsonSerializable(typeof(JsonHashVerification))]
 [JsonSerializable(typeof(JsonFileHashes))]
 [JsonSerializable(typeof(JsonDiscInfo))]
+[JsonSerializable(typeof(JsonIso9660Info))]
 [JsonSerializable(typeof(JsonDmiInfo))]
 [JsonSerializable(typeof(JsonSsInfo))]
 [JsonSerializable(typeof(JsonSsTransform))]

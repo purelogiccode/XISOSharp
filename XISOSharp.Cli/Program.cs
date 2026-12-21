@@ -136,6 +136,36 @@ internal static class Program
         return false;
     }
 
+    /// <summary>
+    /// Parses <c>--charset</c>/<c>--name-charset</c>: <c>latin1</c> (default;
+    /// aliases <c>latin-1</c>, <c>iso-8859-1</c>) or <c>cp1252</c> (aliases
+    /// <c>windows-1252</c>, <c>win1252</c>, <c>1252</c>).
+    /// </summary>
+    private static bool TryParseNameCharset(string text, out XisoNameCharset charset)
+    {
+        if (text.Equals("latin1", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("latin-1", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("iso-8859-1", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("iso8859-1", StringComparison.OrdinalIgnoreCase))
+        {
+            charset = XisoNameCharset.Latin1;
+            return true;
+        }
+
+        if (text.Equals("cp1252", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("cp-1252", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("windows-1252", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("win1252", StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("1252", StringComparison.OrdinalIgnoreCase))
+        {
+            charset = XisoNameCharset.Cp1252;
+            return true;
+        }
+
+        charset = XisoNameCharset.Latin1;
+        return false;
+    }
+
     /// <summary>Maps the CLI/library name policy onto the StfsSharp package policy.</summary>
     private static StfsSharpExtractNamePolicy MapStfsNamePolicy(ExtractNamePolicy policy) => policy switch
     {
@@ -404,6 +434,8 @@ internal static class Program
         string? namePolicyText = null;
         ExtractNamePolicy namePolicy = ExtractNamePolicy.Reject;
         CreateNamePolicy createNamePolicy = CreateNamePolicy.Warn;
+        XisoNameCharset nameCharset = XisoNameCharset.Latin1;
+        bool nameCharsetSpecified = false;
         string? packInput = null;
         string? packName = null;
         string? packIsoFile = null;
@@ -551,6 +583,11 @@ internal static class Program
                                      string.Equals(args[0], "--disc-info", StringComparison.OrdinalIgnoreCase)))
         {
             return RunDiscInfoMode(args, 1);
+        }
+        else if (args.Length > 0 && (string.Equals(args[0], "iso9660-info", StringComparison.OrdinalIgnoreCase) ||
+                                     string.Equals(args[0], "--iso9660-info", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RunIso9660InfoMode(args, 1);
         }
         else if (args.Length > 0 && (string.Equals(args[0], "dmi-info", StringComparison.OrdinalIgnoreCase) ||
                                      string.Equals(args[0], "--dmi-info", StringComparison.OrdinalIgnoreCase)))
@@ -963,7 +1000,10 @@ internal static class Program
 
                         rewrite = true;
                         break;
-                    case "-q": Logger.Quiet = true; break;
+                    case "-q":
+                    case "--quiet":
+                        Logger.Quiet = true;
+                        break;
                     case "-Q": Logger.Quiet = Logger.RealQuiet = true; break;
                     case "-s": Logger.RemoveSystemUpdate = true; break;
                     case "-D": deleteOld = true; break;
@@ -1001,6 +1041,7 @@ internal static class Program
 
                         break;
                     case "--skip-sectors":
+                    case "--offset":
                         if (i + 1 < args.Length &&
                             int.TryParse(args[i + 1], CultureInfo.InvariantCulture, out int skipVal) && skipVal >= 0)
                         {
@@ -1010,7 +1051,7 @@ internal static class Program
                         else
                         {
                             Logger.LogErr(
-                                "Error: --skip-sectors requires a non-negative integer (number of 2048-byte sectors)\n");
+                                "Error: --skip-sectors/--offset requires a non-negative integer (number of 2048-byte sectors)\n");
                             return 1;
                         }
 
@@ -1095,6 +1136,18 @@ internal static class Program
 
                         namePolicyText = args[i + 1];
                         namePolicySpecified = true;
+                        i++;
+                        break;
+                    case "--charset":
+                    case "--name-charset":
+                        if (i + 1 >= args.Length || !TryParseNameCharset(args[i + 1], out nameCharset))
+                        {
+                            Logger.LogErr(
+                                "Error: --charset must be latin1 or cp1252 (aliases: iso-8859-1, windows-1252)\n");
+                            return 1;
+                        }
+
+                        nameCharsetSpecified = true;
                         i++;
                         break;
                     case "--pack":
@@ -1720,6 +1773,16 @@ internal static class Program
             return 1;
         }
 
+        bool extractCharsetTarget = (extract && !rewrite && createList.Count == 0) || unpackMode || copyOut;
+        bool createCharsetTarget = createList.Count > 0 || copyIn;
+        if (nameCharsetSpecified && !extractCharsetTarget && !createCharsetTarget)
+        {
+            Logger.LogErr(
+                "Error: --charset/--name-charset is only supported in extract (-x), --unpack, --copy-out, " +
+                "-c/--pack directory and --copy-in modes\n");
+            return 1;
+        }
+
         if (copyInNoBackup && !copyIn && !mutationMode && !repairMode)
         {
             Logger.LogErr("Error: --no-backup requires --copy-in, a mutation verb or --repair\n");
@@ -2238,7 +2301,8 @@ internal static class Program
                 return 1;
 
             return RunUnpackMode(args, optind, path, skipSectors, skipExisting, continueOnError, jobs,
-                namePolicy, batchDir, batchRecursive, outputNameTemplate, jsonMode, progressJson, reportJsonPath);
+                namePolicy, nameCharset, batchDir, batchRecursive, outputNameTemplate, jsonMode, progressJson,
+                reportJsonPath);
         }
 
         // The list of ISO files to process: explicit filenames, a --batch directory scan,
@@ -2351,13 +2415,13 @@ internal static class Program
                         Directory.CreateDirectory(outputDir);
                     }
 
-                    if (!ValidateSourceNames(dir, strictNames))
+                    if (!ValidateSourceNames(dir, strictNames, nameCharset))
                     {
                         return 1;
                     }
 
                     int createResult = XisoWriter.CreateXiso(dir, outputDir, null, null, out string? createdIsoPath,
-                        isoName, createNamePolicy,
+                        isoName, createNamePolicy, nameCharset,
                         cancellationToken: default,
                         prependSectors: prependSectors,
                         excludePatterns: excludePatterns.Count > 0 ? excludePatterns : null,
@@ -2953,13 +3017,15 @@ internal static class Program
         // and skipped instead of aborting the run; the summary still fails the exit code.
         // --jobs > 1 queues independent files and copies them on a bounded pool.
         UnpackOptions? unpackOptions = skipExisting || continueOnError || jobs > 1 ||
-                                       namePolicy != ExtractNamePolicy.Reject
+                                       namePolicy != ExtractNamePolicy.Reject ||
+                                       nameCharset != XisoNameCharset.Latin1
             ? new UnpackOptions
             {
                 SkipExisting = skipExisting,
                 ContinueOnError = continueOnError,
                 MaxDegreeOfParallelism = jobs,
-                NamePolicy = namePolicy
+                NamePolicy = namePolicy,
+                NameCharset = nameCharset
             }
             : null;
 
@@ -3114,7 +3180,7 @@ internal static class Program
             }
 
             string? nameError = createNamePolicy == CreateNamePolicy.Warn
-                ? XisoNameRules.GetPathError(internalPath)
+                ? XisoNameRules.GetPathError(internalPath, nameCharset)
                 : null;
             if (nameError != null)
             {
@@ -3129,7 +3195,7 @@ internal static class Program
 
             if (strictNames && Directory.Exists(hostPath))
             {
-                string? treeError = ValidateStrictHostDirectory(hostPath);
+                string? treeError = ValidateStrictHostDirectory(hostPath, nameCharset);
                 if (treeError != null)
                 {
                     Logger.LogErr($"Error: {treeError}\n");
@@ -3153,6 +3219,7 @@ internal static class Program
                     AllowGrow = copyInGrow,
                     DryRun = repairDryRun,
                     NamePolicy = createNamePolicy,
+                    NameCharset = nameCharset,
                     SymlinkMode = symlinkMode,
                 });
                 if (repairDryRun)
@@ -3885,6 +3952,7 @@ internal static class Program
                         SkipExisting = unpackOptions.SkipExisting,
                         ContinueOnError = unpackOptions.ContinueOnError,
                         NamePolicy = unpackOptions.NamePolicy,
+                        NameCharset = unpackOptions.NameCharset,
                         MaxDegreeOfParallelism = 1,
                     };
                 }
@@ -4530,8 +4598,8 @@ internal static class Program
     /// directories (defaulting to each image's name). Returns the process exit code.
     /// </summary>
     private static int RunUnpackMode(string[] args, int optind, string? path, int? skipSectors, bool skipExisting,
-        bool continueOnError, int jobs, ExtractNamePolicy namePolicy, string? batchDir, bool batchRecursive,
-        string? outputNameTemplate, bool json, bool progressJson, string? reportJsonPath)
+        bool continueOnError, int jobs, ExtractNamePolicy namePolicy, XisoNameCharset nameCharset, string? batchDir,
+        bool batchRecursive, string? outputNameTemplate, bool json, bool progressJson, string? reportJsonPath)
     {
         if (path != null)
         {
@@ -4706,13 +4774,15 @@ internal static class Program
                 }
 
                 UnpackOptions? unpackOptions = skipExisting || continueOnError || perImageJobs > 1 ||
-                                               namePolicy != ExtractNamePolicy.Reject
+                                               namePolicy != ExtractNamePolicy.Reject ||
+                                               nameCharset != XisoNameCharset.Latin1
                     ? new UnpackOptions
                     {
                         SkipExisting = skipExisting,
                         ContinueOnError = continueOnError,
                         MaxDegreeOfParallelism = perImageJobs,
-                        NamePolicy = namePolicy
+                        NamePolicy = namePolicy,
+                        NameCharset = nameCharset
                     }
                     : null;
                 int result = XisoReader.UnpackImage(xisoPath, destPath, cancellationToken: CollectionToken,
@@ -7551,7 +7621,8 @@ internal static class Program
     /// descending into directory reparse points) and fails on the first
     /// component that cannot be represented on Xbox.
     /// </summary>
-    private static bool ValidateSourceNames(string directory, bool strictNames)
+    private static bool ValidateSourceNames(string directory, bool strictNames,
+        XisoNameCharset nameCharset = XisoNameCharset.Latin1)
     {
         if (!strictNames)
         {
@@ -7569,7 +7640,7 @@ internal static class Program
                 foreach (string entry in Directory.GetFileSystemEntries(current))
                 {
                     string relative = Path.GetRelativePath(root, entry).Replace('\\', '/');
-                    string? error = XisoNameRules.GetPathError(relative);
+                    string? error = XisoNameRules.GetPathError(relative, nameCharset);
                     if (error != null)
                     {
                         Logger.LogErr($"Error: {error} Source path: '{relative}'.\n");
@@ -9225,13 +9296,14 @@ internal static class Program
             {
                 assumeNo = true;
             }
-            else if (string.Equals(a, "--skip-sectors", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(a, "--skip-sectors", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--offset", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 >= args.Length ||
                     !int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int skip) ||
                     skip < 0)
                 {
-                    Logger.LogErr("Error: --skip-sectors requires a non-negative integer\n");
+                    Logger.LogErr("Error: --skip-sectors/--offset requires a non-negative integer\n");
                     return 1;
                 }
 
@@ -9473,6 +9545,281 @@ internal static class Program
             return 1;
         }
     }
+
+    /// <summary>
+    /// <c>iso9660-info &lt;image&gt; [--json] [--base-sector &lt;n&gt;]</c>: read-only
+    /// ECMA-119/ISO9660 volume descriptor inspector.
+    /// </summary>
+    private static int RunIso9660InfoMode(string[] args, int optind)
+    {
+        bool json = false;
+        int baseSector = 0;
+        List<string> positionals = new();
+        for (int i = optind; i < args.Length; i++)
+        {
+            string a = args[i];
+            if (string.Equals(a, "--json", StringComparison.OrdinalIgnoreCase))
+            {
+                json = true;
+            }
+            else if (string.Equals(a, "--base-sector", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length ||
+                    !int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture,
+                        out int parsedBase) || parsedBase < 0)
+                {
+                    Logger.LogErr("Error: --base-sector requires a non-negative integer\n");
+                    return 1;
+                }
+
+                baseSector = parsedBase;
+                i++;
+            }
+            else if (string.Equals(a, "-h", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--help", StringComparison.OrdinalIgnoreCase))
+            {
+                PrintUsage();
+                return 0;
+            }
+            else if (a.StartsWith('-'))
+            {
+                Logger.LogErr($"Error: unknown option for iso9660-info: {a}\n");
+                PrintUsage();
+                return 1;
+            }
+            else
+            {
+                positionals.Add(a);
+            }
+        }
+
+        if (positionals.Count != 1)
+        {
+            Logger.LogErr("Error: iso9660-info requires exactly one image\n");
+            PrintUsage();
+            return 1;
+        }
+
+        string source = positionals[0];
+        try
+        {
+            Iso9660ImageInfo info = XisoIso9660.Read(source, baseSector, quiet: false);
+            if (json)
+            {
+                WriteJson(new JsonIso9660Info(
+                    1,
+                    "iso9660-info",
+                    source,
+                    info.FileLength,
+                    info.BaseSector,
+                    info.DescriptorByteOffset,
+                    info.HasTerminator,
+                    info.Descriptors.Select(ToJsonIso9660Descriptor).ToList(),
+                    info.Warnings.ToList()));
+                return 0;
+            }
+
+            Logger.Log($"ISO9660:         {info.Source}\n");
+            Logger.Log($"File length:     {info.FileLength} bytes\n");
+            Logger.Log($"Base sector:     {info.BaseSector}\n");
+            Logger.Log($"Descriptor area: 0x{info.DescriptorByteOffset:X}\n");
+            Logger.Log(
+                $"Descriptors:     {info.Descriptors.Count} (terminator: {(info.HasTerminator ? "yes" : "no")})\n");
+
+            foreach (Iso9660Descriptor descriptor in info.Descriptors)
+            {
+                string label = descriptor.Kind switch
+                {
+                    Iso9660DescriptorKind.BootRecord => "Boot Record",
+                    Iso9660DescriptorKind.PrimaryVolume => "Primary Volume Descriptor",
+                    Iso9660DescriptorKind.SupplementaryVolume => "Supplementary Volume Descriptor",
+                    Iso9660DescriptorKind.VolumePartition => "Volume Partition Descriptor",
+                    Iso9660DescriptorKind.Terminator => "Volume Descriptor Set Terminator",
+                    _ => "Unknown Descriptor",
+                };
+                Logger.Log(
+                    $"  [{descriptor.Sector}] {label} (type {descriptor.TypeCode}, version {descriptor.Version}) " +
+                    $"at 0x{descriptor.ByteOffset:X}\n");
+
+                if (descriptor.BootRecord is { } boot)
+                {
+                    Logger.Log($"    Boot system:  '{boot.BootSystemIdentifier}'\n");
+                    Logger.Log($"    Boot id:      '{boot.BootIdentifier}'\n");
+                    if (boot.BootCatalogSector is { } catalog)
+                    {
+                        Logger.Log($"    Boot catalog: sector {catalog}\n");
+                    }
+                }
+
+                if (descriptor.Partition is { } partition)
+                {
+                    Logger.Log($"    System id:    '{partition.SystemIdentifier}'\n");
+                    Logger.Log($"    Partition id: '{partition.VolumePartitionIdentifier}'\n");
+                    Logger.Log(
+                        $"    Partition:    location {partition.VolumePartitionStartSector}, " +
+                        $"size {partition.VolumePartitionSize} block(s)\n");
+                }
+
+                if (descriptor.Volume is { } volume)
+                {
+                    Logger.Log($"    System id:    '{volume.SystemIdentifier}'\n");
+                    Logger.Log($"    Volume id:    '{volume.VolumeIdentifier}'\n");
+                    Logger.Log(
+                        $"    Volume space: {volume.VolumeSpaceSize} block(s) of {volume.LogicalBlockSize} bytes\n");
+                    Logger.Log(
+                        $"    Volume set:   size {volume.VolumeSetSize}, sequence {volume.VolumeSequenceNumber}\n");
+                    Logger.Log(
+                        $"    Path table:   {volume.PathTableSize} bytes, L {volume.TypeLPathTableSector} " +
+                        $"(optional {volume.OptionalTypeLPathTableSector}), M {volume.TypeMPathTableSector} " +
+                        $"(optional {volume.OptionalTypeMPathTableSector})\n");
+                    if (volume.RootDirectory is { } root)
+                    {
+                        Logger.Log(
+                            $"    Root dir:     sector {root.DataStartSector} (extent {root.ExtentSector}), " +
+                            $"{root.DataLength} bytes, flags 0x{root.Flags:X2}\n");
+                    }
+
+                    if (!string.IsNullOrEmpty(volume.VolumeSetIdentifier))
+                    {
+                        Logger.Log($"    Volume set id: '{volume.VolumeSetIdentifier}'\n");
+                    }
+
+                    if (!string.IsNullOrEmpty(volume.PublisherIdentifier))
+                    {
+                        Logger.Log($"    Publisher:    '{volume.PublisherIdentifier}'\n");
+                    }
+
+                    if (!string.IsNullOrEmpty(volume.DataPreparerIdentifier))
+                    {
+                        Logger.Log($"    Preparer:     '{volume.DataPreparerIdentifier}'\n");
+                    }
+
+                    if (!string.IsNullOrEmpty(volume.ApplicationIdentifier))
+                    {
+                        Logger.Log($"    Application:  '{volume.ApplicationIdentifier}'\n");
+                    }
+
+                    if (volume.CreationDate is not null)
+                    {
+                        Logger.Log($"    Created:      {volume.CreationDate}\n");
+                    }
+
+                    if (volume.ModificationDate is not null)
+                    {
+                        Logger.Log($"    Modified:     {volume.ModificationDate}\n");
+                    }
+
+                    if (volume.ExpirationDate is not null)
+                    {
+                        Logger.Log($"    Expires:      {volume.ExpirationDate}\n");
+                    }
+
+                    if (volume.EffectiveDate is not null)
+                    {
+                        Logger.Log($"    Effective:    {volume.EffectiveDate}\n");
+                    }
+
+                    if (!string.IsNullOrEmpty(volume.EscapeSequences))
+                    {
+                        Logger.Log(
+                            $"    Escape seq:   '{volume.EscapeSequences}'{(volume.IsJoliet ? " (Joliet)" : "")}\n");
+                    }
+
+                    if (!string.IsNullOrEmpty(volume.ApplicationUse))
+                    {
+                        Logger.Log($"    Application use: '{volume.ApplicationUse}'\n");
+                    }
+                }
+            }
+
+            if (info.Warnings.Count == 0)
+            {
+                Logger.Log("Warnings:        none\n");
+            }
+            else
+            {
+                Logger.Log($"Warnings:        {info.Warnings.Count}\n");
+                foreach (string warning in info.Warnings)
+                {
+                    Logger.LogErr($"  - {warning}\n");
+                }
+            }
+
+            return 0;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or NotSupportedException or
+                                       UnauthorizedAccessException)
+        {
+            Logger.LogErr($"Error reading ISO9660 descriptors from {source}: {ex.Message}\n");
+            return 1;
+        }
+    }
+
+    private static JsonIso9660Descriptor ToJsonIso9660Descriptor(Iso9660Descriptor descriptor) =>
+        new(
+            descriptor.Sector,
+            descriptor.ByteOffset,
+            descriptor.TypeCode,
+            descriptor.Kind.ToString(),
+            descriptor.StandardIdentifier,
+            descriptor.Version,
+            descriptor.BootRecord is null
+                ? null
+                : new JsonIso9660BootRecord(
+                    descriptor.BootRecord.BootSystemIdentifier,
+                    descriptor.BootRecord.BootIdentifier,
+                    descriptor.BootRecord.BootCatalogSector),
+            descriptor.Volume is null
+                ? null
+                : ToJsonIso9660Volume(descriptor.Volume),
+            descriptor.Partition is null
+                ? null
+                : new JsonIso9660PartitionDescriptor(
+                    descriptor.Partition.SystemIdentifier,
+                    descriptor.Partition.VolumePartitionIdentifier,
+                    descriptor.Partition.VolumePartitionStartSector,
+                    descriptor.Partition.VolumePartitionSize));
+
+    private static JsonIso9660VolumeDescriptor ToJsonIso9660Volume(Iso9660VolumeDescriptor volume) =>
+        new(
+            volume.SystemIdentifier,
+            volume.VolumeIdentifier,
+            volume.VolumeSpaceSize,
+            volume.VolumeSetSize,
+            volume.VolumeSequenceNumber,
+            volume.LogicalBlockSize,
+            volume.PathTableSize,
+            volume.TypeLPathTableSector,
+            volume.OptionalTypeLPathTableSector,
+            volume.TypeMPathTableSector,
+            volume.OptionalTypeMPathTableSector,
+            volume.RootDirectory is null
+                ? null
+                : new JsonIso9660DirectoryRecord(
+                    volume.RootDirectory.ExtentSector,
+                    volume.RootDirectory.ExtendedAttributeSectors,
+                    volume.RootDirectory.DataLength,
+                    volume.RootDirectory.Flags,
+                    volume.RootDirectory.FileUnitSize,
+                    volume.RootDirectory.InterleaveGap,
+                    volume.RootDirectory.VolumeSequenceNumber,
+                    volume.RootDirectory.Name,
+                    volume.RootDirectory.IsDirectory),
+            volume.VolumeSetIdentifier,
+            volume.PublisherIdentifier,
+            volume.DataPreparerIdentifier,
+            volume.ApplicationIdentifier,
+            volume.CopyrightFileIdentifier,
+            volume.AbstractFileIdentifier,
+            volume.BibliographicFileIdentifier,
+            volume.CreationDate,
+            volume.ModificationDate,
+            volume.ExpirationDate,
+            volume.EffectiveDate,
+            volume.FileStructureVersion,
+            volume.ApplicationUse,
+            volume.EscapeSequences,
+            volume.IsJoliet);
 
     private enum SsTransformKind
     {
@@ -10588,7 +10935,8 @@ internal static class Program
                     return 1;
                 }
             }
-            else if (string.Equals(a, "--skip-sectors", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(a, "--skip-sectors", StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(a, "--offset", StringComparison.OrdinalIgnoreCase))
             {
                 if (i + 1 < args.Length &&
                     int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture,
@@ -10600,7 +10948,7 @@ internal static class Program
                 else
                 {
                     Logger.LogErr(
-                        "Error: --skip-sectors requires a non-negative integer (number of 2048-byte sectors)\n");
+                        "Error: --skip-sectors/--offset requires a non-negative integer (number of 2048-byte sectors)\n");
                     return 1;
                 }
             }
@@ -12563,7 +12911,8 @@ internal static class Program
     /// <summary>
     /// Prints the usage/help text to standard error.
     /// </summary>
-    private static string? ValidateStrictHostDirectory(string hostDirectory)
+    private static string? ValidateStrictHostDirectory(string hostDirectory,
+        XisoNameCharset nameCharset = XisoNameCharset.Latin1)
     {
         Stack<string> pending = new();
         pending.Push(hostDirectory);
@@ -12584,7 +12933,7 @@ internal static class Program
             foreach (string entry in entries)
             {
                 string name = Path.GetFileName(entry);
-                string? error = XisoNameRules.GetComponentError(name);
+                string? error = XisoNameRules.GetComponentError(name, nameCharset);
                 if (error != null)
                     return $"{error} ('{entry}')";
 
@@ -12658,6 +13007,13 @@ internal static class Program
                                                                            sidecars are discovered and validated; exports
                                                                            are atomic, prompt before overwrite and keep a
                                                                            .old backup unless --no-backup/--dry-run.
+                                                     iso9660-info <image> [--json] [--base-sector <n>]
+                                                                           Read-only ISO9660/ECMA-119 volume descriptor
+                                                                           inspector (boot record, primary/supplementary
+                                                                           descriptors, volume partition, terminator,
+                                                                           root directory record and parse warnings).
+                                                                           Descriptor-only boundary: not a generic
+                                                                           ISO9660/UDF filesystem or track-TOC reader.
                                                      dmi-info <file>... [--json] [--recursive]
                                                                            Parse Xbox DMI metadata (XGD1/XGD2/3, media ID,
                                                                            PFI CRC, signature, checksum, warnings).
@@ -12960,12 +13316,18 @@ internal static class Program
                                                                           media enable patching (not recommended).
                                                     -o <filename>       In rewrite mode, set custom output filename
                                                                           (default: original name with .iso extension).
-                                                     --skip-sectors N     Treat the image as if the XISO filesystem
+                                                                          -o stays the output flag; use --skip-sectors
+                                                                          or --offset for a video-partition offset.
+                                                     --skip-sectors N, --offset N
+                                                                           Treat the image as if the XISO filesystem
                                                                            begins N sectors (2048 bytes each) into the
                                                                            file. Use for Redump images where a video
                                                                            partition precedes the game partition.
                                                                            Valid in extract, list, tree, rewrite, unpack,
                                                                            filetime, decompress and convert modes.
+                                                                           --offset is the extract-xiso issue #33
+                                                                           compatibility alias; -o remains the output
+                                                                           filename flag.
                                                      --prepend-sectors N  Write the output image with N empty sectors
                                                                            before the XISO filesystem, leaving room for
                                                                            a video partition. Valid in create (-c),
@@ -13036,6 +13398,13 @@ internal static class Program
                                                                           sanitize (replace unsupported chars with
                                                                           '_' and truncate to 42), or auto-rename
                                                                           (sanitize and add ~N on collisions).
+                                                     --charset <c>        XDVDFS name-byte mapping for extract/unpack/
+                                                                          copy-out, create/pack directory and copy-in:
+                                                                          latin1 (default; iso-8859-1, byte-preserving)
+                                                                          or cp1252 (windows-1252; maps 0x80..0x9F
+                                                                          printable characters such as the euro sign).
+                                                                          --name-charset is an alias. ZAR/STFS entry
+                                                                          names already arrive as Unicode.
                                                      --jobs <n>           In extract (-x), --unpack and --copy-out modes,
                                                                           copy independent files with up to <n> workers
                                                                           (1..64, default 1; output is byte-identical and
@@ -13048,8 +13417,10 @@ internal static class Program
                                                      --symlink-mode <m>   Link policy for -c/--pack/--copy-in/
                                                                           build-image/apply-skeleton: follow (default),
                                                                           skip or reject.
-                                                    -q                  Run quiet (suppress all non-error output).
-                                                    -Q                  Run silent (suppress all output).
+                                                    -q, --quiet         Run quiet (suppress all non-error output).
+                                                    -Q                  Run silent (suppress all output; short-only
+                                                                        because --silent is the established checksum
+                                                                        scripting flag).
                                                     -s                  Skip $SystemUpdate folder.
                                                     -v, --version       Print version information (XISOSharp, CCISharp,
                                                                         ZArchiveSharp, runtime, commit) and exit.

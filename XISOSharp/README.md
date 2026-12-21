@@ -67,6 +67,11 @@ remains: `net8.0`/`net9.0`/`net10.0`/`net11.0`, C# 15.
 The 1.9.1 GUI folder-picker fixes carry forward, and the drive-root/non-local
 selection fix resolves Avalonia's relative URIs through `TryGetLocalPath`.
 
+Post-2.2.1 additions include a read-only ISO9660/ECMA-119 volume descriptor
+inspector (`XisoIso9660` / `iso9660-info`), `--charset`/`--name-charset`
+(`XisoNameCharset`) CP1252 name-boundary support and the `--offset` compatibility
+alias for `--skip-sectors`.
+
 ## Companion projects
 
 XISOSharp is part of a small Xbox image toolchain:
@@ -104,6 +109,7 @@ Full documentation (getting started, CLI reference, archival workflows, library 
   - [XisoReader](#xisoreader)
   - [XisoWriter](#xisowriter)
   - [Disc layout (XisoDiscInfo)](#disc-layout-xisodiscinfo)
+  - [ISO9660 descriptors (XisoIso9660)](#iso9660-descriptors-xisoiso9660)
   - [Redump DAT verification (XisoDat)](#redump-dat-verification-xisodat)
   - [Name rules and host-I/O diagnostics](#name-rules-and-host-io-diagnostics)
   - [Skeleton overlay (XisoSkeleton.Apply)](#skeleton-overlay-xisoskeletonapply)
@@ -1045,6 +1051,24 @@ validated by `SecuritySectors.ParseFile`/`rebuild --security-sectors`.
 Containers (CISO/CCI/split/GOD) report the logical game-partition view and mark
 video/PFI fields unavailable.
 
+### ISO9660 descriptors (`XisoIso9660`)
+
+```csharp
+Iso9660ImageInfo info = XisoIso9660.Read("standard.iso");
+Iso9660ImageInfo fromVideo = XisoIso9660.Read("redump.iso", baseSector: 0);
+foreach (Iso9660Descriptor descriptor in info.Descriptors)
+    Console.WriteLine($"{descriptor.Sector}: {descriptor.Kind}");
+```
+
+Parses the ECMA-119 volume descriptor sequence starting at logical sector 16
+(boot record with El Torito boot-catalog sector, primary/supplementary volume
+descriptors with identifiers, volume/path-table geometry, root directory
+record, dates and Joliet escape sequences, volume partition descriptors and the
+set terminator) and reports mismatched endian copies or malformed records as
+warnings. `baseSector` skips leading 2048-byte sectors. This is deliberately a
+descriptor-only inspector, not a generic ISO9660 directory/path-table, UDF or
+track-TOC reader; XDVDFS behavior stays on `XisoReader`/`XisoDiscInfo`.
+
 ### Redump DAT verification (`XisoDat`)
 
 ```csharp
@@ -1071,8 +1095,12 @@ string message = HostIoDiagnostics.Describe(exception, "writing the extracted fi
 
 `XisoNameRules` enforces the Xbox 42-character component limit and Latin-1
 storage. It also exposes optional Windows-1252 conversion helpers
-(`DecodeCp1252`/`EncodeCp1252`) for bytes `0x80..0x9F` alongside byte-preserving
+(`DecodeCp1252`/`EncodeCp1252`, `DecodeName`/`EncodeName` with
+`XisoNameCharset`) for bytes `0x80..0x9F` alongside byte-preserving
 `DecodeLatin1`/`EncodeLatin1`; default readers keep the on-disk byte mapping.
+`UnpackOptions.NameCharset`, `XisoPatchOptions.NameCharset` and the
+`XisoWriter.CreateXiso`/`PackFromDirectory` charset overloads (CLI
+`--charset`/`--name-charset`) opt into CP1252 at the host-name boundary.
 `CreateNamePolicy` (`Warn`, `Sanitize`, `AutoRename`) is shared by create/pack
 (`XisoWriter.PackFromDirectory`/`CreateXiso`) and `--copy-in`
 (`XisoPatchOptions.NamePolicy`) to sanitize unsupported/overlong host components

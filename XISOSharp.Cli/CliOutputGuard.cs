@@ -53,7 +53,8 @@ internal static class CliOutputGuard
         "xrd", "--xrd",
         "--allow-grow", "--grow",
         "-m", "-y", "--yes", "-n", "--no", "-d", "-o",
-        "--skip-sectors", "--prepend-sectors", "--batch",
+        "--skip-sectors", "--offset", "--prepend-sectors", "--batch", "--quiet",
+        "--charset", "--name-charset", "--base-sector",
         "--batch-recursive", "--skip-existing", "--continue-on-error", "--pack", "--layout", "--video",
         "--random", "--seed", "--wipe", "--trim", "--petrify", "--petrify-hash",
         "--petrify-algorithm", "--update",
@@ -67,7 +68,7 @@ internal static class CliOutputGuard
         "--progress-json", "--report-json",
         "--allow-missing-filler", "--allow-missing-security-sectors", "--allow-missing-video",
         "--rebuild-mode", "--playable", "--deep", "--verify-data",
-        "--stfs-info", "--god-info",
+        "--stfs-info", "--god-info", "iso9660-info", "--iso9660-info",
     };
 
     /// <summary>

@@ -42,9 +42,20 @@ public static class XisoNameRules
     /// XDVDFS directory entry; otherwise returns an actionable error message.
     /// </summary>
     /// <param name="component">One path component (no separators).</param>
-    public static string? GetComponentError(string component)
+    public static string? GetComponentError(string component) =>
+        GetComponentError(component, XisoNameCharset.Latin1);
+
+    /// <summary>
+    /// Returns <c>null</c> when <paramref name="component"/> can be stored in an
+    /// XDVDFS directory entry under <paramref name="charset"/>; otherwise
+    /// returns an actionable error message.
+    /// </summary>
+    /// <param name="component">One path component (no separators).</param>
+    /// <param name="charset">Name byte mapping (Latin-1 or Windows-1252).</param>
+    public static string? GetComponentError(string component, XisoNameCharset charset)
     {
         ArgumentNullException.ThrowIfNull(component);
+        ValidateCharset(charset);
         if (component.Length == 0)
         {
             return "Filename component is empty.";
@@ -57,10 +68,12 @@ public static class XisoNameRules
 
         foreach (char c in component)
         {
-            if (c > 0xFF)
+            if (!TryEncodeHostChar(c, charset, out _))
             {
-                return $"Filename '{component}' contains U+{(int)c:X4}, which is outside the Latin-1/Windows-1252 " +
-                       "range XDVDFS stores.";
+                return charset == XisoNameCharset.Cp1252
+                    ? $"Filename '{component}' contains U+{(int)c:X4}, which is not representable in Windows-1252."
+                    : $"Filename '{component}' contains U+{(int)c:X4}, which is outside the Latin-1/Windows-1252 " +
+                      "range XDVDFS stores.";
             }
         }
 
@@ -79,12 +92,23 @@ public static class XisoNameRules
     /// </summary>
     /// <param name="internalPath">Path using <c>/</c> or <c>\</c> separators.</param>
     /// <returns>The first actionable error, or <c>null</c> when every component is valid.</returns>
-    public static string? GetPathError(string internalPath)
+    public static string? GetPathError(string internalPath) =>
+        GetPathError(internalPath, XisoNameCharset.Latin1);
+
+    /// <summary>
+    /// Validates every component of a path under <paramref name="charset"/>
+    /// (leading/trailing separators are ignored).
+    /// </summary>
+    /// <param name="internalPath">Path using <c>/</c> or <c>\</c> separators.</param>
+    /// <param name="charset">Name byte mapping (Latin-1 or Windows-1252).</param>
+    /// <returns>The first actionable error, or <c>null</c> when every component is valid.</returns>
+    public static string? GetPathError(string internalPath, XisoNameCharset charset)
     {
         ArgumentNullException.ThrowIfNull(internalPath);
+        ValidateCharset(charset);
         foreach (string component in internalPath.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
         {
-            string? error = GetComponentError(component);
+            string? error = GetComponentError(component, charset);
             if (error != null)
             {
                 return error;
@@ -148,6 +172,34 @@ public static class XisoNameRules
     }
 
     /// <summary>
+    /// Decodes raw XDVDFS name bytes under <paramref name="charset"/>.
+    /// </summary>
+    /// <param name="bytes">Raw name bytes.</param>
+    /// <param name="charset">Name byte mapping (Latin-1 or Windows-1252).</param>
+    public static string DecodeName(ReadOnlySpan<byte> bytes, XisoNameCharset charset) =>
+        charset switch
+        {
+            XisoNameCharset.Latin1 => DecodeLatin1(bytes),
+            XisoNameCharset.Cp1252 => DecodeCp1252(bytes),
+            _ => throw new ArgumentOutOfRangeException(nameof(charset), charset, "Unknown name charset."),
+        };
+
+    /// <summary>
+    /// Encodes a string as raw XDVDFS name bytes under <paramref name="charset"/>.
+    /// </summary>
+    /// <param name="text">Text to encode.</param>
+    /// <param name="charset">Name byte mapping (Latin-1 or Windows-1252).</param>
+    /// <exception cref="ArgumentNullException"><paramref name="text"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">A character cannot be represented in <paramref name="charset"/>.</exception>
+    public static byte[] EncodeName(string text, XisoNameCharset charset) =>
+        charset switch
+        {
+            XisoNameCharset.Latin1 => EncodeLatin1(text),
+            XisoNameCharset.Cp1252 => EncodeCp1252(text),
+            _ => throw new ArgumentOutOfRangeException(nameof(charset), charset, "Unknown name charset."),
+        };
+
+    /// <summary>
     /// Encodes a string as raw Latin-1 bytes (<c>U+0000..U+00FF</c> only).
     /// </summary>
     /// <param name="text">Text to encode.</param>
@@ -188,25 +240,133 @@ public static class XisoNameRules
         for (int index = 0; index < text.Length; index++)
         {
             char c = text[index];
-            if (c <= 0x7F || (c >= 0xA0 && c <= 0xFF))
+            if (!TryEncodeCp1252Char(c, out byte value))
             {
-                bytes[index] = (byte)c;
-                continue;
+                throw new ArgumentException(
+                    $"Character U+{(int)c:X4} at position {index} is not representable in Windows-1252.",
+                    nameof(text));
             }
 
-            int mapped = Array.IndexOf(Cp1252High, c);
-            if (mapped >= 0)
-            {
-                bytes[index] = (byte)(0x80 + mapped);
-                continue;
-            }
-
-            throw new ArgumentException(
-                $"Character U+{(int)c:X4} at position {index} is not representable in Windows-1252.",
-                nameof(text));
+            bytes[index] = value;
         }
 
         return bytes;
+    }
+
+    /// <summary>
+    /// Maps one host character to its internal Latin-1 byte string form under
+    /// <paramref name="charset"/>. For CP1252 this converts printable
+    /// <c>0x80..0x9F</c> characters into the corresponding internal Latin-1
+    /// character so the on-disk bytes are preserved.
+    /// </summary>
+    internal static bool TryEncodeHostChar(char c, XisoNameCharset charset, out char internalChar)
+    {
+        switch (charset)
+        {
+            case XisoNameCharset.Latin1:
+                if (c <= 0xFF)
+                {
+                    internalChar = c;
+                    return true;
+                }
+
+                internalChar = '\0';
+                return false;
+
+            case XisoNameCharset.Cp1252:
+                if (TryEncodeCp1252Char(c, out byte value))
+                {
+                    internalChar = (char)value;
+                    return true;
+                }
+
+                internalChar = '\0';
+                return false;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(charset), charset, "Unknown name charset.");
+        }
+    }
+
+    /// <summary>
+    /// Encodes a host component into XDVDFS's internal (byte-preserving Latin-1)
+    /// string form. Returns <c>false</c> when a character cannot be represented
+    /// in <paramref name="charset"/>.
+    /// </summary>
+    internal static bool TryEncodeHostComponent(string hostName, XisoNameCharset charset, out string internalName)
+    {
+        ArgumentNullException.ThrowIfNull(hostName);
+        char[] chars = new char[hostName.Length];
+        for (int index = 0; index < hostName.Length; index++)
+        {
+            if (!TryEncodeHostChar(hostName[index], charset, out char internalChar))
+            {
+                internalName = hostName;
+                return false;
+            }
+
+            chars[index] = internalChar;
+        }
+
+        internalName = new string(chars);
+        return true;
+    }
+
+    /// <summary>
+    /// Decodes an internal XDVDFS name string (whose characters map 1:1 to raw
+    /// bytes) back to the host Unicode representation for <paramref name="charset"/>.
+    /// </summary>
+    internal static string DecodeInternalName(string internalName, XisoNameCharset charset)
+    {
+        ArgumentNullException.ThrowIfNull(internalName);
+        if (charset == XisoNameCharset.Latin1 || internalName.Length == 0)
+        {
+            return internalName;
+        }
+
+        if (charset != XisoNameCharset.Cp1252)
+        {
+            throw new ArgumentOutOfRangeException(nameof(charset), charset, "Unknown name charset.");
+        }
+
+        char[] chars = internalName.ToCharArray();
+        for (int index = 0; index < chars.Length; index++)
+        {
+            char c = chars[index];
+            if (c is >= (char)0x80 and <= (char)0x9F)
+            {
+                chars[index] = Cp1252High[c - 0x80];
+            }
+        }
+
+        return new string(chars);
+    }
+
+    private static bool TryEncodeCp1252Char(char c, out byte value)
+    {
+        if (c <= 0x7F || (c >= 0xA0 && c <= 0xFF))
+        {
+            value = (byte)c;
+            return true;
+        }
+
+        int mapped = Array.IndexOf(Cp1252High, c);
+        if (mapped >= 0)
+        {
+            value = (byte)(0x80 + mapped);
+            return true;
+        }
+
+        value = 0;
+        return false;
+    }
+
+    private static void ValidateCharset(XisoNameCharset charset)
+    {
+        if (charset is not (XisoNameCharset.Latin1 or XisoNameCharset.Cp1252))
+        {
+            throw new ArgumentOutOfRangeException(nameof(charset), charset, "Unknown name charset.");
+        }
     }
 
     /// <summary>
@@ -215,19 +375,28 @@ public static class XisoNameRules
     /// <c>'_'</c>, then truncates to <see cref="MaxComponentLength"/> while
     /// preserving a short extension when possible.
     /// </summary>
-    internal static string SanitizeCreateComponent(string component)
+    internal static string SanitizeCreateComponent(string component) =>
+        SanitizeCreateComponent(component, XisoNameCharset.Latin1);
+
+    /// <summary>
+    /// Sanitizes one create/pack/copy-in host component for XDVDFS under
+    /// <paramref name="charset"/>.
+    /// </summary>
+    internal static string SanitizeCreateComponent(string component, XisoNameCharset charset)
     {
         ArgumentNullException.ThrowIfNull(component);
+        ValidateCharset(charset);
         StringBuilder builder = new(component.Length);
         foreach (char c in component)
         {
-            if (c is '/' or '\\' or '\0' || c < ' ' || c == '\u007F' || c > '\u00FF')
+            if (c is '/' or '\\' or '\0' || c < ' ' || c == '\u007F' ||
+                !TryEncodeHostChar(c, charset, out char internalChar))
             {
                 builder.Append('_');
             }
             else
             {
-                builder.Append(c);
+                builder.Append(internalChar);
             }
         }
 
@@ -304,28 +473,51 @@ public static class XisoNameRules
         CreateNamePolicy policy,
         HashSet<string> usedNames,
         string contextPath,
+        out string? warning) =>
+        ResolveCreateComponent(rawName, policy, usedNames, contextPath, XisoNameCharset.Latin1, out warning);
+
+    /// <summary>
+    /// Resolves a raw host/source component under <paramref name="policy"/> and
+    /// <paramref name="charset"/>. Returns the effective internal (byte-preserving
+    /// Latin-1) name and, for sanitize/auto-rename, a warning when the name
+    /// changed; throws a clear collision diagnostic when sanitize produces a
+    /// duplicate.
+    /// </summary>
+    internal static string ResolveCreateComponent(
+        string rawName,
+        CreateNamePolicy policy,
+        HashSet<string> usedNames,
+        string contextPath,
+        XisoNameCharset charset,
         out string? warning)
     {
+        ValidateCharset(charset);
         warning = null;
+        bool representable = TryEncodeHostComponent(rawName, charset, out string rawInternal);
         switch (policy)
         {
             case CreateNamePolicy.Warn:
-                usedNames.Add(rawName);
-                return rawName;
+                {
+                    string effective = representable ? rawInternal : rawName;
+                    usedNames.Add(effective);
+                    return effective;
+                }
 
             case CreateNamePolicy.Sanitize:
                 {
-                    string sanitized = SanitizeCreateComponent(rawName);
+                    string sanitized = SanitizeCreateComponent(rawName, charset);
+                    string sanitizedDisplay = DecodeInternalName(sanitized, charset);
                     if (!usedNames.Add(sanitized))
                     {
                         throw new InvalidDataException(
-                            $"Cannot pack '{contextPath}': sanitized name '{sanitized}' collides with another entry " +
+                            $"Cannot pack '{contextPath}': sanitized name '{sanitizedDisplay}' collides with another entry " +
                             "in the same directory (rename the source or use --name-policy auto-rename).");
                     }
 
-                    if (!string.Equals(sanitized, rawName, StringComparison.Ordinal))
+                    string compare = representable ? rawInternal : rawName;
+                    if (!string.Equals(sanitized, compare, StringComparison.Ordinal))
                     {
-                        warning = $"sanitized host name '{rawName}' to '{sanitized}' ({contextPath}).\n";
+                        warning = $"sanitized host name '{rawName}' to '{sanitizedDisplay}' ({contextPath}).\n";
                     }
 
                     return sanitized;
@@ -333,13 +525,15 @@ public static class XisoNameRules
 
             case CreateNamePolicy.AutoRename:
                 {
-                    string sanitized = SanitizeCreateComponent(rawName);
+                    string sanitized = SanitizeCreateComponent(rawName, charset);
                     string unique = MakeUniqueCreateComponent(sanitized, usedNames);
-                    if (!string.Equals(unique, rawName, StringComparison.Ordinal))
+                    string uniqueDisplay = DecodeInternalName(unique, charset);
+                    string compare = representable ? rawInternal : rawName;
+                    if (!string.Equals(unique, compare, StringComparison.Ordinal))
                     {
                         warning = string.Equals(unique, sanitized, StringComparison.Ordinal)
-                            ? $"sanitized host name '{rawName}' to '{unique}' ({contextPath}).\n"
-                            : $"renamed host entry '{rawName}' to '{unique}' to avoid a collision ({contextPath}).\n";
+                            ? $"sanitized host name '{rawName}' to '{uniqueDisplay}' ({contextPath}).\n"
+                            : $"renamed host entry '{rawName}' to '{uniqueDisplay}' to avoid a collision ({contextPath}).\n";
                     }
 
                     return unique;

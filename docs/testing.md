@@ -66,6 +66,8 @@ Highlights:
 | ZAR input (list/extract/checksum/convert, depth-bound rejection, pre-sized exact extraction) | `ZarInputTests.cs` |
 | ZAR virtual reads with `$SystemUpdate` filtered (`ZarBlockDevice`, `XisoImageSource`/`XisoReader`, `XisoImage`, `XisoExplorer`, hash/checksum, entry streams) | `ZarRandomAccessTests.cs` |
 | XRD video-partition file table (ISO9660 nested dirs, L0/L1 crossing hashes, hashes-disabled, unavailable warning, binary round-trip, optional real pressed-disc oracle via `XISO_XRD_ORACLE_*`) | `XisoXrdVideoTests.cs` |
+| CLI compatibility aliases (`--offset`, `--quiet`) and CP1252 `--charset`/`--name-charset` extraction/copy-out/create/copy-in boundary | `BacklogBatch10Tests.cs`, `XisoNameRulesTests.cs` |
+| ISO9660/ECMA-119 read-only descriptor inspector (`XisoIso9660`/`iso9660-info`: boot/El Torito, PVD/SVD Joliet, partition descriptor, terminator, base-sector, JSON/text, no-descriptor errors) | `BacklogBatch10Tests.cs` |
 | ZAR validation (tree/checksum compare against an ISO or CCI, CLI `validate`, clean sector-only rejections) | `ZarValidateTests.cs` |
 | Input==output safety guards (library + CLI) and misplaced-flag errors | `XisoOutputGuardTests.cs`, `CliOutputGuardTests.cs` |
 | Extract destination edge cases: trailing separators, UNC, spaces, empty, CLI end-to-end | `CliDestinationDirTests.cs` |

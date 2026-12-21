@@ -16,7 +16,7 @@ $global:XisoSharpVerbs = @(
     'checksum', 'split', 'join', 'joinsplit', 'convert', 'hash',
     'verify-hashes', 'verify-hash', 'verify-dat', 'verify-dats', 'title-info', 'title',
     'stfs-info', 'god-info', 'xrd', 'xbe-image',
-    'xex-image', 'disc-info', 'apply-skeleton', 'file-hashes'
+    'xex-image', 'disc-info', 'iso9660-info', 'apply-skeleton', 'file-hashes'
 )
 
 $global:XisoSharpFlags = @(
@@ -28,9 +28,10 @@ $global:XisoSharpFlags = @(
     '--validate-layout', '--validate-timestamp', '--repair', '--salvage', '--repair-out',
     '--salvage-manifest', '--manifest',
     '--dry-run', '--dryrun', '--copy-out', '--copy-in', '--no-backup', '--allow-grow', '--grow',
-    '-r', '-q', '-Q', '-s', '-D', '-m', '-y', '--yes', '-n', '--no',
+    '-r', '-q', '--quiet', '-Q', '-s', '-D', '-m', '-y', '--yes', '-n', '--no',
     '-d', '-o', '-O', '-X', '-f',
-    '--skip-sectors', '--prepend-sectors', '--preserve-attrs',
+    '--skip-sectors', '--offset', '--prepend-sectors', '--preserve-attrs',
+    '--charset', '--name-charset', '--base-sector', '--iso9660-info',
     '--file-time', '--filetime', '--get-filetime', '--set-filetime',
     '--layout', '--sector-layout', '--ranges', '--is-optimized',
     '--checksum', '--silent', '--json', '--progress-json', '--report-json',
@@ -61,6 +62,8 @@ $global:XisoSharpValueCompletions = @{
     '--cci-level'       = @('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12')
     '--level'           = @('0', '1', '2', '3', '4', '5', '6', '7', '8', '9')
     '--name-policy'     = @('reject', 'sanitize', 'skip', 'auto-rename', 'warn')
+    '--charset'         = @('latin1', 'cp1252')
+    '--name-charset'    = @('latin1', 'cp1252')
     '--symlink-mode'    = @('follow', 'skip', 'reject')
     '--policy'          = @('skip', 'overwrite', 'auto-rename')
     '--type'            = @('logo', 'title', 'save')

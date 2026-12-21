@@ -48,7 +48,10 @@ xisosharp \- create, extract, list, rewrite and archive Xbox XISO/XDVDFS disc im
 \fBfile-hashes\fR [\fB\-\-batch\fR \fIdir\fR [\fB\-\-batch-recursive\fR]] [\fB\-\-output-name\fR \fItemplate\fR] \fIimage\fR ... [\fB\-o\fR \fIfile\fR] [\fB\-\-algorithm\fR \fIsha1|sha256|md5\fR] [\fB\-\-skip-existing\fR] [\fB\-\-continue-on-error\fR] [\fB\-\-jobs\fR \fIn\fR] [\fB\-\-json\fR]
 .br
 .B XISOSharp
-\fBdisc-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-sectors\fR \fIsectors.txt\fR] [\fB\-\-dmi\fR \fIDMI.bin\fR] [\fB\-\-ss\fR \fISS.bin\fR] [\fB\-\-skip-sectors\fR \fIN\fR] [\fB\-\-export-sectors\fR \fIout.txt\fR] [\fB\-\-export-ss\fR \fIout.bin\fR] [\fB\-\-export-dmi\fR \fIout.bin\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR] [\fB\-y\fR|\fB\-n\fR]
+\fBdisc-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-sectors\fR \fIsectors.txt\fR] [\fB\-\-dmi\fR \fIDMI.bin\fR] [\fB\-\-ss\fR \fISS.bin\fR] [\fB\-\-skip-sectors\fR \fIN\fR|\fB\-\-offset\fR \fIN\fR] [\fB\-\-export-sectors\fR \fIout.txt\fR] [\fB\-\-export-ss\fR \fIout.bin\fR] [\fB\-\-export-dmi\fR \fIout.bin\fR] [\fB\-\-dry-run\fR] [\fB\-\-no-backup\fR] [\fB\-y\fR|\fB\-n\fR]
+.br
+.B XISOSharp
+\fBiso9660-info\fR \fIimage\fR [\fB\-\-json\fR] [\fB\-\-base-sector\fR \fIN\fR]
 .br
 \fBdmi-info\fR \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
 .br
@@ -226,6 +229,16 @@ XGD type/wave fallback only when the image size/PVD wave is inconclusive.
 sidecars atomically with overwrite prompts, \fI.old\fR backups unless
 \fB\-\-no-backup\fR, and \fB\-\-dry-run\fR.
 .TP
+.B iso9660-info \fIimage\fR [\fB\-\-json\fR] [\fB\-\-base-sector\fR \fIN\fR]
+Read-only ISO9660/ECMA-119 volume descriptor inspector. Reports the boot
+record (including the El Torito boot catalog sector when present), primary
+and supplementary volume descriptors (identifiers, volume/path-table geometry,
+root directory record, dates, escape sequences/Joliet), volume partition
+descriptors, terminator and parse warnings. \fB\-\-base-sector\fR skips
+logical 2048-byte sectors before the volume begins. This is a descriptor-only
+boundary: it does not enumerate ISO9660 directory trees/path tables, UDF or
+CD/DVD track TOCs, and XDVDFS reading remains on \fB\-i\fR/\fBdisc-info\fR.
+.TP
 .B dmi-info \fIfile\fR... [\fB\-\-json\fR] [\fB\-\-recursive\fR]
 Parse Xbox DMI metadata (XGD1/XGD2/3, Media ID/XeMID, PFI CRC, signature,
 checksum, warnings).
@@ -300,9 +313,6 @@ Extract destination directory, or the rewrite output directory.
 Delete the \fI.old\fR source after a successful rewrite. As
 \fBbuild-image \-D\fR, preview the host-to-image mapping without writing.
 .TP
-.B \-o \fIfilename\fR
-Output file name for rewrite, rebuild and compression modes.
-.TP
 .B \-O \fIfilename\fR
 Output file name for \fBbuild-image\fR and \fBimage-spec\fR.
 .TP
@@ -313,11 +323,18 @@ Create/rewrite: disable the automatic XBE media-enable patch. In
 .B \-f \fItoml\fR
 Read \fIxdvdfs.toml\fR map rules for \fBbuild-image\fR.
 .TP
-.B \-q
+.B \-q, \-\-quiet
 Quiet: suppress non-error output.
 .TP
 .B \-Q
-Silent: suppress all output, including errors.
+Silent: suppress all output, including errors. Short-only because
+\fB\-\-silent\fR is the established checksum scripting flag.
+.TP
+.B \-o \fIfilename\fR
+Output file name for rewrite, rebuild and compression modes. Unlike the
+extract-xiso issue #33 request, \fB\-o\fR remains the output flag; use
+\fB\-\-skip-sectors\fR or its \fB\-\-offset\fR alias for a video-partition
+offset.
 .TP
 .B \-s
 Skip \fI$SystemUpdate\fR entries.
@@ -338,10 +355,11 @@ Print the version banner plus component, runtime and commit details.
 Print usage and exit 0.
 .SS Extraction and reading
 .TP
-.B \-\-skip-sectors \fIN\fR
+.B \-\-skip-sectors \fIN\fR, \-\-offset \fIN\fR
 Treat the XISO filesystem as starting \fIN\fR sectors into the file (Redump
 images with a video partition). Accepted by extraction/listing/rewrite/unpack,
-decompress and convert (except STFS packages).
+decompress and convert (except STFS packages). \fB\-\-offset\fR is the
+compatibility alias for the extract-xiso issue #33 request.
 .TP
 .B \-\-skip-existing
 Skip files that already exist with matching sizes (resume an interrupted
@@ -360,6 +378,14 @@ Extract/--unpack: \fIreject\fR (default), \fIsanitize\fR (collision-safe
 \fIsanitize\fR (replace unsupported characters with \fI_\fR and truncate to 42
 preserving an extension) or \fIauto-rename\fR (sanitize and disambiguate
 collisions with \fI~N\fR).
+.TP
+.B \-\-charset \fIlatin1|cp1252\fR, \-\-name-charset \fIlatin1|cp1252\fR
+XDVDFS name-byte mapping for extraction/\fB\-\-unpack\fR/\fB\-\-copy-out\fR,
+create/\fB\-\-pack\fR directory and \fB\-\-copy-in\fR. \fIlatin1\fR (default;
+aliases \fIiso\-8859\-1\fR, \fIlatin\-1\fR) preserves bytes 1:1;
+\fIcp1252\fR (aliases \fIwindows\-1252\fR, \fIwin1252\fR) maps printable
+Windows-1252 characters in bytes 0x80..0x9F (euro sign, smart quotes, ...).
+ZAR/STFS entry names already arrive as Unicode and are unaffected.
 .TP
 .B \-\-copy-out \fIiso\fR \fIpath\fR \fIdest\fR
 Copy a file or directory out of an image.

@@ -60,8 +60,10 @@
     <EnableStrictModeForPackageValidation>true</EnableStrictModeForPackageValidation>
     <!-- Compare against the last published package; additive APIs are allowed,
          accidental removals/renames fail the pack. Updated with each stable
-         release (currently validates against 2.2.0). -->
-    <PackageValidationBaselineVersion>2.2.0</PackageValidationBaselineVersion>
+         release (currently validates against 2.2.1; reviewed post-2.2.1
+         optional-parameter signature extensions are recorded in
+         CompatibilitySuppressions.xml). -->
+    <PackageValidationBaselineVersion>2.2.1</PackageValidationBaselineVersion>
   </PropertyGroup>
 
   <ItemGroup>

@@ -134,8 +134,9 @@ XISOSharp verify-hashes --batch <dir> [--batch-recursive] [--output-name <templa
 XISOSharp verify-dat <dat> <image|dir>... [--recursive|--batch [<dir>]] [--jobs <n>] [--continue-on-error] [--json]
 XISOSharp file-hashes [--batch <dir>] [--output-name <template>] <image>... [-o <file>] [--algorithm sha1|sha256|md5] [--skip-existing] [--continue-on-error] [--jobs <n>] [--json]
 XISOSharp xrd <image> [-o <out.xrd>] [--json] [--validate]
-XISOSharp disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--skip-sectors <n>]
+XISOSharp disc-info <image> [--json] [--sectors <sectors.txt>] [--dmi <DMI.bin>] [--ss <SS.bin>] [--skip-sectors <n>|--offset <n>]
     [--export-sectors <out.txt>] [--export-ss <out.bin>] [--export-dmi <out.bin>] [--dry-run] [--no-backup] [-y|-n]
+XISOSharp iso9660-info <image> [--json] [--base-sector <n>]
 XISOSharp dmi-info <file>... [--json] [--recursive]
 XISOSharp ss-info <file>... [--json] [--recursive] [--sectors-out <out.txt>] [--dry-run] [--no-backup] [-y|-n]
 XISOSharp clean-ss <file> [-o <out>] [--ssv2] [--fix] [--dry-run] [--no-backup]
@@ -188,7 +189,8 @@ printed and the tool exits 1.
 | `verify-dat <dat> <image\|dir>... [--recursive\|--batch [<dir>]]` | Plain/gzip/zip Redump/No-Intro/Logiqx XML DAT verification (`rom`/`disk`/`file`, namespaces, size + MD5/SHA-1/CRC32); reports verified/ambiguous/not-in-DAT/missing entries, `--json`; directories scan supported images deterministically; `--batch <dir>`, `--jobs` and `--continue-on-error` report per-image errors |
 | `file-hashes <image>...` | Generate per-file sidecars for ISO/split/CISO/CCI/GOD/STFS/ZAR (`--algorithm sha1\|sha256\|md5`, `-o <file>`, `--json`); `--batch <dir>`, `--output-name <template>`, `--skip-existing`, `--continue-on-error`, `--jobs` |
 | `xrd <image> [-o <out.xrd>]` | Generate SabreTools-compatible XRD archival metadata (XGD type/wave, ringcode, XBE/XEX certificate, image/file/directory hashes and tables; `--validate`, `--json`; flag form `--xrd <out.xrd> <image>`) |
-| `disc-info <image>` | XGD/Redump layout inspector: XGD type/wave, video/game partitions, validated PFI geometry/layer break, security sectors, DMI/SS sidecar discovery/validation and cross-validation warnings, lower-confidence sidecar fallback; exports `sectors.txt`/SS/DMI atomically (`--export-sectors`, `--export-ss`, `--export-dmi`, `--dry-run`, `--no-backup`, `-y`/`-n`; `--json`, `--sectors`, `--dmi`, `--ss`, `--skip-sectors`) |
+| `disc-info <image>` | XGD/Redump layout inspector: XGD type/wave, video/game partitions, validated PFI geometry/layer break, security sectors, DMI/SS sidecar discovery/validation and cross-validation warnings, lower-confidence sidecar fallback; exports `sectors.txt`/SS/DMI atomically (`--export-sectors`, `--export-ss`, `--export-dmi`, `--dry-run`, `--no-backup`, `-y`/`-n`; `--json`, `--sectors`, `--dmi`, `--ss`, `--skip-sectors`/`--offset`) |
+| `iso9660-info <image>` | Read-only ISO9660/ECMA-119 descriptor inspector: boot record (El Torito catalog LBA), primary/supplementary volume descriptors (identifiers, geometry, root directory record, dates, escape sequences/Joliet), volume partition descriptors, terminator and warnings (`--json`, `--base-sector <n>`); descriptor-only boundary (no generic ISO9660/UDF/track-TOC reader) |
 | `dmi-info <file>` / `ss-info <file>` | Parse DMI or full security-sector metadata (`--json`, `--recursive`; `ss-info --sectors-out <file>` exports validated `sectors.txt` atomically with dry-run/backup/overwrite protection) |
 | `rebuild --rebuild-mode playable` / `--allow-missing-filler` | Lossy/playable rebuild: zero-fill missing filler/security sectors with explicit non-Redump warnings (`--allow-missing-video` writes game-partition XISO only) |
 | `convert --remove-update` / `-s` | Exclude `$SystemUpdate` from converted ISO/CISO/CCI images and ZAR archives |
@@ -221,13 +223,13 @@ printed and the tool exits 1.
 | `-m` | Disable automatic `.xbe` media-enable patching (create/rewrite/apply-skeleton; not recommended) |
 | `-n`, `--no` | Never overwrite: refuse when an output exists (cannot combine with `-y`) |
 | `-y`, `--yes` | Always overwrite without prompting |
-| `-o <filename>` | Custom output filename (rewrite/rebuild/compress); relative or rooted paths used as-is |
-| `-q` | Quiet (suppress non-error output) |
-| `-Q` | Silent (suppress all output) |
+| `-o <filename>` | Custom output filename (rewrite/rebuild/compress); relative or rooted paths used as-is. Stays the output flag; the extract-xiso #33 offset alias is `--offset`/`--skip-sectors` |
+| `-q`, `--quiet` | Quiet (suppress non-error output) |
+| `-Q` | Silent (suppress all output; short-only because `--silent` is the established checksum-only flag) |
 | `-s` | Skip `$SystemUpdate` folder (create: implies `-X "**/$SystemUpdate/**"`) |
 | `-v`, `--version` | Print the version banner plus XISOSharp/CCISharp/ZArchiveSharp/runtime/commit details and exit |
 | `-X <glob>` | Create mode only: exclude files/dirs by glob (repeatable; `/` separator, case-insensitive) |
-| `--skip-sectors N` | Filesystem starts N sectors into the file (Redump video partition); extract/list/tree/rewrite/unpack/filetime/decompress/convert; not checksum/hash/file-hashes/verify-hashes/verify-dat/STFS |
+| `--skip-sectors N`, `--offset N` | Filesystem starts N sectors into the file (Redump video partition); extract/list/tree/rewrite/unpack/filetime/decompress/disc-info/convert; not checksum/hash/file-hashes/verify-hashes/verify-dat/STFS. `--offset` is the extract-xiso #33 compatibility alias |
 | `--prepend-sectors N` | Write N empty sectors before the filesystem (create/rewrite/decompress/convert except ZAR) |
 | `--layout <file>` | Create/`--pack`/`build-image`: pack at fixed sectors from a `--sector-layout --json` file or a `path=sector` text spec; unlisted entries are first-fit |
 | `--preserve-attrs` | Rewrite: keep source RO/HID/SYS/NOR bits instead of DIR/ARC defaults |
@@ -237,6 +239,7 @@ printed and the tool exits 1.
 | `--skip-existing` | Extract/unpack/copy-out: skip files already on disk with matching sizes (resume). Batch conversions/file-hashes: skip sources whose complete output/sidecar exists; verify-hashes batch skips missing sidecars |
 | `--continue-on-error` | Extract/unpack/copy-out: log per-file failures and continue (still exits non-zero). Batch verbs: keep converting after a failure; file-hashes/verify-hashes/verify-dat report per-item errors. STFS extraction is whole-call upstream and rejects this flag |
 | `--name-policy <p>` | Extract/unpack: `reject` (default), `sanitize` (collision-safe `~N`), `skip` (omit unsafe entry/subtree). Create/pack/copy-in: `warn` (default), `sanitize` (replace unsupported chars with `_`, truncate to 42 preserving extension), `auto-rename` (sanitize + collision-safe `~N`). |
+| `--charset <latin1\|cp1252>` (`--name-charset`) | XDVDFS name mapping for extract/unpack/copy-out and create/pack-directory/copy-in: `latin1` (default) or `cp1252` (Windows-1252 `0x80..0x9F` printable characters such as the euro sign); `--strict-names` uses this mapping. ZAR/STFS names are already Unicode |
 | `--delete-source` | Batch verbs only: delete each source after a successful conversion (requires `-y`; refused with `-n`; split sets delete every part) |
 | `--output-name <template>` | Name multi-image outputs/folders from `{name}`/`{stem}`, `{index}`, `{ext}` and `{format}` (`tree` for extract/unpack, `hash` for sidecars, output extension for conversions; e.g. `"{name}.xiso.{format}"`). Extract/unpack multi-image runs with a shared destination create one per-image folder and reject colliding destinations before writing |
 | `--no-backup` | Skip the `.old` backup (copy-in, mutation verbs, repair, sidecar exports/SS transforms) |
@@ -351,6 +354,11 @@ XISOSharp compress --batch ./isos --delete-source -y   # delete sources after su
 # Multi-image extract / unpack naming (per-image folders under a shared -d)
 XISOSharp -x -d ./out --output-name "{index}-{name}" ./isos/a.iso ./isos/b.iso
 XISOSharp --unpack --batch ./isos --output-name "{name}" ./out
+
+# Compatibility aliases and charset boundary
+XISOSharp --offset 129824 -x -d ./out game.redump.iso
+XISOSharp --charset cp1252 -c ./src game.iso
+XISOSharp iso9660-info --json --base-sector 0 video-partition.iso
 
 # Machine-readable output (stdout JSON, stderr logs)
 XISOSharp -i --json game.iso

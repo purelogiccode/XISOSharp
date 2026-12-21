@@ -222,6 +222,56 @@ public static class XisoWriter
     }
 
     /// <summary>
+    /// Creates or rewrites an XISO image with an explicit create-time host name
+    /// policy and name-byte charset (Latin-1 default or Windows-1252).
+    /// </summary>
+    /// <param name="rootDirectory">Source directory for creation, or base name for rewrite mode.</param>
+    /// <param name="outputDirectory">Directory where the output ISO file is written.</param>
+    /// <param name="inRoot">Pre-built AVL tree root for rewrite mode, or <c>null</c> for creation.</param>
+    /// <param name="sourceStream">Source ISO stream for rewrite mode, or <c>null</c> for creation.</param>
+    /// <param name="outIsoPath">Receives the written ISO path.</param>
+    /// <param name="inName">Explicit output filename, or <c>null</c> to derive it.</param>
+    /// <param name="namePolicy">How host/source component names are handled.</param>
+    /// <param name="nameCharset">How host component names map to XDVDFS bytes.</param>
+    /// <param name="progressCallback">Optional byte-progress callback.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="prependSectors">Optional empty sectors prepended before the filesystem.</param>
+    /// <param name="excludePatterns">Optional exclude globs for source walks.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <param name="fileTime">Optional fixed volume-descriptor FILETIME.</param>
+    /// <param name="sourceDiscLseek">Disc lseek offset for rewrite streams.</param>
+    /// <param name="layout">Optional explicit sector layout.</param>
+    /// <param name="symlinkMode">How file and directory links are treated during source walks.</param>
+    /// <returns>0 on success, 1 on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static int CreateXiso(
+        string rootDirectory,
+        string? outputDirectory,
+        AvlNode? inRoot,
+        Stream? sourceStream,
+        out string? outIsoPath,
+        string? inName,
+        CreateNamePolicy namePolicy,
+        XisoNameCharset nameCharset,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        int? prependSectors = null,
+        IReadOnlyList<string>? excludePatterns = null,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        long sourceDiscLseek = 0,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        XisoLogOptions? log = null)
+    {
+        using IDisposable logScope = XisoLogScope.Begin(log);
+        return CreateXisoCore(rootDirectory, outputDirectory, inRoot, sourceStream,
+            out outIsoPath, inName, progressCallback, cancellationToken, prependSectors,
+            excludePatterns, progress, fileTime, sourceDiscLseek, layout, symlinkMode: symlinkMode,
+            namePolicy: namePolicy, nameCharset: nameCharset);
+    }
+
+    /// <summary>
     /// Creates an XISO image from a caller-supplied source filesystem with an
     /// explicit create-time host name policy.
     /// </summary>
@@ -506,7 +556,8 @@ public static class XisoWriter
         SymlinkMode symlinkMode = SymlinkMode.Follow,
         CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
         Stream? outputStream = null,
-        string? volumeNameOverride = null)
+        string? volumeNameOverride = null,
+        XisoNameCharset nameCharset = XisoNameCharset.Latin1)
     {
         cancellationToken.ThrowIfCancellationRequested();
         outIsoPath = null;
@@ -782,10 +833,10 @@ public static class XisoWriter
 
             err = sourceFilesystem != null
                 ? GenerateAvlTreeSource(ref root.Subdirectory, ref n, ref filesSkipped,
-                    sourceFilesystem, virtualSourceRoot, ref totalBytes, effectivePatterns, namePolicy)
+                    sourceFilesystem, virtualSourceRoot, ref totalBytes, effectivePatterns, namePolicy, nameCharset)
                 : GenerateAvlTreeLocal(ref root.Subdirectory, ref n, ref filesSkipped,
                     sourceRootPath ?? rootDirectory, ref totalBytes, effectivePatterns, symlinkMode: symlinkMode,
-                    namePolicy: namePolicy);
+                    namePolicy: namePolicy, nameCharset: nameCharset);
 
             for (int i = 0; i < n; i++) Logger.Log("\b");
             for (int i = 0; i < n; i++) Logger.Log(" ");
@@ -802,7 +853,7 @@ public static class XisoWriter
 
         if (err != 0) goto cleanup;
 
-        ValidateXboxNames(root.Subdirectory, string.Empty, strictNames);
+        ValidateXboxNames(root.Subdirectory, string.Empty, strictNames, nameCharset);
 
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -1367,6 +1418,7 @@ public static class XisoWriter
     /// <param name="relativePath">Relative path of the current directory within the source root.</param>
     /// <param name="symlinkMode">How file and directory links are treated.</param>
     /// <param name="namePolicy">How host component names are resolved.</param>
+    /// <param name="nameCharset">How host component names map to XDVDFS bytes.</param>
     private static int GenerateAvlTreeLocal(
         ref AvlNode? outRoot,
         ref int ioN,
@@ -1376,11 +1428,12 @@ public static class XisoWriter
         IReadOnlyList<string>? excludePatterns = null,
         string relativePath = "",
         SymlinkMode symlinkMode = SymlinkMode.Follow,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoNameCharset nameCharset = XisoNameCharset.Latin1)
     {
         GlobMatcher? matcher = excludePatterns is { Count: > 0 } ? new GlobMatcher(excludePatterns) : null;
         return GenerateAvlTreeLocalCore(ref outRoot, ref ioN, ref filesSkipped, directoryPath,
-            ref totalBytes, matcher, relativePath, symlinkMode, namePolicy);
+            ref totalBytes, matcher, relativePath, symlinkMode, namePolicy, nameCharset);
     }
 
     private static int GenerateAvlTreeLocalCore(
@@ -1392,7 +1445,8 @@ public static class XisoWriter
         GlobMatcher? matcher,
         string relativePath,
         SymlinkMode symlinkMode,
-        CreateNamePolicy namePolicy)
+        CreateNamePolicy namePolicy,
+        XisoNameCharset nameCharset)
     {
         string[] entries = Directory.GetFileSystemEntries(directoryPath);
         // Deterministic (TODO #2): filesystem enumeration order is OS-dependent and
@@ -1419,7 +1473,7 @@ public static class XisoWriter
             try
             {
                 string effectiveName = XisoNameRules.ResolveCreateComponent(
-                    entryName, namePolicy, usedNames, entryRelPath, out string? nameWarning);
+                    entryName, namePolicy, usedNames, entryRelPath, nameCharset, out string? nameWarning);
                 if (nameWarning != null)
                 {
                     Logger.LogErr($"warning: {nameWarning}");
@@ -1459,7 +1513,7 @@ public static class XisoWriter
                 if ((attr & FileAttributes.Directory) != FileAttributes.None)
                 {
                     GenerateAvlTreeLocalCore(ref avl.Subdirectory, ref ioN, ref filesSkipped, entryPath,
-                        ref totalBytes, matcher, entryRelPath, symlinkMode, namePolicy);
+                        ref totalBytes, matcher, entryRelPath, symlinkMode, namePolicy, nameCharset);
                 }
                 else
                 {
@@ -1561,11 +1615,12 @@ public static class XisoWriter
         string directoryPath,
         ref long totalBytes,
         IReadOnlyList<string>? excludePatterns,
-        CreateNamePolicy namePolicy = CreateNamePolicy.Warn)
+        CreateNamePolicy namePolicy = CreateNamePolicy.Warn,
+        XisoNameCharset nameCharset = XisoNameCharset.Latin1)
     {
         GlobMatcher? matcher = excludePatterns is { Count: > 0 } ? new GlobMatcher(excludePatterns) : null;
         return GenerateAvlTreeSourceCore(ref outRoot, ref ioN, ref filesSkipped, sourceFilesystem,
-            directoryPath, ref totalBytes, matcher, relativePath: "", namePolicy);
+            directoryPath, ref totalBytes, matcher, relativePath: "", namePolicy, nameCharset);
     }
 
     private static int GenerateAvlTreeSourceCore(
@@ -1577,7 +1632,8 @@ public static class XisoWriter
         ref long totalBytes,
         GlobMatcher? matcher,
         string relativePath,
-        CreateNamePolicy namePolicy)
+        CreateNamePolicy namePolicy,
+        XisoNameCharset nameCharset)
     {
         IReadOnlyList<SourceEntry> entries;
         try
@@ -1619,7 +1675,7 @@ public static class XisoWriter
             try
             {
                 string effectiveName = XisoNameRules.ResolveCreateComponent(
-                    entryName, namePolicy, usedNames, entryRelPath, out string? nameWarning);
+                    entryName, namePolicy, usedNames, entryRelPath, nameCharset, out string? nameWarning);
                 if (nameWarning != null)
                 {
                     Logger.LogErr($"warning: {nameWarning}");
@@ -1642,7 +1698,8 @@ public static class XisoWriter
                         ? entryName
                         : directoryPath + "/" + entryName;
                     GenerateAvlTreeSourceCore(ref avl.Subdirectory, ref ioN, ref filesSkipped,
-                        sourceFilesystem, childDirectory, ref totalBytes, matcher, entryRelPath, namePolicy);
+                        sourceFilesystem, childDirectory, ref totalBytes, matcher, entryRelPath, namePolicy,
+                        nameCharset);
                     avl.Subdirectory ??= AvlNode.EmptySubdirectory;
                 }
                 else
@@ -1831,6 +1888,52 @@ public static class XisoWriter
 
         return CreateXiso(sourceDirectory, outputDirectory, null, null, out _, inName,
             namePolicy, progressCallback, cancellationToken, excludePatterns: excludePatterns,
+            progress: progress, fileTime: fileTime, layout: layout, symlinkMode: symlinkMode, log: log);
+    }
+
+    /// <summary>
+    /// Packs a local directory into an XISO image using an explicit create-time
+    /// name policy and name-byte charset (Latin-1 default or Windows-1252).
+    /// </summary>
+    /// <param name="sourceDirectory">Source directory whose contents are packed.</param>
+    /// <param name="outputIsoPath">Destination ISO path.</param>
+    /// <param name="namePolicy">How host component names are resolved.</param>
+    /// <param name="nameCharset">How host component names map to XDVDFS bytes.</param>
+    /// <param name="excludePatterns">Optional exclude glob patterns.</param>
+    /// <param name="progressCallback">Optional byte-progress callback.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <param name="progress">Optional structured progress channel.</param>
+    /// <param name="fileTime">Optional fixed FILETIME for deterministic output.</param>
+    /// <param name="layout">Optional explicit sector layout.</param>
+    /// <param name="symlinkMode">How file and directory links are treated.</param>
+    /// <returns>0 on success, 1 on error.</returns>
+    /// <param name="log">Optional per-operation log sink and policy overrides.</param>
+    public static int PackFromDirectory(
+        string sourceDirectory,
+        string outputIsoPath,
+        CreateNamePolicy namePolicy,
+        XisoNameCharset nameCharset,
+        IReadOnlyList<string>? excludePatterns = null,
+        ProgressCallback? progressCallback = null,
+        CancellationToken cancellationToken = default,
+        IProgress<ProgressInfo>? progress = null,
+        ulong? fileTime = null,
+        XisoLayoutSpec? layout = null,
+        SymlinkMode symlinkMode = SymlinkMode.Follow,
+        XisoLogOptions? log = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(outputIsoPath);
+
+        string fullOutput = Path.GetFullPath(outputIsoPath);
+        string fullSource = XisoPaths.TrimTrailingSeparators(Path.GetFullPath(sourceDirectory));
+        ValidateOutputNotColliding(fullSource, fullOutput);
+
+        string outputDirectory = Path.GetDirectoryName(fullOutput) ?? Directory.GetCurrentDirectory();
+        string inName = Path.GetFileName(fullOutput);
+        Directory.CreateDirectory(outputDirectory);
+
+        return CreateXiso(sourceDirectory, outputDirectory, null, null, out _, inName,
+            namePolicy, nameCharset, progressCallback, cancellationToken, excludePatterns: excludePatterns,
             progress: progress, fileTime: fileTime, layout: layout, symlinkMode: symlinkMode, log: log);
     }
 
@@ -2366,24 +2469,26 @@ public static class XisoWriter
     /// <paramref name="strict"/> turns the first problem into a named error
     /// before any output file is created.
     /// </summary>
-    private static void ValidateXboxNames(AvlNode? node, string parentPath, bool strict)
+    private static void ValidateXboxNames(AvlNode? node, string parentPath, bool strict,
+        XisoNameCharset nameCharset = XisoNameCharset.Latin1)
     {
         if (node is null || ReferenceEquals(node, AvlNode.EmptySubdirectory))
         {
             return;
         }
 
-        ValidateXboxNames(node.Left, parentPath, strict);
+        ValidateXboxNames(node.Left, parentPath, strict, nameCharset);
 
-        string fullPath = parentPath.Length == 0 ? node.Filename : parentPath + "/" + node.Filename;
-        string? error = XisoNameRules.GetComponentError(node.Filename);
+        string displayName = XisoNameRules.DecodeInternalName(node.Filename, nameCharset);
+        string fullPath = parentPath.Length == 0 ? displayName : parentPath + "/" + displayName;
+        string? error = XisoNameRules.GetComponentError(displayName, nameCharset);
         if (error != null)
         {
             // Only the classic 42-character overrun is a warning; names that
             // cannot be encoded at all must fail before any output exists.
-            bool onlyTooLong = node.Filename.Length > XisoNameRules.MaxComponentLength &&
-                               node.Filename.All(static c => c <= 0xFF) &&
-                               !node.Filename.Contains('/') && !node.Filename.Contains('\\');
+            bool onlyTooLong = displayName.Length > XisoNameRules.MaxComponentLength &&
+                               XisoNameRules.TryEncodeHostComponent(displayName, nameCharset, out _) &&
+                               !displayName.Contains('/') && !displayName.Contains('\\');
             if (strict || !onlyTooLong)
             {
                 throw new XisoFormatException($"{error} Image path: '{fullPath}'.");
@@ -2395,10 +2500,10 @@ public static class XisoWriter
 
         if (node.Subdirectory is not null)
         {
-            ValidateXboxNames(node.Subdirectory, fullPath, strict);
+            ValidateXboxNames(node.Subdirectory, fullPath, strict, nameCharset);
         }
 
-        ValidateXboxNames(node.Right, parentPath, strict);
+        ValidateXboxNames(node.Right, parentPath, strict, nameCharset);
     }
 
     /// <summary>

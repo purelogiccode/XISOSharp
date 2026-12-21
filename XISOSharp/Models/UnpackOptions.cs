@@ -86,6 +86,16 @@ public sealed class UnpackOptions
     public ExtractNamePolicy NamePolicy { get; set; }
 
     /// <summary>
+    /// How raw XDVDFS entry-name bytes are decoded to host Unicode names.
+    /// Defaults to <see cref="XisoNameCharset.Latin1"/> (byte-preserving
+    /// ISO-8859-1); <see cref="XisoNameCharset.Cp1252"/> maps printable
+    /// Windows-1252 bytes <c>0x80..0x9F</c> to their Unicode characters.
+    /// Applies to ISO-family extraction and directory copy-out; ZAR/STFS
+    /// entries already carry Unicode names from their readers.
+    /// </summary>
+    public XisoNameCharset NameCharset { get; set; } = XisoNameCharset.Latin1;
+
+    /// <summary>
     /// When <c>true</c>, a file already present on disk with the same byte size
     /// is left untouched (logged as <c>skip: &lt;path&gt;</c>) instead of being
     /// overwritten. XISO stores no per-file timestamps, so size is the identity

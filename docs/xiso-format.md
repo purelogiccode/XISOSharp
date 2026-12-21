@@ -157,6 +157,15 @@ burning software recognizes it:
 | Creation date | `0x8000 + 813` | Four 16-character zero dates + `01` |
 | Terminator | `0x8000 + 2048` (`0x8800`) | `FF "CD001" 01` |
 
+**Read-only ISO9660 descriptor inspector (FMT-10).** `XisoIso9660.Read` and the
+`iso9660-info` CLI verb parse the ECMA-119 descriptor sequence starting at logical
+sector 16 (boot record, primary/supplementary volume descriptors including the root
+directory record and Joliet escape sequences, volume partition descriptors and the
+set terminator) with optional leading-sector offset and `--json` output. This is a
+descriptor-only boundary: generic ISO9660 directory/path-table traversal, UDF, and
+CD/DVD track-TOC parsing are out of scope, and XDVDFS reading/rewriting behavior is
+unchanged.
+
 ## Media-enable patching
 
 During create/rewrite, `.xbe` files are scanned for the 8-byte pattern

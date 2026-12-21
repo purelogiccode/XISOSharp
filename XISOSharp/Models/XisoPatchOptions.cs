@@ -39,6 +39,14 @@ public sealed record XisoPatchOptions
     public CreateNamePolicy NamePolicy { get; init; } = CreateNamePolicy.Warn;
 
     /// <summary>
+    /// How host component names and the host-supplied target path are encoded
+    /// into XDVDFS bytes. Defaults to <see cref="XisoNameCharset.Latin1"/>;
+    /// <see cref="XisoNameCharset.Cp1252"/> also accepts printable Windows-1252
+    /// characters such as the euro sign and smart quotes.
+    /// </summary>
+    public XisoNameCharset NameCharset { get; init; } = XisoNameCharset.Latin1;
+
+    /// <summary>
     /// How host filesystem links in a copied directory are treated. Defaults to
     /// <see cref="SymlinkMode.Follow"/> (file links are followed, directory links
     /// are skipped with a warning).

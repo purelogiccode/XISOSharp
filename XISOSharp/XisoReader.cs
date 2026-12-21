@@ -925,6 +925,12 @@ public static class XisoReader
         string filename = entry.Filename;
         if (mode == ExtractMode.Extract)
         {
+            XisoNameCharset nameCharset = unpackOptions?.NameCharset ?? XisoNameCharset.Latin1;
+            if (nameCharset != XisoNameCharset.Latin1)
+            {
+                filename = XisoNameRules.DecodeInternalName(filename, nameCharset);
+            }
+
             HashSet<string> names = usedNames ?? new(
                 OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
             if (!XisoEntryNames.TryResolveExtractionName(filename,
@@ -5350,7 +5356,9 @@ public static class XisoReader
         foreach (EntryInfo entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string entryDestPath = Path.Combine(destPath, entry.Name);
+            string outputName = XisoNameRules.DecodeInternalName(entry.Name,
+                options?.NameCharset ?? XisoNameCharset.Latin1);
+            string entryDestPath = Path.Combine(destPath, outputName);
 
             // Belt over ReadDirectoryEntries' separator rejection (BUG-LIB-021):
             // a hostile name must never resolve outside the destination, even
@@ -5361,7 +5369,7 @@ public static class XisoReader
                 !XisoPaths.IsWithinDirectory(entryDestFull, destFull))
             {
                 throw new XisoFormatException(
-                    $"invalid TOC entry at '{internalPath}': entry '{entry.Name}' escapes the destination directory.");
+                    $"invalid TOC entry at '{internalPath}': entry '{outputName}' escapes the destination directory.");
             }
 
             string entryInternalPath = internalPath.TrimEnd('/') + "/" + entry.Name;

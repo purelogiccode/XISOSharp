@@ -174,8 +174,12 @@ optimized images. The CLI chooses automatically via the optimized tag.
 **Are filenames UTF-8?**
 
 No. XDVDFS filenames are **byte strings** (Windows-1252 / Latin-1). XISOSharp reads and
-writes them with a Latin-1 encoding so every byte round-trips; names containing `.`,
-`..`, `/`, or `\` are rejected on read.
+writes them with a Latin-1 encoding by default so every byte round-trips; names
+containing `.`, `..`, `/`, or `\` are rejected on read. Pass `--charset cp1252` (or
+`--name-charset cp1252`; library `UnpackOptions.NameCharset` /
+`XisoPatchOptions.NameCharset` and the `XisoWriter` charset overloads) to map
+printable Windows-1252 bytes `0x80..0x9F` (euro sign, smart quotes, ...) at the
+host-name boundary. ZAR/STFS names are already Unicode and are unaffected.
 
 **What is the optimized tag for?**
 
@@ -202,7 +206,8 @@ input (`.1.cso`, …) is read transparently everywhere.
 
 Only additively: new CLI flags and verbs (`-t`, `-i`, `-V`, `-o`, `--ls`,
 `--copy-out`, `--copy-in`, `--no-backup`, `--md5`, `--sha256`, `-X`,
-`--skip-sectors`, `--prepend-sectors`, `--skip-existing`,
+`--skip-sectors`/`--offset`, `--prepend-sectors`, `--charset`/`--name-charset`,
+`--quiet`, `iso9660-info`, `--skip-existing`,
 `--continue-on-error`, `--xex-info`, `--xbe-info`, `--filetime`,
 `--set-filetime`, `--file-time`, `--repair`, `--dry-run`, `--salvage`, `--repair-out`,
 `validate`/`--validate*`, `split`/`join`/`joinsplit`, Redump verbs

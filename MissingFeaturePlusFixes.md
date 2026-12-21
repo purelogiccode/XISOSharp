@@ -446,7 +446,7 @@ This also supports in-memory test fixtures and network/cloud streaming targets.
 | `FMT-07` | Charset/name policy for create/pack/copy-in (CP1252/Latin-1, sanitize/auto-rename) | Implemented | P2 |
 | `FMT-08` | ZArchive write/extract options and filter completeness | Implemented | P2 |
 | `FMT-09` | GOD/SVOD writer/repack (read-only currently) | Out of scope / research | P3 |
-| `FMT-10` | Broader ISO9660/ECMA-119 track/TOC and descriptor parsing | Enhancement | P3 |
+| `FMT-10` | Broader ISO9660/ECMA-119 track/TOC and descriptor parsing | Implemented | P3 |
 
 ### `FMT-01` — XRD metadata generation
 
@@ -599,10 +599,26 @@ support.
 
 ### `FMT-10` — Standard ISO9660/ECMA-119/track parsing
 
-XISOSharp's `XisoDiscInfo` handles XGD PFI/SS/partition/security ranges and
-volume descriptors well, but full generic ISO9660/UDF/track-TOC parsing is not
-a goal. If desired, add a read-only ISO9660 descriptor inspector or clarify the
-boundary in docs; do not replace XDVDFS-specific behavior.
+- **Status (2026-12-20): Implemented (read-only descriptor inspector + explicit
+  boundary).** `XisoIso9660.Read` (path/stream, optional leading-sector base)
+  and the CLI `iso9660-info`/`--iso9660-info` verb parse the ECMA-119 descriptor
+  sequence from logical sector 16: boot record (including the El Torito boot
+  catalog LBA), primary/supplementary volume descriptors (identifiers,
+  volume/path-table geometry, root directory record, dates, application use,
+  Joliet escape sequences), volume partition descriptors, set terminator,
+  both-endian mismatch and malformed-record warnings, with `--json` output.
+  Tests cover synthetic ISO9660 images (Joliet, El Torito, partition
+  descriptors, base-sector offset, JSON/text output and no-descriptor errors) in
+  `BacklogBatch10Tests`. **Boundary:** this is deliberately descriptor-only;
+  generic ISO9660 directory/path-table extraction, UDF and CD/DVD track-TOC
+  parsing remain out of scope, and `XisoDiscInfo`/`XisoReader` XDVDFS behavior is
+  unchanged. The boundary is documented in `docs/known-limitations.md`,
+  `docs/cli.md`, `docs/xiso-format.md` and the man page.
+- Original item: XISOSharp's `XisoDiscInfo` handles XGD PFI/SS/partition/security
+  ranges and volume descriptors well, but full generic ISO9660/UDF/track-TOC
+  parsing is not a goal. If desired, add a read-only ISO9660 descriptor
+  inspector or clarify the boundary in docs; do not replace XDVDFS-specific
+  behavior.
 
 ---
 
@@ -1040,7 +1056,7 @@ schema examples. This helps archival users repair missing/malformed sidecars.
 | `CLI-04` | Batch coverage for `verify-dat`, `verify-hashes`, `file-hashes`, `hash`, `checksum` | Implemented | P2 |
 | `CLI-05` | Expose new patcher operations/options (`--copy-in` symlink/dry-run, delete/move/mkdir/grow) | Implemented | P2 |
 | `CLI-06` | `--file-time`/`--deterministic` on directory `compress` and batch-equivalent controls | Implemented | P2 |
-| `CLI-07` | Optional compatibility alias/policy flags (`-o[ffset]` style, charset, progress verbosity) | Enhancement | P3 |
+| `CLI-07` | Optional compatibility alias/policy flags (`-o[ffset]` style, charset, progress verbosity) | Implemented | P3 |
 
 ### `CLI-01` - Multi-image extract/unpack naming
 
@@ -1117,7 +1133,22 @@ and skip/continue-on-error semantics consistently to these verbs.
 
 ### `CLI-05` / `CLI-06` / `CLI-07`
 
-- **Status (2026-12-20): `CLI-05` and `CLI-06` implemented; `CLI-07` deferred.**
+- **Status (2026-12-20): `CLI-05`, `CLI-06` and `CLI-07` implemented.**
+  `CLI-07`: `--offset N` is an additive alias for `--skip-sectors N` (the
+  extract-xiso issue #33 `-o[ffset]` request) across the main parser, `disc-info`
+  and `convert`; `-o` deliberately remains the output-filename flag and the
+  difference is documented. `--charset`/`--name-charset` selects
+  `latin1`/`cp1252` XDVDFS name-byte mapping for extract/`--unpack`/`--copy-out`,
+  create/`--pack` directory and `--copy-in` (library `XisoNameCharset`,
+  `UnpackOptions.NameCharset`, `XisoPatchOptions.NameCharset`, charset-aware
+  `XisoWriter.CreateXiso`/`PackFromDirectory` overloads and `XisoNameRules`
+  helpers; `--strict-names` honors the selected charset). `--quiet` is a long
+  alias for `-q`; `-Q` stays short-only because `--silent` remains the
+  established checksum scripting flag, and JSON/progress reporting remains
+  `--json`/`--progress-json`/`--report-json`. Documented deliberate
+  extract-xiso differences in `docs/cli.md`/man page and covered by
+  `BacklogBatch10Tests`.
+- **Status (2026-12-20): `CLI-05` implemented.**
   `CLI-05`: `--copy-in`/mutation verbs expose `--dry-run`, `--symlink-mode`,
   `--no-backup`, `--allow-grow`/`--grow`, `--recursive` and delete/move/mkdir/
   set-attrs with named arity errors and end-to-end CLI coverage
@@ -1298,10 +1329,10 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 - **Status (2026-12-20): Implemented.** Synced completed status tables across
   the backlog (`INP-01`-`INP-06`, `FIX-01`/`FIX-02`, `API-01`-`API-06`,
-  `FMT-01`/`FMT-06`-`FMT-08`, `DISC-01`-`DISC-06`, `STF-01`-`STF-05`,
-  `ARC-01`-`ARC-06`, `CLI-01`-`CLI-06`, `GUI-01`-`GUI-04`, `DOC-01`),
-  keeping remaining open work (`CLI-07`, `FMT-02`/`FMT-03` adapters,
-  `FMT-09`/`FMT-10` and out-of-scope items) explicit. Docs, completions,
+  `FMT-01`/`FMT-06`-`FMT-10`, `DISC-01`-`DISC-06`, `STF-01`-`STF-05`,
+  `ARC-01`-`ARC-06`, `CLI-01`-`CLI-07`, `GUI-01`-`GUI-04`, `DOC-01`),
+  keeping remaining adapter/out-of-scope work (`FMT-02`/`FMT-03` adapters,
+  `FMT-09` and out-of-scope items) explicit. Docs, completions,
   man page, API baseline, known limitations and `docs/project-history.md`
   remain synchronized with each batch.
 - Link this backlog from `docs/README.md`/`README.md` if it becomes the active
@@ -1350,6 +1381,20 @@ XISOStudio's `XisoLibraryScope` semaphore:
 
 ## 10. Recently completed - do not re-propose
 
+- Backlog pass 2026-12-20 (sixteenth): `CLI-07` `--offset` alias for
+  `--skip-sectors` (extract-xiso issue #33 style; `-o` remains output filename),
+  `--charset`/`--name-charset` CP1252/Latin-1 XDVDFS name mapping for
+  extract/unpack/copy-out/create/pack-directory/copy-in and `--strict-names`
+  (`XisoNameCharset`, options and writer overloads), `--quiet` alias and
+  documented deliberate differences; `FMT-10` read-only `XisoIso9660` /
+  `iso9660-info` ECMA-119 descriptor inspector (boot/El Torito, PVD/SVD +
+  Joliet/root record, volume partition, terminator, base-sector, JSON/text)
+  with an explicit descriptor-only boundary and `BacklogBatch10Tests.cs`; public
+  API baseline, help/man/completions/READMEs/docs synced; package validation
+  baseline moved to 2.2.1 with reviewed CP0002 suppressions for post-2.2.1
+  optional-parameter signature extensions (both packages pack cleanly); suite
+  2582/5 on net11 and 2474/5 on each of net8/net9/net10; build 0 warnings;
+  InspectCode 0; format/docs/completions/GUI self-test clean.
 - Backlog pass 2026-12-20 (fifteenth): `FMT-01` residual video-partition
   ISO9660 file-table enumeration (version 2, L0/L1 boundary file hashing,
   hashes-disabled zeroing, unavailable warning, security-sector serialization

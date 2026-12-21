@@ -3,6 +3,17 @@
 XISOSharp aims to be the most complete **XISO/XDVDFS** library, not every
 Xbox container. This page lists deliberate boundaries and current workarounds.
 
+- **ISO9660/ECMA-119 boundary (FMT-10):** `XisoIso9660.Read` / `iso9660-info`
+  provide a read-only **volume descriptor inspector** (boot record including
+  El Torito catalog LBA, primary/supplementary descriptors with root directory
+  record and Joliet escape sequences, volume partition descriptors, terminator,
+  and structural warnings) for standard ISO9660 images, including video
+  partitions via `--base-sector`. This is intentionally descriptor-only: XISOSharp
+  does not implement a generic ISO9660 directory/path-table extractor, UDF
+  parsing, or CD/DVD track-TOC/PFI parsing beyond the XGD layout metadata in
+  `XisoDiscInfo`. XDVDFS-specific reading, extraction and rewriting keep their
+  existing behavior and validation.
+
 - [Scope](#scope)
 - [Concurrency](#concurrency)
 - [Windows paths and names](#windows-paths-and-names)
@@ -72,9 +83,11 @@ device names (`CON`, `NUL`, `COM1`…). `--name-policy reject|sanitize|skip` (an
 `UnpackOptions.NamePolicy`) chooses fail-fast, collision-safe renaming, or
 skipping for a recovery run. For create/pack/copy-in, `--name-policy
 warn|sanitize|auto-rename` (and `CreateNamePolicy`) handles the Xbox 42-character
-Latin-1 contract instead of only `--strict-names`; `XisoNameRules` also exposes
-optional Windows-1252 `0x80..0x9F` mapping helpers while default readers remain
-byte-preserving Latin-1. The OS must still have long paths enabled
+Latin-1 contract instead of only `--strict-names`; `XisoNameRules` exposes the
+Windows-1252 `0x80..0x9F` mapping helpers and `--charset`/`--name-charset`
+(`XisoNameCharset`, `UnpackOptions.NameCharset`, `XisoPatchOptions.NameCharset`,
+and the `XisoWriter` charset overloads) opts into CP1252 name mapping while the
+default remains byte-preserving Latin-1. The OS must still have long paths enabled
 (`LongPathsEnabled`) on Windows 10 1607+.
 
 ## Archival metadata

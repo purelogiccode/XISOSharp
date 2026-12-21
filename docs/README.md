@@ -45,7 +45,7 @@ The DocFX API link is absolute because the generated reference is published on P
 | Page | What it covers |
 |---|---|
 | [Getting Started](getting-started.md) | Installation, first extract/create/list, requirements |
-| [CLI Reference](cli.md) | Every command, flag, mode, exit code, and batch behavior (incl. archival, xdvdfs, `disc-info`, `verify-dat`, `file-hashes`, `apply-skeleton`, `xex-image` and parallel collection verbs) |
+| [CLI Reference](cli.md) | Every command, flag, mode, exit code, and batch behavior (incl. archival, xdvdfs, `disc-info`, `iso9660-info`, `--offset`/`--charset` compatibility aliases, `verify-dat`, `file-hashes`, `apply-skeleton`, `xex-image` and parallel collection verbs) |
 | [Shell Completions & Man Page](shell-completions.md) | PowerShell/bash/zsh/fish completion and `xisosharp(1)` |
 | [Validation](validation.md) | `validate` command, inline `--validate*` flags on conversions, directory/remap inputs, media-enable handling |
 | [Redump & Disc Layouts](redump-workflows.md) | XGD offsets (incl. hybrid `0x89D80000`), video partitions, `--skip-sectors` / `--prepend-sectors` |
@@ -86,7 +86,7 @@ The DocFX API link is absolute because the generated reference is published on P
 - **Create** XISO images from a directory, with glob-based exclusion (`-X` via `GlobMatcher`/`WaxGlob`)
 - **Pack to a fixed layout** (`--layout <file>`, `XisoLayoutSpec`): replay a `--sector-layout --json` or compact `path=sector` spec, placing matching files/tables at exact sectors and first-fitting the rest; overlaps, system-area placements, out-of-range extents and too-small extents fail before writing
 - **Extract** full images, or single files/directories with `--copy-out` / `--unpack` (auto `llCompat`); resume interrupted runs with `--skip-existing` (`skip: <path>`); patch files or directories back in with `--copy-in` (keeps `.old` backup)
-- **List** (`-l`), recursive **tree** (`-t`), volume **info** (`-i`), **hash** (`--md5` / `--sha256`), per-image **SHA3-256** `checksum`, XEX2 (`--xex-info`) and XBE (`--xbe-info`) executable info, 360 XDBF/XSRC `title-info`, and XBE logo/title/save image extraction (`--xbe-image`)
+- **List** (`-l`), recursive **tree** (`-t`), volume **info** (`-i`), **hash** (`--md5` / `--sha256`), per-image **SHA3-256** `checksum`, read-only ISO9660 descriptor inspection (`iso9660-info`), XEX2 (`--xex-info`) and XBE (`--xbe-info`) executable info, 360 XDBF/XSRC `title-info`, and XBE logo/title/save image extraction (`--xbe-image`)
 - **Rewrite** images into an optimized AVL layout (`-r`) + **validate** (`validate` / `--validate*`); outputs colliding with their inputs are refused (input==output guard)
 - **Audit** (`-V`) deep integrity: header (5 offsets), tag `31337`, tree cycles, sector bounds, reserved `0x48`, empty `0x0000`
 - **Repair** (`--repair`) fixable issues in place (reserved bits, tag, separators; `.old` backup, `--dry-run`) and **salvage** (`--salvage`) rebuilds of damaged images into fresh audited `.iso` — no reference tool does either

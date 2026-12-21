@@ -27,8 +27,12 @@ older frameworks can use the 1.4.x package line.
 - **Patch**: fixes only, no new public surface.
 
 The package validates against `PackageValidationBaselineVersion` (currently
-2.2.0). The `FAC-01` facade removals remain part of the baseline history. Do
-not add suppressions without a written reason.
+2.2.1). `XISOSharp/CompatibilitySuppressions.xml` contains reviewed `CP0002`
+entries for the source-compatible post-2.2.1 optional-parameter/signature
+extensions (per-operation `XisoLogOptions` parameters, symlink/name policies and
+other additive options that changed CLR signatures); no accidental removals or
+renames are suppressed. The `FAC-01` facade removals remain part of the baseline
+history. Do not add suppressions without a written reason.
 
 ## Platform support
 

@@ -313,7 +313,7 @@ public static class XisoPatcher
                 throw new IOException($"Failed to read source image tree: '{sourceImagePath}'.");
         }
 
-        string resolvedPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy);
+        string resolvedPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy, options.NameCharset);
         if (Directory.Exists(hostFile))
         {
             string[] segments = SplitInternalPath(resolvedPath, allowRoot: true);
@@ -386,7 +386,8 @@ public static class XisoPatcher
             if (string.IsNullOrEmpty(rawName))
                 continue;
 
-            string name = ResolveOverlayEntryName(existing, rawName, entryPath, options.NamePolicy, usedNames);
+            string name = ResolveOverlayEntryName(existing, rawName, entryPath, options.NamePolicy,
+                options.NameCharset, usedNames);
             FileAttributes attributes = File.GetAttributes(entryPath);
             bool isDirectory = (attributes & FileAttributes.Directory) != FileAttributes.None;
             bool isLink = (attributes & FileAttributes.ReparsePoint) != FileAttributes.None;
@@ -439,15 +440,16 @@ public static class XisoPatcher
     }
 
     private static string ResolveOverlayEntryName(Dictionary<string, SourceEntry> existing, string rawName,
-        string contextPath, CreateNamePolicy policy, HashSet<string> usedNames)
+        string contextPath, CreateNamePolicy policy, XisoNameCharset charset, HashSet<string> usedNames)
     {
+        bool representable = XisoNameRules.TryEncodeHostComponent(rawName, charset, out string rawInternal);
         if (policy == CreateNamePolicy.Warn)
         {
-            string? error = XisoNameRules.GetComponentError(rawName);
+            string? error = XisoNameRules.GetComponentError(rawName, charset);
             if (error != null)
             {
                 bool onlyTooLong = rawName.Length > XisoNameRules.MaxComponentLength &&
-                                   rawName.All(static c => c <= 0xFF) &&
+                                   representable &&
                                    !rawName.Contains('/') && !rawName.Contains('\\');
                 if (!onlyTooLong)
                     throw new InvalidDataException($"{error} Source path: '{contextPath}'.");
@@ -455,50 +457,54 @@ public static class XisoPatcher
                 Logger.Warned = true;
             }
 
-            if (!usedNames.Add(rawName))
+            string effectiveName = representable ? rawInternal : rawName;
+            if (!usedNames.Add(effectiveName))
             {
                 throw new InvalidDataException(
                     $"Cannot copy directory: host/name collision - entries collide case-insensitively on '{rawName}' ({contextPath}).");
             }
 
-            return rawName;
+            return effectiveName;
         }
 
-        string sanitized = XisoNameRules.SanitizeCreateComponent(rawName);
+        string sanitized = XisoNameRules.SanitizeCreateComponent(rawName, charset);
+        string sanitizedDisplay = XisoNameRules.DecodeInternalName(sanitized, charset);
+        string compare = representable ? rawInternal : rawName;
         if (policy == CreateNamePolicy.Sanitize)
         {
             if (!usedNames.Add(sanitized))
             {
                 throw new InvalidDataException(
-                    $"Cannot copy '{contextPath}': sanitized name '{sanitized}' collides with another host entry " +
+                    $"Cannot copy '{contextPath}': sanitized name '{sanitizedDisplay}' collides with another host entry " +
                     "in the same directory (rename the source or use --name-policy auto-rename).");
             }
 
             if (existing.ContainsKey(sanitized) &&
-                !string.Equals(sanitized, rawName, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(sanitized, compare, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
-                    $"Cannot copy '{contextPath}': sanitized name '{sanitized}' collides with an existing image entry " +
+                    $"Cannot copy '{contextPath}': sanitized name '{sanitizedDisplay}' collides with an existing image entry " +
                     "in the same directory (rename the source or use --name-policy auto-rename).");
             }
         }
         else
         {
-            bool replacesSameExisting = string.Equals(sanitized, rawName, StringComparison.OrdinalIgnoreCase) &&
+            bool replacesSameExisting = string.Equals(sanitized, compare, StringComparison.OrdinalIgnoreCase) &&
                                         existing.ContainsKey(sanitized);
             if (usedNames.Contains(sanitized) || (!replacesSameExisting && existing.ContainsKey(sanitized)))
             {
                 HashSet<string> taken = new(existing.Keys, StringComparer.OrdinalIgnoreCase);
                 taken.UnionWith(usedNames);
                 sanitized = XisoNameRules.MakeUniqueCreateComponent(sanitized, taken);
+                sanitizedDisplay = XisoNameRules.DecodeInternalName(sanitized, charset);
             }
 
             usedNames.Add(sanitized);
         }
 
-        if (!string.Equals(sanitized, rawName, StringComparison.Ordinal))
+        if (!string.Equals(sanitized, compare, StringComparison.Ordinal))
         {
-            Logger.LogErr($"warning: sanitized host name '{rawName}' to '{sanitized}' ({contextPath}).\n");
+            Logger.LogErr($"warning: sanitized host name '{rawName}' to '{sanitizedDisplay}' ({contextPath}).\n");
             Logger.Warned = true;
         }
 
@@ -558,7 +564,7 @@ public static class XisoPatcher
         ArgumentNullException.ThrowIfNull(options);
         using IDisposable logScope = XisoLogScope.Begin(options.Log);
         options.CancellationToken.ThrowIfCancellationRequested();
-        internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy);
+        internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy, options.NameCharset);
 
         if (Directory.Exists(hostFile))
         {
@@ -584,7 +590,7 @@ public static class XisoPatcher
         ArgumentNullException.ThrowIfNull(options);
         using IDisposable logScope = XisoLogScope.Begin(options.Log);
         options.CancellationToken.ThrowIfCancellationRequested();
-        internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy);
+        internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy, options.NameCharset);
 
         (string storePath, bool isDirectory, long length) = ResolveSourceEntry(sourceFilesystem, sourcePath);
         if (isDirectory)
@@ -609,7 +615,7 @@ public static class XisoPatcher
         ArgumentNullException.ThrowIfNull(sourceStream);
         using IDisposable logScope = XisoLogScope.Begin(options.Log);
         options.CancellationToken.ThrowIfCancellationRequested();
-        internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy);
+        internalPath = ResolvePatchedInternalPath(internalPath, options.NamePolicy, options.NameCharset);
         string fileName = SplitInternalPath(internalPath)[^1];
 
         if (sourceStream.CanSeek)
@@ -2666,9 +2672,11 @@ public static class XisoPatcher
             if (string.IsNullOrEmpty(rawName))
                 continue;
 
-            string name = ResolveHostDirectoryEntryName(node, rawName, entryPath, options.NamePolicy, usedNames);
-            if (name.Length > XisoNameRules.MaxComponentLength &&
-                XisoNameRules.GetComponentError(name) is { } lengthError)
+            string name = ResolveHostDirectoryEntryName(node, rawName, entryPath, options.NamePolicy,
+                options.NameCharset, usedNames);
+            string displayName = XisoNameRules.DecodeInternalName(name, options.NameCharset);
+            if (displayName.Length > XisoNameRules.MaxComponentLength &&
+                XisoNameRules.GetComponentError(displayName, options.NameCharset) is { } lengthError)
             {
                 Logger.LogErr($"warning: {lengthError} Source path: '{entryPath}'.\n");
                 Logger.Warned = true;
@@ -2809,9 +2817,11 @@ public static class XisoPatcher
             }
 
             string entryPath = sourceDirectory.Length == 0 ? rawName : sourceDirectory + "/" + rawName;
-            string name = ResolveHostDirectoryEntryName(node, rawName, entryPath, options.NamePolicy, usedNames);
-            if (name.Length > XisoNameRules.MaxComponentLength &&
-                XisoNameRules.GetComponentError(name) is { } lengthError)
+            string name = ResolveHostDirectoryEntryName(node, rawName, entryPath, options.NamePolicy,
+                options.NameCharset, usedNames);
+            string displayName = XisoNameRules.DecodeInternalName(name, options.NameCharset);
+            if (displayName.Length > XisoNameRules.MaxComponentLength &&
+                XisoNameRules.GetComponentError(displayName, options.NameCharset) is { } lengthError)
             {
                 Logger.LogErr($"warning: {lengthError} Source path: '{entryPath}'.\n");
                 Logger.Warned = true;
@@ -3022,11 +3032,9 @@ public static class XisoPatcher
             cursor.TableDirty = true;
     }
 
-    private static string ResolvePatchedInternalPath(string internalPath, CreateNamePolicy policy)
+    private static string ResolvePatchedInternalPath(string internalPath, CreateNamePolicy policy,
+        XisoNameCharset charset)
     {
-        if (policy == CreateNamePolicy.Warn)
-            return internalPath;
-
         bool leadingSlash = internalPath.Length > 0 && internalPath[0] == '/';
         string[] segments = internalPath.Split('/');
         bool changed = false;
@@ -3036,10 +3044,35 @@ public static class XisoPatcher
             if (segment.Length == 0 || segment is "." or "..")
                 continue;
 
-            string sanitized = XisoNameRules.SanitizeCreateComponent(segment);
-            if (!string.Equals(sanitized, segment, StringComparison.Ordinal))
+            if (policy == CreateNamePolicy.Warn)
             {
-                Logger.LogErr($"warning: sanitized host name '{segment}' to '{sanitized}' ({internalPath}).\n");
+                if (XisoNameRules.TryEncodeHostComponent(segment, charset, out string encoded))
+                {
+                    if (!string.Equals(encoded, segment, StringComparison.Ordinal))
+                    {
+                        segments[index] = encoded;
+                        changed = true;
+                    }
+                }
+                else if (charset != XisoNameCharset.Latin1)
+                {
+                    string? error = XisoNameRules.GetComponentError(segment, charset);
+                    throw new InvalidDataException(
+                        $"{error} Target path: '{internalPath}'.");
+                }
+
+                continue;
+            }
+
+            string sanitized = XisoNameRules.SanitizeCreateComponent(segment, charset);
+            string sanitizedDisplay = XisoNameRules.DecodeInternalName(sanitized, charset);
+            string compare = XisoNameRules.TryEncodeHostComponent(segment, charset, out string rawInternal)
+                ? rawInternal
+                : segment;
+            if (!string.Equals(sanitized, compare, StringComparison.Ordinal))
+            {
+                Logger.LogErr(
+                    $"warning: sanitized host name '{segment}' to '{sanitizedDisplay}' ({internalPath}).\n");
                 Logger.Warned = true;
                 segments[index] = sanitized;
                 changed = true;
@@ -3056,41 +3089,45 @@ public static class XisoPatcher
     }
 
     private static string ResolveHostDirectoryEntryName(PatchNode node, string rawName, string contextPath,
-        CreateNamePolicy policy, HashSet<string> usedNames)
+        CreateNamePolicy policy, XisoNameCharset charset, HashSet<string> usedNames)
     {
+        bool representable = XisoNameRules.TryEncodeHostComponent(rawName, charset, out string rawInternal);
         if (policy == CreateNamePolicy.Warn)
         {
-            if (!usedNames.Add(rawName))
+            string effectiveName = representable ? rawInternal : rawName;
+            if (!usedNames.Add(effectiveName))
             {
                 throw new InvalidDataException(
                     $"Cannot copy directory: host/name collision - entries collide case-insensitively on '{rawName}' ({contextPath}).");
             }
 
-            ValidateDirectoryEntryName(rawName, contextPath);
-            return rawName;
+            ValidateDirectoryEntryName(effectiveName, contextPath);
+            return effectiveName;
         }
 
-        string sanitized = XisoNameRules.SanitizeCreateComponent(rawName);
+        string sanitized = XisoNameRules.SanitizeCreateComponent(rawName, charset);
+        string sanitizedDisplay = XisoNameRules.DecodeInternalName(sanitized, charset);
+        string compare = representable ? rawInternal : rawName;
         if (policy == CreateNamePolicy.Sanitize)
         {
             if (!usedNames.Add(sanitized))
             {
                 throw new InvalidDataException(
-                    $"Cannot copy '{contextPath}': sanitized name '{sanitized}' collides with another host entry " +
+                    $"Cannot copy '{contextPath}': sanitized name '{sanitizedDisplay}' collides with another host entry " +
                     "in the same directory (rename the source or use --name-policy auto-rename).");
             }
 
             if (node.Children.ContainsKey(sanitized) &&
-                !string.Equals(sanitized, rawName, StringComparison.OrdinalIgnoreCase))
+                !string.Equals(sanitized, compare, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidDataException(
-                    $"Cannot copy '{contextPath}': sanitized name '{sanitized}' collides with an existing image entry " +
+                    $"Cannot copy '{contextPath}': sanitized name '{sanitizedDisplay}' collides with an existing image entry " +
                     "in the same directory (rename the source or use --name-policy auto-rename).");
             }
         }
         else
         {
-            bool replacesSameExisting = string.Equals(sanitized, rawName, StringComparison.OrdinalIgnoreCase) &&
+            bool replacesSameExisting = string.Equals(sanitized, compare, StringComparison.OrdinalIgnoreCase) &&
                                         node.Children.ContainsKey(sanitized);
             if (usedNames.Contains(sanitized) ||
                 (!replacesSameExisting && node.Children.ContainsKey(sanitized)))
@@ -3098,14 +3135,15 @@ public static class XisoPatcher
                 HashSet<string> taken = new(node.Children.Keys, StringComparer.OrdinalIgnoreCase);
                 taken.UnionWith(usedNames);
                 sanitized = XisoNameRules.MakeUniqueCreateComponent(sanitized, taken);
+                sanitizedDisplay = XisoNameRules.DecodeInternalName(sanitized, charset);
             }
 
             usedNames.Add(sanitized);
         }
 
-        if (!string.Equals(sanitized, rawName, StringComparison.Ordinal))
+        if (!string.Equals(sanitized, compare, StringComparison.Ordinal))
         {
-            Logger.LogErr($"warning: sanitized host name '{rawName}' to '{sanitized}' ({contextPath}).\n");
+            Logger.LogErr($"warning: sanitized host name '{rawName}' to '{sanitizedDisplay}' ({contextPath}).\n");
             Logger.Warned = true;
         }
 

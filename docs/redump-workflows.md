@@ -64,10 +64,11 @@ always sit at exactly `0x0FD90000`.
 
 ```bash
 XISOSharp --skip-sectors <N> -d ./out image.iso
+# compatibility alias (extract-xiso issue #33): --offset <N>
 ```
 
 `N` is the number of 2048-byte sectors to skip from the start of the file before the
-XISO filesystem begins. The header must then be at `N × 2048 + 0x10000`.
+XISO filesystem begins. --offset is an exact alias for --skip-sectors; -o remains the output filename flag. The header must then be at `N × 2048 + 0x10000`.
 
 - Valid in **extract, list, tree, rewrite (`-r`), `--unpack`, `--filetime`, and `--set-filetime`** modes.
 - When `N` is supplied, offset **probing is skipped** — the value is authoritative.
@@ -105,6 +106,7 @@ layout of a real dump and is readable by other Xbox tools.
 ```bash
 # 1. Extract the game partition from a Redump dump
 XISOSharp --skip-sectors 129824 -d ./extracted game.redump.iso
+#    (equivalent compatibility alias: --offset 129824)
 
 # 2. Rebuild a Redump-style image at the same offset
 XISOSharp -c --prepend-sectors 129824 ./extracted rebuilt.iso
