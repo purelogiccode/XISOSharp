@@ -840,26 +840,18 @@ public static class XisoSecuritySector
     private static byte[] DecryptChallengeTable(byte[] data)
     {
         byte[] decrypted = new byte[252];
-        byte[] iv = new byte[16];
-        byte[] block = new byte[16];
-        byte[] plain = new byte[16];
         using Aes aes = Aes.Create();
         aes.Key = ChallengeAesKey;
-        aes.Mode = CipherMode.ECB;
+        // The format chains 15 decrypted blocks with the previous ciphertext
+        // (zero IV), which is standard CBC mode; the final 12 bytes are verbatim.
+        aes.Mode = CipherMode.CBC;
+        aes.IV = new byte[16];
         aes.Padding = PaddingMode.None;
         using ICryptoTransform decryptor = aes.CreateDecryptor();
-        for (int i = 0; i < 15; i++)
-        {
-            data.AsSpan(ChallengeTableOffset + (i * 16), 16).CopyTo(block);
-            decryptor.TransformBlock(block, 0, 16, plain, 0);
-            for (int j = 0; j < 16; j++)
-                plain[j] ^= iv[j];
-            plain.CopyTo(decrypted, i * 16);
-            block.CopyTo(iv, 0);
-        }
+        decryptor.TransformBlock(data, ChallengeTableOffset, 240, decrypted, 0);
 
         // The final 12 bytes are stored verbatim in the reference layout.
-        data.AsSpan(ChallengeTableOffset + (15 * 16), 12).CopyTo(decrypted.AsSpan(240, 12));
+        data.AsSpan(ChallengeTableOffset + 240, 12).CopyTo(decrypted.AsSpan(240, 12));
         return decrypted;
     }
 

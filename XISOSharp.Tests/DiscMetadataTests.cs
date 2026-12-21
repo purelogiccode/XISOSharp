@@ -575,24 +575,16 @@ public sealed class DiscMetadataTests
 
     private static void EncryptChallengeTable(byte[] dcrt, byte[] data)
     {
-        byte[] iv = new byte[16];
-        byte[] plain = new byte[16];
-        byte[] cipher = new byte[16];
         using Aes aes = Aes.Create();
         aes.Key = ChallengeKey;
-        aes.Mode = CipherMode.ECB;
+        // Inverse of the format's chained block table: CBC with zero IV over
+        // the first 15 blocks; the final 12 bytes are stored verbatim.
+        aes.Mode = CipherMode.CBC;
+        aes.IV = new byte[16];
         aes.Padding = PaddingMode.None;
         using ICryptoTransform encryptor = aes.CreateEncryptor();
-        for (int i = 0; i < 15; i++)
-        {
-            dcrt.AsSpan(i * 16, 16).CopyTo(plain);
-            for (int j = 0; j < 16; j++)
-                plain[j] ^= iv[j];
-            encryptor.TransformBlock(plain, 0, 16, cipher, 0);
-            cipher.CopyTo(data, 0x304 + (i * 16));
-            cipher.CopyTo(iv, 0);
-        }
+        encryptor.TransformBlock(dcrt, 0, 240, data, 0x304);
 
-        dcrt.AsSpan(240, 12).CopyTo(data.AsSpan(0x304 + (15 * 16), 12));
+        dcrt.AsSpan(240, 12).CopyTo(data.AsSpan(0x304 + 240, 12));
     }
 }
